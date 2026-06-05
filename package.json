@@ -1,0 +1,16 @@
+{
+  "name": "codex-sports-betting-bot",
+  "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dashboard:dev": "pnpm --dir apps/dashboard dev",
+    "dashboard:build": "pnpm --dir apps/dashboard build",
+    "typecheck": "pnpm --recursive --if-present typecheck"
+  },
+  "devDependencies": {
+    "playwright": "^1.60.0"
+  }
+}

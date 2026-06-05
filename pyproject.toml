@@ -9,14 +9,23 @@ description = "MLB-first sports betting research and bet-selection scaffold"
 requires-python = ">=3.11"
 dependencies = [
   "duckdb>=1.0",
+  "fastapi>=0.115",
+  "joblib>=1.4",
   "kaggle>=1.6",
+  "numpy>=2.0",
+  "openpyxl>=3.1",
   "pandas>=2.2",
+  "psycopg[binary]>=3.2",
   "pybaseball>=2.2",
   "python-dotenv>=1.0",
   "rich>=13.7",
   "scikit-learn>=1.5",
   "typer>=0.12",
+  "uvicorn[standard]>=0.30",
 ]
+
+[project.scripts]
+mlb-bot = "mlb_betting_bot.cli:app"
 
 [project.optional-dependencies]
 dev = [
@@ -33,4 +42,3 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-

@@ -19,12 +19,13 @@ model-backed edge exists).
 
 - [Prompt evaluation](docs/prompt-evaluation.md)
 - [Data source catalog](docs/data-source-catalog.md)
+- [Historical data pipeline](docs/historical-data-pipeline.md)
 - [Architecture](docs/architecture.md)
 
 ## Setup
 
 ```bash
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env
@@ -32,12 +33,166 @@ cp .env.example .env
 
 Fill `.env` with only the providers you plan to use. Do not commit real keys.
 
+## Local Services
+
+Start local Postgres:
+
+```bash
+docker compose --env-file .env -f infra/docker-compose.yml up -d postgres
+mlb-bot migrate
+```
+
+If that command says Docker is not running, open Docker Desktop first, wait for
+it to report that the engine is running, then run the two commands again. Check
+that Postgres is listening with:
+
+```bash
+docker ps --filter name=mlb-betting-postgres
+```
+
+The dashboard will persist cards once Postgres is running and migrations have
+created the local tables.
+
+Prepare self-hosted Firecrawl:
+
+```bash
+chmod +x scripts/setup_firecrawl.sh
+scripts/setup_firecrawl.sh
+```
+
+Run a local daily analysis and write the card to the dashboard database:
+
+```bash
+mlb-bot run-daily \
+  --card-date 2026-06-04 \
+  --ingest-start-date 2026-03-01 \
+  --ingest-end-date 2026-06-04
+```
+
+If `THE_ODDS_API_KEY` is configured, `run-daily` fetches MLB moneyline and totals
+prices, evaluates EV, and stores priced recommendations with direct line labels
+such as `Boston Red Sox ML -105` or `Over 8.5 runs -110`. Each priced card also
+stores the best book, model probability, implied probability, fair line, and
+play-to price. To force model-only leans:
+
+```bash
+mlb-bot run-daily \
+  --card-date 2026-06-04 \
+  --ingest-start-date 2026-03-01 \
+  --ingest-end-date 2026-06-04 \
+  --no-odds
+```
+
+When the shared Supabase log table is ready, mirror the run to Supabase:
+
+```bash
+mlb-bot run-daily --card-date 2026-06-01 --sync-supabase
+```
+
+Build the historical data lake before first real live picks:
+
+```bash
+mlb-bot historical-sources
+mlb-bot check-historical-source chadwick_register
+mlb-bot check-historical-source retrosheet_season_csvs --season 2025
+mlb-bot check-historical-source retrosheet_game_logs --season 2016
+mlb-bot check-historical-source retrosheet_game_logs --season 2025
+mlb-bot check-historical-source kaggle_umpire_scorecards
+mlb-bot ingest-historical chadwick_register
+mlb-bot ingest-historical kaggle_umpire_scorecards
+mlb-bot ingest-historical-range retrosheet_game_logs --start-season 2016 --end-season 2025
+mlb-bot stage-retrosheet-game-logs --start-season 2016 --end-season 2025
+# Optional: use --max-requests for a weather smoke test before a full backfill.
+mlb-bot ingest-open-meteo-game-weather --start-season 2016 --end-season 2025
+mlb-bot build-backtest-mart --start-season 2016 --end-season 2025
+mlb-bot train-mart-model
+mlb-bot ingest-historical kaggle_mlb_vegas_odds --record-db
+mlb-bot ingest-historical-range sbro_mlb_odds_archive \
+  --start-season 2016 \
+  --end-season 2021 \
+  --no-extract \
+  --no-materialize \
+  --record-db
+mlb-bot build-historical-odds --start-season 2016 --end-season 2025
+mlb-bot historical-odds-backtest
+```
+
+`train-mart-model` writes `model.joblib`, `metrics.json`, and `predictions.csv`
+under `data/artifacts/models/`, then records the run in Postgres when
+`DATABASE_URL` is configured. `run-daily` uses the latest saved mart model
+automatically and falls back to the transparent baseline only when no trained
+artifact is available.
+
+`historical-odds-backtest` writes `mart_mlb_priced_backtest` in DuckDB and saves
+`summary.json` plus `priced_bets.csv` under
+`data/artifacts/backtests/historical_odds_closing_line/`. The latest
+free-source closing-price benchmark covered 2017-2021 with model `0.2.0`:
+18,220 simulated recommendations, 46.57% hit rate, -505.48 units, and -2.77%
+ROI at the default threshold. Retrospective sensitivity shows much stricter
+filters did better: EV >= 40% returned +2.27% ROI and EV >= 50% returned +9.47%
+ROI. Run-line odds are ingested but not simulated yet.
+
+Run the optional signed local worker API:
+
+```bash
+mlb-bot serve
+```
+
+Install TypeScript dependencies and run the dashboard:
+
+```bash
+pnpm install
+pnpm dashboard:dev
+```
+
+Local dashboard URL:
+
+```text
+http://127.0.0.1:3010
+```
+
+The dashboard reads local Postgres directly. Local CLI jobs create recommendation
+cards, predictions, model runs, automation logs, and Telegram logs in that same
+database. Supabase env vars are also supported for the shared cloud data log,
+and optional syncing writes generic rows with `source`, `event_type`, `payload`,
+and `created_at`.
+
+Dashboard troubleshooting:
+
+- `127.0.0.1 refused to connect` means the sports dashboard dev server is not
+  running. Start it with `pnpm dashboard:dev`.
+- An `ERROR` status inside the dashboard means the page is running but cannot
+  read Postgres. Start Docker Desktop, then run
+  `docker compose --env-file .env -f infra/docker-compose.yml up -d postgres`
+  and `mlb-bot migrate`.
+- Port `3000` is intentionally avoided so this dashboard does not collide with
+  other local dashboards.
+
+Before the first real live card, build and run the historical ingestion and
+backtesting layer. Early daily cards should still be treated as paper-mode
+plumbing checks until calibration and live data freshness are reviewed over a
+meaningful sample.
+
+Historical odds gap: verified free archives currently cover MLB closing odds
+through 2021. Full 2022-2025 closing-line coverage likely needs paid historical
+access, such as The Odds API historical access or SportsDataIO odds products, or
+our own daily odds snapshots going forward.
+
+If the `mlb-bot` console command is not available in your current shell, run the
+same commands through the module entry point:
+
+```bash
+PYTHONPATH=src python3 -m mlb_betting_bot.cli migrate
+PYTHONPATH=src python3 -m mlb_betting_bot.cli run-daily --card-date 2026-06-04 --no-odds
+```
+
 ## Quick Checks
 
 ```bash
-python scripts/check_config.py
-python -m compileall src scripts
+python3 scripts/check_config.py
+python3 -m compileall src scripts
 pytest
+pnpm typecheck
 ```
 
 ## Design Principles
@@ -48,3 +203,13 @@ pytest
 - Track closing-line value, hit rate, EV estimate, realized P/L, and calibration.
 - Build MLB well first, but keep data adapters sport-agnostic where possible.
 
+## Current V1 Behavior
+
+- Produces moneyline and game-total model leans only.
+- Does not place wagers.
+- Uses the latest trained mart model for daily cards when available.
+- Calculates EV for moneyline and totals when The Odds API prices are available.
+- Skips already-started games and filters implausible MLB prices/total lines
+  before surfacing a priced recommendation.
+- Keeps analysis and selection runs local.
+- Treats scraped content as supplemental context only.

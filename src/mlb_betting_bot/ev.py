@@ -28,6 +28,22 @@ def fair_american_from_probability(probability: float) -> int:
     return round(100 * (1 - probability) / probability)
 
 
+def american_from_decimal(decimal_odds: float) -> int:
+    """Convert decimal odds into rounded American odds."""
+    if decimal_odds <= 1:
+        raise ValueError("Decimal odds must be greater than 1")
+    if decimal_odds >= 2:
+        return round((decimal_odds - 1) * 100)
+    return round(-100 / (decimal_odds - 1))
+
+
+def american_for_ev_threshold(probability: float, threshold_pct: float) -> int:
+    """Return the worst American odds that still clear a target EV threshold."""
+    _validate_probability(probability)
+    decimal_odds = (1 + threshold_pct / 100) / probability
+    return american_from_decimal(decimal_odds)
+
+
 def ev_percent(probability: float, american_odds: int) -> float:
     """Expected value percentage for a $1 stake."""
     _validate_probability(probability)
@@ -49,4 +65,3 @@ def no_vig_probabilities(two_way_odds: tuple[int, int]) -> tuple[float, float]:
 def _validate_probability(probability: float) -> None:
     if not 0 < probability < 1:
         raise ValueError("Probability must be between 0 and 1")
-

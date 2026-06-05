@@ -1,6 +1,6 @@
 # MLB Data Source Catalog
 
-Sources checked June 1, 2026. Use licensing and provider terms before production
+Sources checked June 4, 2026. Use licensing and provider terms before production
 use, especially for scraped or redistributable data.
 
 ## Free or Open Baseball Data
@@ -11,8 +11,10 @@ use, especially for scraped or redistributable data.
 | pybaseball | None | Statcast, FanGraphs, Baseball Reference, standings, Lahman/Retrosheet helpers | Python package that wraps common baseball data sources. |
 | Baseball Savant / Statcast | None | Pitch-level events, batted-ball quality, pitch movement, xwOBA-style inputs | Prefer access through pybaseball for repeatable pulls. |
 | Retrosheet | None | Historical event files, game logs, play-by-play CSVs | Excellent for historical modeling and validation. |
-| Chadwick Bureau Baseball Databank | None | Lahman-style historical batting, pitching, fielding, teams, people | Good long-run historical context; not enough for modern betting alone. |
-| Chadwick Register | None | Player/person ID mapping | Useful glue across MLBAM, Retrosheet, Baseball Reference, FanGraphs IDs. |
+| Retrosheet Game Logs | None | Lightweight game-level files with 161 fields per record | Individual season ZIPs verified for 2016 and 2025; 2016-2025 downloaded/materialized locally. |
+| Chadwick Register | None | Player/person ID mapping | Useful glue across MLBAM, Retrosheet, Baseball Reference, FanGraphs IDs; GitHub download/materialization verified. |
+| Chadwick Retrosheet / Retrosplits | None | GitHub-hosted Retrosheet-derived snapshots and split data | Useful for reproducible GitHub snapshots and fast baseline features. |
+| SABR Lahman Database | None | Lahman-style historical batting, pitching, fielding, teams, people | Current version 2025 covers 1871-2025; use as historical context, not modern betting truth. |
 
 ## Kaggle Datasets
 
@@ -20,6 +22,19 @@ use, especially for scraped or redistributable data.
 | --- | --- | --- | --- |
 | MLB Statcast data (`s903124/mlb-statcast-data`) | `KAGGLE_USERNAME`, `KAGGLE_KEY` | Historical pitch-level Statcast snapshot | License is listed as unknown; verify before use. |
 | MLB Baseball Umpire Scorecards 2015-2022 (`mattop/mlb-baseball-umpire-scorecards-2015-2022`) | `KAGGLE_USERNAME`, `KAGGLE_KEY` | Umpire tendencies and historical zone/run context | CC0 per Kaggle listing. |
+| MLB Vegas Odds (`christophertreasure/major-league-baseball-vegas-data`) | `KAGGLE_USERNAME`, `KAGGLE_KEY` | Free historical moneyline, totals, and run-line odds through 2021-style archives | Primary free closing-line benchmark source for V1. Download/materialization verified locally. |
+
+Kaggle connection checks passed June 4, 2026:
+
+- `mattop/mlb-baseball-umpire-scorecards-2015-2022` lists
+  `mlb-umpire-scorecard.csv`; download, extract, and DuckDB materialization
+  passed locally.
+- `s903124/mlb-statcast-data` lists `statcast_2017.csv` and
+  `Statcast_2018.csv` through `Statcast_2021.csv`; use as supplemental
+  snapshot only.
+- `christophertreasure/major-league-baseball-vegas-data` lists
+  `oddsData.csv` and `oddsDataMLB.csv`; download and historical odds staging
+  passed locally.
 
 ## Odds and Betting APIs
 
@@ -29,6 +44,25 @@ use, especially for scraped or redistributable data.
 | SportsDataIO | `SPORTSDATAIO_API_KEY` | MLB stats, injuries, projected/confirmed lineups, odds products | More complete but plan-gated. |
 | Odds-API.io | `ODDS_API_IO_KEY` | Alternative odds feed | Validate U.S. book and prop coverage before relying on it. |
 | SharpAPI | `SHARPAPI_KEY` | Alternative MLB odds feed | Evaluate coverage, latency, and settlement data. |
+
+## Historical Odds Archives
+
+| Source | Auth | Primary Use | Notes |
+| --- | --- | --- | --- |
+| Kaggle MLB Vegas Odds (`christophertreasure/major-league-baseball-vegas-data`) | `KAGGLE_USERNAME`, `KAGGLE_KEY` | Primary free historical closing-price benchmark | Staged locally as `kaggle_mlb_vegas_odds`; contributes 104,360 normalized odds rows for 2016-2021. |
+| Sportsbook Reviews Online MLB archive | None | Secondary/cross-check historical open/close odds archive | Staged locally as `sbro_mlb_odds_archive`; contributes 79,282 normalized odds rows for 2016-2021 from season XLSX files. |
+| The Odds API historical odds | `THE_ODDS_API_KEY` plus historical plan access | Future paid backfill for 2022-2025 and beyond | Placeholder adapter only for this milestone. See [The Odds API v4 guide](https://the-odds-api.com/liveapi/guides/v4/). |
+| SportsDataIO MLB odds warehouse | `SPORTSDATAIO_API_KEY` plus plan access | Future paid historical odds and richer market archive | Placeholder adapter only for this milestone. See [SportsDataIO MLB docs](https://sportsdata.io/developers/api-documentation/mlb). |
+
+Historical odds data gap: the verified free sources currently cover MLB closing
+odds through 2021. Full 2022-2025 closing-line coverage requires paid historical
+odds access or accumulating our own daily odds snapshots going forward.
+
+## Shared Data Log
+
+| Provider | Env Var | Primary Use | Notes |
+| --- | --- | --- | --- |
+| Supabase | `SUPABASE_URL`, `SUPABASE_KEY`, `SUPABASE_LOG_TABLE` | Shared cloud log across multiple sports-bot agents | Current client writes generic log rows with `source`, `event_type`, `payload`, and `created_at`. |
 
 ## Weather and Park Context
 
@@ -41,10 +75,13 @@ use, especially for scraped or redistributable data.
 ## Recommended Initial Data Stack
 
 1. MLB Stats API for schedule, game IDs, probable pitchers, and lineups.
-2. pybaseball/Statcast for historical pitch and batted-ball features.
-3. Retrosheet and Baseball Databank for historical baselines and ID mapping.
-4. The Odds API for current market prices.
-5. Open-Meteo first, Visual Crossing if better history/forecast consistency is
+2. Chadwick Register for cross-provider ID mapping.
+3. Retrosheet game logs for the 2016-2025 backtest label/schedule layer.
+4. Retrosheet season CSVs for richer historical team/player/play-by-play context.
+5. pybaseball/Statcast for historical pitch and batted-ball features.
+6. Kaggle MLB Vegas Odds and Sportsbook Reviews Online for the free 2016-2021
+   closing-line benchmark.
+7. The Odds API for current market prices and future self-collected snapshots.
+8. Open-Meteo first, Visual Crossing if better history/forecast consistency is
    needed.
-6. Kaggle datasets as supplemental snapshots, not the primary pipeline.
-
+9. Other Kaggle datasets as supplemental snapshots, not the primary pipeline.

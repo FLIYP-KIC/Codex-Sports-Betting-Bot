@@ -1,0 +1,375 @@
+:root {
+  --background: #f6f7f3;
+  --foreground: #151712;
+  --muted: #6c7168;
+  --surface: #ffffff;
+  --surface-alt: #eff2ea;
+  --border: #d8ddd1;
+  --accent: #246b50;
+  --accent-strong: #0e4f39;
+  --warning: #a76318;
+  --danger: #9d2f2f;
+  --shadow: 0 18px 40px rgba(33, 43, 31, 0.08);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  letter-spacing: 0;
+}
+
+body {
+  min-height: 100vh;
+}
+
+.shell {
+  width: min(1240px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 32px 0 48px;
+}
+
+.topbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 18px 0 26px;
+}
+
+.kicker {
+  margin: 0 0 8px;
+  color: var(--accent);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: clamp(2rem, 4vw, 3.6rem);
+  line-height: 1;
+  font-weight: 760;
+}
+
+h2 {
+  font-size: 1.05rem;
+  line-height: 1.2;
+}
+
+.statusPill,
+.cardStatus {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 8px 12px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.statusPill.connected {
+  border-color: rgba(36, 107, 80, 0.35);
+  color: var(--accent-strong);
+}
+
+.statusPill.error {
+  border-color: rgba(157, 47, 47, 0.35);
+  color: var(--danger);
+}
+
+.metricGrid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.metric,
+.panel,
+.notice {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.metric {
+  border-radius: 8px;
+  padding: 16px;
+  min-height: 96px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.metric span,
+.panelHeader p,
+.activityRow span,
+.leanRow small {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.metric strong {
+  font-size: 2rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.notice {
+  border-radius: 8px;
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  color: var(--warning);
+  font-weight: 700;
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(360px, 0.75fr);
+  gap: 18px;
+  align-items: stretch;
+}
+
+.workspace.lower {
+  grid-template-columns: 1fr 1fr;
+  margin-top: 18px;
+}
+
+.panel {
+  border-radius: 8px;
+  padding: 18px;
+  min-width: 0;
+}
+
+.primaryPanel {
+  min-height: 430px;
+}
+
+.panelHeader {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: flex-start;
+  margin-bottom: 18px;
+}
+
+.panelHeader.compact {
+  display: block;
+}
+
+.panelHeader.subHeader {
+  margin: 22px 0 12px;
+}
+
+.summary {
+  margin-bottom: 18px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.diagnosticGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 18px 0;
+}
+
+.diagnosticGrid.twoCol {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 0;
+}
+
+.diagnostic {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-alt);
+  padding: 12px;
+  display: grid;
+  gap: 6px;
+}
+
+.diagnostic span {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.diagnostic strong {
+  color: var(--accent-strong);
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.leanList,
+.activityList {
+  display: grid;
+  gap: 10px;
+}
+
+.leanRow,
+.activityRow,
+.emptyState {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-alt);
+  padding: 14px;
+}
+
+.leanRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+}
+
+.leanMain,
+.leanMeta {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.leanMeta {
+  text-align: right;
+}
+
+.leanRow span {
+  color: var(--muted);
+  text-transform: uppercase;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.leanRow strong {
+  color: var(--accent-strong);
+}
+
+.emptyState {
+  color: var(--muted);
+  min-height: 72px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+}
+
+.activityRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.modelRunList {
+  display: grid;
+  gap: 10px;
+}
+
+.modelRunRow {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  display: grid;
+  gap: 12px;
+}
+
+.modelRunTitle {
+  display: grid;
+  gap: 4px;
+}
+
+.modelRunTitle span,
+.modelRunMetrics small {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.modelRunMetrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.modelRunMetrics span {
+  display: grid;
+  gap: 3px;
+}
+
+.modelRunMetrics small {
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.modelRunMetrics strong {
+  color: var(--accent-strong);
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.activityRow div {
+  display: grid;
+  gap: 4px;
+}
+
+.activityRow small {
+  color: var(--accent-strong);
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+@media (max-width: 920px) {
+  .metricGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .workspace,
+  .workspace.lower {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .shell {
+    width: min(100% - 20px, 1240px);
+    padding-top: 20px;
+  }
+
+  .topbar {
+    display: grid;
+    align-items: start;
+  }
+
+  .metricGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .leanRow {
+    grid-template-columns: 1fr;
+  }
+
+  .leanMeta {
+    text-align: left;
+  }
+
+  .diagnosticGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .diagnosticGrid.twoCol {
+    grid-template-columns: 1fr;
+  }
+}

@@ -3,14 +3,20 @@
 __pycache__/
 .pytest_cache/
 .ruff_cache/
+.firecrawl/
+.trigger/
+node_modules/
+*.tsbuildinfo
 
 data/
 *.duckdb
 *.duckdb.wal
+vendor/
 
 dist/
 build/
 *.egg-info/
+.next/
+.turbo/
 
 .DS_Store
-

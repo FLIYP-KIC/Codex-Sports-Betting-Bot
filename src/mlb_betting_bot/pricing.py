@@ -16,6 +16,7 @@ from mlb_betting_bot.ev import (
 from mlb_betting_bot.markets import MarketType, minimum_edge_threshold
 from mlb_betting_bot.modeling import GamePrediction
 from mlb_betting_bot.risk import BankrollPolicy
+from mlb_betting_bot.tightening import dedupe_correlated_recommendations
 
 
 TOTAL_RUNS_PROBABILITY_SCALE = 2.25
@@ -65,14 +66,17 @@ def build_priced_recommendations(
         candidates.extend(_moneyline_candidates(prediction, outcomes, bankroll, limits_policy))
         candidates.extend(_total_candidates(prediction, outcomes, bankroll, limits_policy))
 
-    selected = _apply_exposure_caps(candidates, bankroll, limits_policy)
+    deduped_candidates, dedupe_summary = dedupe_correlated_recommendations(candidates)
+    selected = _apply_exposure_caps(deduped_candidates, bankroll, limits_policy)
     return selected, {
         "events_available": len(odds_events),
         "predictions": len(predictions),
         "matched_events": matched_events,
         "skipped_started_events": skipped_started_events,
         "raw_candidates": len(candidates),
+        "deduped_candidates": len(deduped_candidates),
         "selected_candidates": len(selected),
+        "dedupe": dedupe_summary,
     }
 
 
@@ -211,9 +215,20 @@ def _total_candidates(
 
 
 def total_over_probability(expected_total_runs: float, line: float) -> float:
-    logit = (expected_total_runs - line) / TOTAL_RUNS_PROBABILITY_SCALE
+    logit = (expected_total_runs - line) / total_probability_scale(line)
     probability = 1 / (1 + math.exp(-logit))
     return round(probability, 4)
+
+
+def total_probability_scale(line: float) -> float:
+    """Line-aware shrinkage for totals so extreme lines do not create runaway EV."""
+    if line >= 12:
+        return 3.35
+    if line >= 10.5:
+        return 2.85
+    if line <= 7:
+        return 2.65
+    return TOTAL_RUNS_PROBABILITY_SCALE
 
 
 def _candidate_dict(

@@ -44,6 +44,8 @@ class Settings:
     kaggle_key: str | None
     visual_crossing_api_key: str | None
     openweather_api_key: str | None
+    polymarket_enabled: bool
+    polymarket_us_gateway_url: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -71,6 +73,11 @@ class Settings:
             kaggle_key=os.getenv("KAGGLE_KEY") or None,
             visual_crossing_api_key=os.getenv("VISUAL_CROSSING_API_KEY") or None,
             openweather_api_key=os.getenv("OPENWEATHER_API_KEY") or None,
+            polymarket_enabled=_bool_env("POLYMARKET_ENABLED", True),
+            polymarket_us_gateway_url=os.getenv(
+                "POLYMARKET_US_GATEWAY_URL",
+                "https://gateway.polymarket.us",
+            ),
         )
 
     def configured_providers(self) -> list[str]:
@@ -97,6 +104,8 @@ class Settings:
             providers.append("Local Worker")
         if self.firecrawl_api_url:
             providers.append("Firecrawl")
+        if self.polymarket_enabled:
+            providers.append("Polymarket US")
         if self.telegram_bot_token and self.telegram_chat_id:
             providers.append("Telegram")
         providers.append("MLB Stats API")

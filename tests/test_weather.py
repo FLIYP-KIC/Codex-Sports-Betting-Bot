@@ -4,7 +4,10 @@ from datetime import date
 
 import duckdb
 
-from mlb_betting_bot.weather import build_open_meteo_game_weather
+from mlb_betting_bot.weather import (
+    build_open_meteo_forecast_snapshots,
+    build_open_meteo_game_weather,
+)
 
 
 class FakeOpenMeteoClient:
@@ -25,6 +28,23 @@ class FakeOpenMeteoClient:
                 "wind_speed_10m": [8.1, 12.3],
                 "wind_direction_10m": [180, 210],
                 "surface_pressure": [1009.1, 1011.4],
+            }
+        }
+
+    def forecast(self, latitude, longitude, forecast_date):
+        return {
+            "daily": {
+                "temperature_2m_max": [82.0],
+                "temperature_2m_min": [71.0],
+                "precipitation_probability_max": [35],
+            },
+            "hourly": {
+                "time": ["2026-06-09T22:00", "2026-06-09T23:00"],
+                "temperature_2m": [78.0, 76.5],
+                "precipitation_probability": [10, 25],
+                "precipitation": [0.0, 0.01],
+                "wind_speed_10m": [6.5, 9.2],
+                "wind_direction_10m": [170, 190],
             }
         }
 
@@ -79,3 +99,25 @@ def test_build_open_meteo_game_weather_stages_game_rows(tmp_path) -> None:
         ("g1", "2016-04-03T19:00", 61.2, 0.0, 8.1),
         ("g2", "2016-04-04T13:00", 68.5, 0.02, 12.3),
     ]
+
+
+def test_build_open_meteo_forecast_snapshots_maps_venue() -> None:
+    rows = build_open_meteo_forecast_snapshots(
+        [
+            {
+                "game_date": "2026-06-09",
+                "mlb_game_pk": 123,
+                "venue_name": "Kauffman Stadium",
+                "start_time": "2026-06-09T23:10:00Z",
+            }
+        ],
+        forecast_date=date(2026, 6, 9),
+        client=FakeOpenMeteoClient(),
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["temperature_max_f"] == 82.0
+    assert rows[0]["forecast_hour_local"] == "2026-06-09T23:00"
+    assert rows[0]["temperature_2m_f"] == 76.5
+    assert rows[0]["wind_speed_10m_mph"] == 9.2
+    assert rows[0]["roof_type"] == "outdoor"

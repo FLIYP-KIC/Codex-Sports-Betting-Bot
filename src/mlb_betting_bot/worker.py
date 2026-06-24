@@ -9,14 +9,23 @@ from zoneinfo import ZoneInfo
 from fastapi import FastAPI, HTTPException, Request
 
 from mlb_betting_bot.backtesting import DEFAULT_SPLIT, run_baseline_backtest
+from mlb_betting_bot.calibration import (
+    apply_paper_gate_to_card,
+    default_ev_policy,
+    ev_policy_from_store_row,
+)
 from mlb_betting_bot.config import Settings, load_settings
 from mlb_betting_bot.ingestion import ingest_mlb_schedule
 from mlb_betting_bot.mart_model import MART_TARGET
+from mlb_betting_bot.market_snapshots import build_odds_snapshot_records, summarize_odds_snapshots
 from mlb_betting_bot.odds import TheOddsAPIClient
+from mlb_betting_bot.paper import attach_paper_tracking
+from mlb_betting_bot.polymarket import attach_polymarket_references_to_card, ingest_polymarket_mlb
 from mlb_betting_bot.scoring import score_daily_card_with_odds
 from mlb_betting_bot.security import verify_signature
 from mlb_betting_bot.storage import PostgresStore
 from mlb_betting_bot.telegram import format_card_for_telegram, send_telegram_message
+from mlb_betting_bot.tightening import apply_tightening_to_card
 
 
 app = FastAPI(title="MLB Betting Bot Local Worker")
@@ -87,11 +96,23 @@ async def score_daily(request: Request) -> dict[str, Any]:
         )
         odds_events = odds_response.events
         odds_usage = odds_response.usage
-        store.save_raw_payload(
+        raw_payload_id = store.save_raw_payload(
             provider="the_odds_api",
             endpoint="/v4/sports/baseball_mlb/odds",
             params={"regions": "us", "markets": "h2h,totals", "odds_format": "american"},
             payload={"events": odds_events, "usage": odds_usage},
+        )
+        records = build_odds_snapshot_records(
+            odds_events,
+            provider="the_odds_api",
+            raw_payload_id=raw_payload_id,
+        )
+        store.insert_odds_snapshots(records)
+        store.insert_source_health_run(
+            source="the_odds_api",
+            category="odds",
+            status="success",
+            metrics={"summary": summarize_odds_snapshots(records), "usage": odds_usage},
         )
     model_run_id, model_artifact = _resolve_trained_model(store)
     games = store.fetch_games(None, card_date)
@@ -102,13 +123,53 @@ async def score_daily(request: Request) -> dict[str, Any]:
         bankroll=settings.bankroll,
         model_artifact=model_artifact,
     )
+    polymarket_result = None
+    if payload.get("use_polymarket", True) and settings.polymarket_enabled:
+        polymarket_result = ingest_polymarket_mlb(
+            settings=settings,
+            store=store,
+            card_date=card_date,
+            write=True,
+        )
+        card = attach_polymarket_references_to_card(card, polymarket_result)
+    card = apply_paper_gate_to_card(card, policy=_active_ev_policy(store))
+    card = _apply_model_tightening(card, store, card_date)
+    card = attach_paper_tracking(card)
     card_id = store.insert_recommendation_card(card)
     store.insert_predictions(model_run_id, card["predictions"], datetime.fromisoformat(card["as_of"]))
+    paper_bets_inserted = store.insert_paper_bets_from_card(card_id, model_run_id, card)
+    card = attach_paper_tracking(card, inserted=paper_bets_inserted)
+    store.update_recommendation_card(card_id, card)
     result = {
         "card": card,
         "odds_usage": odds_usage,
         "model": _model_echo(model_run_id, model_artifact),
+        "paper_bets": {"inserted": paper_bets_inserted},
+        "polymarket": {
+            "coverage": polymarket_result.get("coverage") if polymarket_result else None,
+            "writes": polymarket_result.get("writes") if polymarket_result else False,
+            "provider_errors": polymarket_result.get("provider_errors") if polymarket_result else [],
+        },
     }
+    if payload.get("send_telegram", True):
+        if settings.telegram_bot_token and settings.telegram_chat_id:
+            message = format_card_for_telegram(card)
+            response = send_telegram_message(
+                settings.telegram_bot_token,
+                settings.telegram_chat_id,
+                message,
+            )
+            message_id = str((response.get("result") or {}).get("message_id", ""))
+            store.insert_telegram_message(
+                settings.telegram_chat_id,
+                "daily_card",
+                message,
+                "sent",
+                telegram_message_id=message_id,
+            )
+            result["telegram"] = {"status": "sent", "message_id": message_id}
+        else:
+            result["telegram"] = {"status": "skipped_missing_config"}
     store.insert_automation_run("local_worker", "score_daily", "success", payload, result)
     return {"ok": True, "card_id": card_id, **result}
 
@@ -209,3 +270,29 @@ def _model_echo(model_run_id: str | None, model_artifact: Path | None) -> dict[s
         "model_run_id": model_run_id,
         "artifact": str(model_artifact) if model_artifact else None,
     }
+
+
+def _active_ev_policy(store: PostgresStore):
+    try:
+        return ev_policy_from_store_row(store.active_ev_policy_run())
+    except Exception:
+        return default_ev_policy()
+
+
+def _apply_model_tightening(
+    card: dict[str, Any],
+    store: PostgresStore,
+    card_date: date,
+) -> dict[str, Any]:
+    try:
+        context_by_game = store.fetch_latest_game_context(card_date)
+        clv_trends = store.fetch_clv_trends()
+    except Exception:
+        context_by_game = {}
+        clv_trends = {}
+    return apply_tightening_to_card(
+        card,
+        context_by_game=context_by_game,
+        clv_trends=clv_trends,
+        as_of=datetime.fromisoformat(str(card["as_of"]).replace("Z", "+00:00")),
+    )

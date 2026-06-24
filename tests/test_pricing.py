@@ -5,6 +5,7 @@ from mlb_betting_bot.pricing import (
     build_priced_recommendations,
     flatten_event_outcomes,
     match_odds_event,
+    total_probability_scale,
     total_over_probability,
 )
 
@@ -93,12 +94,46 @@ def test_build_priced_recommendations_filters_outlier_totals_and_dedupes_books()
     assert totals[0]["odds"] == -105
 
 
+def test_build_priced_recommendations_dedupes_alternate_total_lines() -> None:
+    prediction = _sample_prediction()
+    prediction = GamePrediction(
+        mlb_game_pk=prediction.mlb_game_pk,
+        home_team=prediction.home_team,
+        away_team=prediction.away_team,
+        home_win_probability=prediction.home_win_probability,
+        expected_total_runs=6.0,
+        moneyline_lean=prediction.moneyline_lean,
+        total_lean="UNDER",
+        as_of=prediction.as_of,
+    )
+    event = _sample_odds_event()
+    event["bookmakers"][0]["markets"][1]["outcomes"].extend(
+        [
+            {"name": "Over", "price": -110, "point": 9.0},
+            {"name": "Under", "price": -110, "point": 9.0},
+        ]
+    )
+
+    recs, summary = build_priced_recommendations(
+        predictions=[prediction],
+        odds_events=[event],
+        bankroll=1000,
+    )
+
+    under_totals = [
+        rec for rec in recs if rec["market"] == "total" and rec["selection"].startswith("Under")
+    ]
+    assert len(under_totals) == 1
+    assert summary["dedupe"]["dropped_correlated_alternates"] >= 1
+
+
 def test_total_over_probability_moves_with_expected_runs() -> None:
     low = total_over_probability(7.0, 8.5)
     high = total_over_probability(10.0, 8.5)
 
     assert low < 0.5
     assert high > 0.5
+    assert total_probability_scale(12.5) > total_probability_scale(8.5)
 
 
 def _sample_prediction() -> GamePrediction:

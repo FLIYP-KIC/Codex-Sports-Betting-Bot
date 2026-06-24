@@ -14,11 +14,25 @@ def format_card_for_telegram(card: dict[str, Any]) -> str:
         f"Status: {card.get('status', 'unknown')}",
         str(card.get("summary", "")),
     ]
+    paper_tracking = card.get("paper_tracking") or {}
+    if isinstance(paper_tracking, dict) and paper_tracking.get("eligible_recommendations"):
+        eligible = paper_tracking.get("eligible_recommendations")
+        inserted = paper_tracking.get("inserted")
+        stake_units = paper_tracking.get("stake_units")
+        suffix = (
+            f"{inserted} new tracked"
+            if isinstance(inserted, int)
+            else "preview/no writes"
+        )
+        unit_text = f" · {stake_units:g}u each" if isinstance(stake_units, (int, float)) else ""
+        lines.append(f"Paper tracking: {eligible} eligible · {suffix}{unit_text}")
+
     recommendations = card.get("recommendations") or []
     if recommendations:
         lines.append("")
         lines.append("Recommendations:")
         for rec in recommendations[:10]:
+            matchup = _format_matchup(rec)
             line = rec.get("display_line") or rec.get("selection")
             price = format_american_odds(rec.get("odds")) if isinstance(rec.get("odds"), int) else "-"
             ev = _format_pct(rec.get("ev_pct"))
@@ -28,9 +42,25 @@ def format_card_for_telegram(card: dict[str, Any]) -> str:
                 if isinstance(rec.get("play_to_odds"), int)
                 else "-"
             )
+            stake = _format_stake(rec.get("stake"))
             lines.append(
-                f"- {line} at {price} ({book}) | EV {ev} | play to {play_to}"
+                f"- {matchup}: {line} at {price} ({book}) | EV {ev} | play to {play_to} | stake {stake}"
+                if matchup
+                else f"- {line} at {price} ({book}) | EV {ev} | play to {play_to} | stake {stake}"
             )
+            polymarket = rec.get("polymarket_reference")
+            if isinstance(polymarket, dict):
+                pm_price = _format_price(polymarket.get("price"))
+                pm_odds = (
+                    format_american_odds(polymarket.get("american_odds"))
+                    if isinstance(polymarket.get("american_odds"), int)
+                    else "-"
+                )
+                pm_edge = _format_signed_pct(polymarket.get("edge_pct"))
+                pm_roi = _format_signed_pct(polymarket.get("roi_on_cost_pct"))
+                lines.append(
+                    f"  Polymarket: {pm_price} ({pm_odds}) | edge {pm_edge} | cost ROI {pm_roi}"
+                )
     else:
         lines.append("")
         lines.append("No recommended wagers. This is recommendation-only mode.")
@@ -56,3 +86,30 @@ def _format_pct(value: Any) -> str:
     if isinstance(value, (int, float)):
         return f"{value:.2f}%"
     return "-"
+
+
+def _format_stake(value: Any) -> str:
+    if isinstance(value, (int, float)):
+        return f"${value:.2f}"
+    return "paper"
+
+
+def _format_price(value: Any) -> str:
+    if isinstance(value, (int, float)):
+        return f"{value * 100:.1f}c"
+    return "-"
+
+
+def _format_signed_pct(value: Any) -> str:
+    if isinstance(value, (int, float)):
+        prefix = "+" if value > 0 else ""
+        return f"{prefix}{value:.2f}%"
+    return "-"
+
+
+def _format_matchup(recommendation: dict[str, Any]) -> str:
+    away_team = str(recommendation.get("away_team") or "").strip()
+    home_team = str(recommendation.get("home_team") or "").strip()
+    if away_team and home_team:
+        return f"{away_team} at {home_team}"
+    return away_team or home_team

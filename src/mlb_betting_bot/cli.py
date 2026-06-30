@@ -9,6 +9,10 @@ import duckdb
 import typer
 import uvicorn
 
+from mlb_betting_bot.action_strategy import (
+    DEFAULT_CAP_LEVELS,
+    build_action_cap_diagnostics,
+)
 from mlb_betting_bot.actual_bets import (
     build_actual_bet_records_from_card_row,
     build_june_5_2026_actual_backfill_records,
@@ -29,7 +33,12 @@ from mlb_betting_bot.clv import build_closing_update, closing_snapshot_for_bet
 from mlb_betting_bot.clients.mlb_stats import MLBStatsClient, normalize_schedule_games
 from mlb_betting_bot.config import load_settings
 from mlb_betting_bot.clients.supabase import SupabaseClient
-from mlb_betting_bot.daily import build_daily_preview, model_echo, resolve_trained_model
+from mlb_betting_bot.daily import (
+    build_daily_preview,
+    build_daily_preview_comparison,
+    model_echo,
+    resolve_trained_model,
+)
 from mlb_betting_bot.game_context import build_game_context_snapshot, summarize_game_context
 from mlb_betting_bot.historical_sources import (
     check_historical_source_connection,
@@ -62,6 +71,7 @@ from mlb_betting_bot.paper import (
 from mlb_betting_bot.polymarket import attach_polymarket_references_to_card, ingest_polymarket_mlb
 from mlb_betting_bot.runline import build_runline_backtest_diagnostics
 from mlb_betting_bot.scoring import score_daily_card_with_odds
+from mlb_betting_bot.slate_performance import build_slate_performance_report
 from mlb_betting_bot.storage import PostgresStore
 from mlb_betting_bot.supabase_log import build_log_record
 from mlb_betting_bot.telegram import format_card_for_telegram, send_telegram_message
@@ -530,6 +540,64 @@ def audit_model_noise() -> None:
     typer.echo(json.dumps(payload, indent=2, default=str))
 
 
+@app.command("action-cap-diagnostics")
+def action_cap_diagnostics(
+    days: int = typer.Option(30, min=1),
+    cap_level: list[float] = typer.Option(
+        list(DEFAULT_CAP_LEVELS),
+        "--cap-level",
+        help="Daily exposure cap as a decimal, e.g. 0.08 for 8%.",
+    ),
+) -> None:
+    """Compare candidate counts and observed paper outcomes under alternate action caps."""
+    store = _store()
+    end = date.today()
+    start = end - timedelta(days=days - 1)
+    cards = store.fetch_recommendation_cards(start, end)
+    paper_bets = store.fetch_paper_bets(start_date=start, end_date=end)
+    result = build_action_cap_diagnostics(
+        cards,
+        paper_bets,
+        cap_levels=tuple(cap_level),
+    )
+    typer.echo(
+        json.dumps(
+            {
+                "start_date": start.isoformat(),
+                "end_date": end.isoformat(),
+                **result,
+            },
+            indent=2,
+            default=str,
+        )
+    )
+
+
+@app.command("slate-performance")
+def slate_performance(
+    start_date: str = typer.Option(...),
+    end_date: str = typer.Option(...),
+) -> None:
+    """Evaluate every stored card candidate against final game scores."""
+    store = _store()
+    start = _parse_date_option(start_date, "start-date")
+    end = _parse_date_option(end_date, "end-date")
+    cards = store.fetch_recommendation_cards(start, end)
+    games = store.fetch_games(start, end)
+    result = build_slate_performance_report(cards, games)
+    typer.echo(
+        json.dumps(
+            {
+                "start_date": start.isoformat(),
+                "end_date": end.isoformat(),
+                **result,
+            },
+            indent=2,
+            default=str,
+        )
+    )
+
+
 @app.command("train-mart-model")
 def train_mart_model(
     table_name: str = typer.Option("mart_mlb_game_backtest"),
@@ -617,6 +685,28 @@ def preview_daily(
     store = _store()
     card_day = _parse_date_option(card_date, "card-date")
     result = build_daily_preview(
+        settings=settings,
+        store=store,
+        card_date=card_day,
+        use_odds=use_odds,
+        use_trained_model=use_trained_model,
+        use_polymarket=use_polymarket,
+    )
+    typer.echo(json.dumps(result, indent=2, default=str))
+
+
+@app.command("compare-daily-preview")
+def compare_daily_preview(
+    card_date: str = typer.Option(...),
+    use_odds: bool = typer.Option(True, "--use-odds/--no-odds"),
+    use_trained_model: bool = typer.Option(True, "--use-trained-model/--baseline-model"),
+    use_polymarket: bool = typer.Option(True, "--use-polymarket/--no-polymarket"),
+) -> None:
+    """Compare a live dry-run preview against the latest stored card for the same date."""
+    settings = load_settings()
+    store = _store()
+    card_day = _parse_date_option(card_date, "card-date")
+    result = build_daily_preview_comparison(
         settings=settings,
         store=store,
         card_date=card_day,

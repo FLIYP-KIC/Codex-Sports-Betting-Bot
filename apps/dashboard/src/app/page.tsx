@@ -252,7 +252,7 @@ export default async function DashboardPage({
             {!recommendations.length ? <EmptyState>No recommendations on the latest card.</EmptyState> : null}
           </div>
           <div className="cc-cardFooter">
-            <span>Display EV Summary <strong>{formatPct(sumNumbers(recommendations.map((rec) => numberValue(rec.display_ev_pct ?? rec.ev_pct))))}</strong></span>
+            <span>Raw EV Summary <strong>{formatPct(sumNumbers(recommendations.map((rec) => numberValue(rec.display_ev_pct ?? rec.ev_pct))))}</strong></span>
           </div>
         </SectionCard>
 

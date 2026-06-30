@@ -1,6 +1,6 @@
 import { AlertTriangle, Brain, ClipboardList, Percent, ShieldCheck, TrendingUp } from "lucide-react";
 import { AppShell } from "../../components/command-center/app-shell";
-import { MetricCard, Notice, PageHeader, SectionCard, StatusBadge } from "../../components/command-center/ui";
+import { CommandLink, MetricCard, Notice, PageHeader, SectionCard, StatusBadge } from "../../components/command-center/ui";
 import { getDashboardData } from "../../lib/data";
 import { formatPct, formatTime, formatUnits } from "../../lib/format";
 
@@ -20,7 +20,11 @@ export default async function ModelAuditPage() {
 
   return (
     <AppShell connectionStatus={data.connectionStatus}>
-      <PageHeader title="Model Audit" description="Paper recommendations and model diagnostics, separate from actual ROI." />
+      <PageHeader
+        title="Model Audit"
+        description="Paper recommendations and model diagnostics, separate from actual ROI."
+        actions={<CommandLink href="/slate-performance">Slate Performance</CommandLink>}
+      />
       {data.connectionStatus === "error" ? <Notice tone="negative">Database error: {data.error}</Notice> : null}
 
       <div className="cc-metricGrid performance">
@@ -81,7 +85,7 @@ export default async function ModelAuditPage() {
             <div className="cc-listRow static">
               <span><StatusBadge tone={tightening ? "positive" : "warning"}>{tightening ? "applied" : "missing"}</StatusBadge></span>
               <strong>{String(tightening?.version ?? "No tightening metadata on latest card")}</strong>
-              <small>Raw EV cap {formatPct(Number(tightening?.display_ev_cap_pct ?? 25), 0)} · high disagreement {formatPct(Number(tightening?.high_market_disagreement_pp ?? 10), 0)}</small>
+              <small>EV display {String(tightening?.display_ev_policy ?? "uncapped raw EV")} · high disagreement {formatPct(Number(tightening?.high_market_disagreement_pp ?? 10), 0)}</small>
             </div>
             <div className="cc-listRow static">
               <span><StatusBadge tone="warning">dedupe</StatusBadge></span>

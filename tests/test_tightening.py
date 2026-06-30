@@ -21,7 +21,22 @@ def test_dedupe_correlated_recommendations_keeps_best_total_side() -> None:
     assert deduped[0]["correlated_alternates_count"] == 1
 
 
-def test_enrich_recommendation_caps_ev_and_flags_disagreement() -> None:
+def test_enrich_recommendation_shows_uncapped_high_ev_as_non_blocking_diagnostic() -> None:
+    rec = enrich_recommendation(
+        _rec(ev_pct=44, model_probability=0.54, implied_probability=0.49),
+        context={"context_confidence": 0.9},
+        clv_trend={"samples": 8, "avg_clv_implied_delta_pct": 0.6},
+    )
+
+    assert rec["raw_ev_pct"] == 44
+    assert rec["display_ev_pct"] == 44
+    assert rec["market_disagreement_pp"] == 5
+    assert "high_raw_ev_review" in rec["review_flags"]
+    assert "high_disagreement_review" not in rec["review_flags"]
+    assert rec["adjusted_selection_status"] == "tracked"
+
+
+def test_enrich_recommendation_keeps_high_disagreement_as_blocking_review() -> None:
     rec = enrich_recommendation(
         _rec(ev_pct=44, model_probability=0.62, implied_probability=0.48),
         context={"context_confidence": 0.9},
@@ -29,7 +44,7 @@ def test_enrich_recommendation_caps_ev_and_flags_disagreement() -> None:
     )
 
     assert rec["raw_ev_pct"] == 44
-    assert rec["display_ev_pct"] == 25
+    assert rec["display_ev_pct"] == 44
     assert rec["market_disagreement_pp"] == 14
     assert "high_raw_ev_review" in rec["review_flags"]
     assert "high_disagreement_review" in rec["review_flags"]

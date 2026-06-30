@@ -132,11 +132,18 @@ def apply_paper_gate_to_card(
         classify_recommendation(rec, policy=active_policy, as_of=timestamp)
         for rec in list(card.get("recommendations") or [])
     ]
+    evaluated_recommendations = [
+        classify_recommendation(rec, policy=active_policy, as_of=timestamp)
+        for rec in list(card.get("evaluated_recommendations") or [])
+    ]
     counts = _selection_counts(recommendations)
     updated["recommendations"] = recommendations
+    if "evaluated_recommendations" in card:
+        updated["evaluated_recommendations"] = evaluated_recommendations
     updated["calibration_policy"] = {
         **active_policy.as_dict(),
         "selection_counts": counts,
+        "evaluated_selection_counts": _selection_counts(evaluated_recommendations),
         "applied_at": timestamp.isoformat(),
     }
     updated["summary"] = _summary_with_gate(card, counts)

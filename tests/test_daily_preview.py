@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from mlb_betting_bot.config import Settings
-from mlb_betting_bot.daily import _active_ev_policy, build_daily_preview
+from mlb_betting_bot.daily import _active_ev_policy, build_daily_preview, build_daily_preview_comparison
 
 
 def test_preview_daily_scores_live_schedule_without_store_writes() -> None:
@@ -42,6 +42,28 @@ def test_active_ev_policy_uses_store_policy_when_available() -> None:
     assert policy.source == "postgres"
 
 
+def test_compare_daily_preview_reports_stored_vs_preview_diff_without_writes() -> None:
+    store = StoreWithStoredCard()
+    result = build_daily_preview_comparison(
+        settings=_settings(),
+        store=store,
+        card_date=datetime(2026, 6, 5, tzinfo=timezone.utc).date(),
+        use_odds=True,
+        use_trained_model=False,
+        use_polymarket=False,
+        schedule_client=FakeScheduleClient(),
+        odds_client=FakeOddsClient(),
+        as_of=datetime(2026, 6, 5, 18, 0, tzinfo=timezone.utc),
+    )
+
+    assert result["mode"] == "preview_compare"
+    assert result["writes"] is False
+    assert result["deltas"]["recommendation_count"] == {"stored": 1, "preview": 0, "delta": -1}
+    assert result["deltas"]["recommendations"]["removed"][0]["selection"] == "Under 8.5 runs"
+    assert result["odds"]["usage"] == {"requests_remaining": 99}
+    assert store.write_calls == []
+
+
 class ReadOnlyStore:
     def __init__(self) -> None:
         self.write_calls: list[str] = []
@@ -63,6 +85,41 @@ class ReadOnlyStore:
     def insert_predictions(self, *args, **kwargs):
         self.write_calls.append("insert_predictions")
         raise AssertionError("preview must not insert predictions")
+
+
+class StoreWithStoredCard(ReadOnlyStore):
+    def fetch_recommendation_cards(self, start_date=None, end_date=None):
+        return [
+            {
+                "id": "stored-card",
+                "card_date": "2026-06-05",
+                "as_of": "2026-06-05T16:00:00+00:00",
+                "card": {
+                    "as_of": "2026-06-05T16:00:00+00:00",
+                    "status": "PRICED_EV",
+                    "summary": "stored summary",
+                    "recommendations": [
+                        {
+                            "mlb_game_pk": 1,
+                            "away_team": "Away 1",
+                            "home_team": "Home 1",
+                            "market": "total",
+                            "selection": "Under 8.5",
+                            "display_line": "Under 8.5 runs",
+                            "line": 8.5,
+                            "book": "StoredBook",
+                            "odds": -110,
+                            "ev_pct": 12.5,
+                            "display_ev_pct": 12.5,
+                            "selection_status": "watchlist",
+                            "adjusted_selection_status": "watchlist",
+                            "review_flags": ["clv_no_data"],
+                        }
+                    ],
+                },
+                "created_at": "2026-06-05T16:00:00+00:00",
+            }
+        ]
 
 
 class StoreWithActivePolicy:

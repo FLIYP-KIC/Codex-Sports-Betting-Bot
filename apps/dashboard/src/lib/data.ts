@@ -122,6 +122,67 @@ export type PerformanceBreakdown = {
   clvPct: number | null;
 };
 
+export type SlatePerformanceData = {
+  connectionStatus: DashboardData["connectionStatus"];
+  error?: string;
+  window: WindowKey;
+  summary: SlatePerformanceSummary;
+  segments: {
+    selectedState: SlatePerformanceSegment[];
+    market: SlatePerformanceSegment[];
+    selectionStatus: SlatePerformanceSegment[];
+    evBucket: SlatePerformanceSegment[];
+    disagreementBucket: SlatePerformanceSegment[];
+    reviewFlag: SlatePerformanceSegment[];
+  };
+  recommendations: string[];
+  recent: SlatePerformanceCandidate[];
+};
+
+export type SlatePerformanceSummary = SlatePerformanceMetrics & {
+  totalEvaluated: number;
+  selected: number;
+  capSkipped: number;
+};
+
+export type SlatePerformanceSegment = SlatePerformanceMetrics & {
+  segment: string;
+};
+
+export type SlatePerformanceMetrics = {
+  candidates: number;
+  settled: number;
+  wins: number;
+  losses: number;
+  pushes: number;
+  open: number;
+  netUnits: number;
+  roiPct: number;
+  hitRate: number;
+  maxDrawdownUnits: number;
+};
+
+export type SlatePerformanceCandidate = {
+  cardDate: string;
+  mlbGamePk: number;
+  awayTeam: string;
+  homeTeam: string;
+  market: string;
+  selection: string;
+  displayLine: string;
+  book: string | null;
+  odds: number | null;
+  line: number | null;
+  evPct: number | null;
+  marketDisagreementPp: number | null;
+  selectionStatus: string;
+  adjustedSelectionStatus: string;
+  selectedState: "selected" | "cap_skipped" | "not_selected";
+  reviewFlags: string[];
+  result: string;
+  profitUnits: number;
+};
+
 export type ActualSummary = {
   today: number;
   open: number;
@@ -189,7 +250,9 @@ export type CardRow = {
     status?: string;
     summary?: string;
     recommendations?: Array<Record<string, unknown>>;
+    evaluated_recommendations?: Array<Record<string, unknown>>;
     predictions?: Array<Record<string, unknown>>;
+    selection_policy?: Record<string, unknown> | null;
     tightening?: Record<string, unknown>;
   };
   created_at?: string;
@@ -262,7 +325,9 @@ export function getPool() {
   if (!pool) {
     pool = new Pool({
       connectionString: process.env.DATABASE_URL,
-      connectionTimeoutMillis: 3000
+      connectionTimeoutMillis: 3000,
+      query_timeout: 5000,
+      statement_timeout: 5000
     });
   }
   return pool;
@@ -549,6 +614,43 @@ export async function getPerformanceData(windowKey: WindowKey = "30d"): Promise<
   }
 }
 
+export async function getSlatePerformanceData(windowKey: WindowKey = "30d"): Promise<SlatePerformanceData> {
+  const db = getPool();
+  if (!db) {
+    return emptySlatePerformanceData("missing_env", windowKey);
+  }
+  try {
+    const cardWindow = buildDateWindowFilter(windowKey, "card_date");
+    const gameWindow = buildDateWindowFilter(windowKey, "game_date");
+    const [cards, games] = await Promise.all([
+      db.query(
+        `SELECT id, card_date, as_of, status, summary, card, created_at
+         FROM recommendation_cards
+         ${cardWindow.whereSql}
+         ORDER BY card_date ASC, as_of ASC
+         LIMIT 500`,
+        cardWindow.params
+      ),
+      db.query(
+        `SELECT mlb_game_pk, game_date, start_time, away_team_name, home_team_name,
+                status, away_score, home_score
+         FROM games
+         ${gameWindow.whereSql}
+         ORDER BY game_date ASC, mlb_game_pk ASC
+         LIMIT 5000`,
+        gameWindow.params
+      )
+    ]);
+    return buildSlatePerformanceData(
+      windowKey,
+      cards.rows.map(toCardRow),
+      games.rows.map(toGameRow)
+    );
+  } catch (error) {
+    return emptySlatePerformanceData("error", windowKey, formatDatabaseError(error));
+  }
+}
+
 export async function getActualBet(id: string): Promise<ActualBetRow | null> {
   const db = getPool();
   if (!db) {
@@ -719,12 +821,16 @@ const POLYMARKET_COVERAGE_FOR_DATE_SQL = `
 `;
 
 function buildWindowFilter(windowKey: WindowKey) {
+  return buildDateWindowFilter(windowKey, "game_date");
+}
+
+function buildDateWindowFilter(windowKey: WindowKey, columnName: "game_date" | "card_date") {
   const option = WINDOW_OPTIONS.find((item) => item.key === windowKey);
   if (!option?.days) {
     return { whereSql: "", params: [] as unknown[] };
   }
   return {
-    whereSql: "WHERE game_date >= ((timezone('America/Puerto_Rico', now()))::date - $1::int)",
+    whereSql: `WHERE ${columnName} >= ((timezone('America/Puerto_Rico', now()))::date - $1::int)`,
     params: [option.days - 1] as unknown[]
   };
 }
@@ -918,6 +1024,304 @@ function emptyPerformanceData(
     byBook: [],
     results: []
   };
+}
+
+function buildSlatePerformanceData(
+  windowKey: WindowKey,
+  cards: CardRow[],
+  games: GameRow[]
+): SlatePerformanceData {
+  const rows = evaluateSlateCandidates(cards, games);
+  const segments = {
+    selectedState: segmentSlateRows(rows, (row) => row.selectedState),
+    market: segmentSlateRows(rows, (row) => row.market || "unknown"),
+    selectionStatus: segmentSlateRows(rows, (row) => row.adjustedSelectionStatus || "unknown"),
+    evBucket: segmentSlateRows(rows, (row) => slateEvBucket(row.evPct)),
+    disagreementBucket: segmentSlateRows(rows, (row) => slateDisagreementBucket(row.marketDisagreementPp)),
+    reviewFlag: segmentSlateReviewFlags(rows)
+  };
+  return {
+    connectionStatus: "connected",
+    window: windowKey,
+    summary: buildSlateSummary(rows),
+    segments,
+    recommendations: buildSlateRecommendations(segments),
+    recent: rows.slice(-50).reverse()
+  };
+}
+
+function emptySlatePerformanceData(
+  connectionStatus: "missing_env" | "error",
+  windowKey: WindowKey,
+  error?: string
+): SlatePerformanceData {
+  return {
+    connectionStatus,
+    error,
+    window: windowKey,
+    summary: {
+      totalEvaluated: 0,
+      selected: 0,
+      capSkipped: 0,
+      ...slateMetrics([])
+    },
+    segments: {
+      selectedState: [],
+      market: [],
+      selectionStatus: [],
+      evBucket: [],
+      disagreementBucket: [],
+      reviewFlag: []
+    },
+    recommendations: [],
+    recent: []
+  };
+}
+
+function evaluateSlateCandidates(cards: CardRow[], games: GameRow[]): SlatePerformanceCandidate[] {
+  const gamesByPk = new Map(games.map((game) => [game.mlb_game_pk, game]));
+  const rows: SlatePerformanceCandidate[] = [];
+  for (const card of [...cards].sort((a, b) => a.card_date.localeCompare(b.card_date))) {
+    const selected = Array.isArray(card.card.recommendations) ? card.card.recommendations : [];
+    const evaluated = Array.isArray(card.card.evaluated_recommendations) && card.card.evaluated_recommendations.length
+      ? card.card.evaluated_recommendations
+      : selected;
+    const selectedKeys = new Set(selected.map(slateCandidateKey));
+    for (const candidate of evaluated) {
+      const gamePk = Number(candidate.mlb_game_pk ?? 0);
+      const game = gamesByPk.get(gamePk) ?? null;
+      const result = settleSlateCandidate(candidate, game);
+      const odds = nullableNumber(candidate.odds);
+      rows.push({
+        cardDate: card.card_date.slice(0, 10),
+        mlbGamePk: gamePk,
+        awayTeam: String(candidate.away_team ?? ""),
+        homeTeam: String(candidate.home_team ?? ""),
+        market: String(candidate.market ?? "").toLowerCase(),
+        selection: String(candidate.selection ?? ""),
+        displayLine: String(candidate.display_line ?? candidate.selection ?? ""),
+        book: nullableString(candidate.book),
+        odds,
+        line: nullableNumber(candidate.line),
+        evPct: nullableNumber(candidate.ev_pct ?? candidate.display_ev_pct),
+        marketDisagreementPp: nullableNumber(candidate.market_disagreement_pp),
+        selectionStatus: String(candidate.selection_status ?? "unknown"),
+        adjustedSelectionStatus: String(candidate.adjusted_selection_status ?? candidate.selection_status ?? "unknown"),
+        selectedState: slateSelectedState(candidate, selectedKeys),
+        reviewFlags: Array.isArray(candidate.review_flags) ? candidate.review_flags.map(String).sort() : [],
+        result,
+        profitUnits: odds === null ? 0 : slateProfitUnits(odds, result)
+      });
+    }
+  }
+  return rows;
+}
+
+function settleSlateCandidate(candidate: Record<string, unknown>, game: GameRow | null) {
+  if (!game) {
+    return "open";
+  }
+  const status = game.status.toLowerCase();
+  if (status.includes("postponed") || status.includes("canceled") || status.includes("cancelled")) {
+    return "void";
+  }
+  if (!isFinalGameStatus(status) || game.home_score === null || game.away_score === null) {
+    return "open";
+  }
+  const market = String(candidate.market ?? "").toLowerCase();
+  if (market === "moneyline") {
+    return settleSlateMoneyline(candidate, game);
+  }
+  if (market === "total") {
+    return settleSlateTotal(candidate, game.home_score + game.away_score);
+  }
+  return "void";
+}
+
+function settleSlateMoneyline(candidate: Record<string, unknown>, game: GameRow) {
+  const selection = normalizeTeam(String(candidate.selection ?? candidate.display_line ?? ""));
+  const home = normalizeTeam(game.home_team_name || String(candidate.home_team ?? ""));
+  const away = normalizeTeam(game.away_team_name || String(candidate.away_team ?? ""));
+  if (selection === home) {
+    return Number(game.home_score) > Number(game.away_score) ? "win" : "loss";
+  }
+  if (selection === away) {
+    return Number(game.away_score) > Number(game.home_score) ? "win" : "loss";
+  }
+  return "void";
+}
+
+function settleSlateTotal(candidate: Record<string, unknown>, actualTotal: number) {
+  const line = nullableNumber(candidate.line);
+  if (line === null) {
+    return "void";
+  }
+  const selection = String(candidate.selection ?? candidate.display_line ?? "").toLowerCase();
+  if (selection.startsWith("over")) {
+    if (actualTotal > line) return "win";
+    if (actualTotal < line) return "loss";
+    return "push";
+  }
+  if (selection.startsWith("under")) {
+    if (actualTotal < line) return "win";
+    if (actualTotal > line) return "loss";
+    return "push";
+  }
+  return "void";
+}
+
+function slateSelectedState(
+  candidate: Record<string, unknown>,
+  selectedKeys: Set<string>
+): SlatePerformanceCandidate["selectedState"] {
+  if (selectedKeys.has(slateCandidateKey(candidate)) || candidate.card_selection_status === "selected") {
+    return "selected";
+  }
+  if (candidate.selection_cap_reason) {
+    return "cap_skipped";
+  }
+  return "not_selected";
+}
+
+function buildSlateSummary(rows: SlatePerformanceCandidate[]): SlatePerformanceSummary {
+  return {
+    totalEvaluated: rows.length,
+    selected: rows.filter((row) => row.selectedState === "selected").length,
+    capSkipped: rows.filter((row) => row.selectedState === "cap_skipped").length,
+    ...slateMetrics(rows)
+  };
+}
+
+function segmentSlateRows(
+  rows: SlatePerformanceCandidate[],
+  keyFn: (row: SlatePerformanceCandidate) => string
+): SlatePerformanceSegment[] {
+  const groups = new Map<string, SlatePerformanceCandidate[]>();
+  for (const row of rows) {
+    const key = keyFn(row);
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  return Array.from(groups.entries())
+    .map(([segment, group]) => ({ segment, ...slateMetrics(group) }))
+    .sort((a, b) => b.candidates - a.candidates || a.segment.localeCompare(b.segment));
+}
+
+function segmentSlateReviewFlags(rows: SlatePerformanceCandidate[]): SlatePerformanceSegment[] {
+  const groups = new Map<string, SlatePerformanceCandidate[]>();
+  for (const row of rows) {
+    const flags = row.reviewFlags.length ? row.reviewFlags : ["none"];
+    for (const flag of flags) {
+      groups.set(flag, [...(groups.get(flag) ?? []), row]);
+    }
+  }
+  return Array.from(groups.entries())
+    .map(([segment, group]) => ({ segment, ...slateMetrics(group) }))
+    .sort((a, b) => b.candidates - a.candidates || a.segment.localeCompare(b.segment));
+}
+
+function slateMetrics(rows: SlatePerformanceCandidate[]): SlatePerformanceMetrics {
+  const settled = rows.filter((row) => ["win", "loss", "push"].includes(row.result));
+  const wins = settled.filter((row) => row.result === "win").length;
+  const losses = settled.filter((row) => row.result === "loss").length;
+  const pushes = settled.filter((row) => row.result === "push").length;
+  const netUnits = sum(settled.map((row) => row.profitUnits));
+  return {
+    candidates: rows.length,
+    settled: settled.length,
+    wins,
+    losses,
+    pushes,
+    open: rows.filter((row) => row.result === "open").length,
+    netUnits,
+    roiPct: settled.length ? (netUnits / settled.length) * 100 : 0,
+    hitRate: wins + losses ? wins / (wins + losses) : 0,
+    maxDrawdownUnits: slateMaxDrawdown(settled)
+  };
+}
+
+function slateMaxDrawdown(rows: SlatePerformanceCandidate[]) {
+  let running = 0;
+  let peak = 0;
+  let drawdown = 0;
+  for (const row of [...rows].sort((a, b) => `${a.cardDate}-${a.mlbGamePk}`.localeCompare(`${b.cardDate}-${b.mlbGamePk}`))) {
+    running += row.profitUnits;
+    peak = Math.max(peak, running);
+    drawdown = Math.max(drawdown, peak - running);
+  }
+  return drawdown;
+}
+
+function buildSlateRecommendations(
+  segments: SlatePerformanceData["segments"]
+) {
+  const notes: string[] = [];
+  const byState = new Map(segments.selectedState.map((row) => [row.segment, row]));
+  const selected = byState.get("selected");
+  const capSkipped = byState.get("cap_skipped");
+  if (selected && capSkipped && capSkipped.settled >= 5) {
+    notes.push(
+      capSkipped.roiPct > selected.roiPct
+        ? "Cap-skipped candidates have outperformed selected candidates; review exposure cap expansion."
+        : "Cap-skipped candidates have not outperformed selected candidates; keep the default exposure cap."
+    );
+  }
+  const byMarket = new Map(segments.market.map((row) => [row.segment, row]));
+  const moneyline = byMarket.get("moneyline");
+  const total = byMarket.get("total");
+  if (moneyline && total && moneyline.settled >= 5 && total.settled >= 5) {
+    notes.push(
+      `${moneyline.roiPct > total.roiPct ? "Moneyline" : "Totals"} has the stronger evaluated-candidate ROI in this window.`
+    );
+  }
+  if (!notes.length) {
+    notes.push("Collect more settled evaluated candidates before changing bet volume.");
+  }
+  return notes;
+}
+
+function slateCandidateKey(candidate: Record<string, unknown>) {
+  return [
+    String(candidate.mlb_game_pk ?? ""),
+    String(candidate.market ?? "").toLowerCase(),
+    String(candidate.selection ?? candidate.display_line ?? ""),
+    String(candidate.line ?? "")
+  ].join("|");
+}
+
+function slateProfitUnits(americanOdds: number, result: string) {
+  if (result === "win") {
+    return americanOdds > 0 ? americanOdds / 100 : 100 / Math.abs(americanOdds);
+  }
+  if (result === "loss") {
+    return -1;
+  }
+  return 0;
+}
+
+function slateEvBucket(value: number | null) {
+  if (value === null) return "unknown";
+  if (value < 5) return "<5";
+  if (value < 10) return "5-10";
+  if (value < 20) return "10-20";
+  if (value < 30) return "20-30";
+  if (value < 40) return "30-40";
+  return "40+";
+}
+
+function slateDisagreementBucket(value: number | null) {
+  if (value === null) return "unknown";
+  if (value < 5) return "<5";
+  if (value < 10) return "5-10";
+  if (value < 15) return "10-15";
+  return "15+";
+}
+
+function isFinalGameStatus(status: string) {
+  return status.includes("final") || status === "game over" || status === "completed early";
+}
+
+function normalizeTeam(value: string) {
+  return value.toLowerCase().replace(/\bml\b/g, "").replace(/[^a-z0-9]/g, "");
 }
 
 function buildBreakdowns(rows: ActualBetRow[], keyFn: (row: ActualBetRow) => string) {

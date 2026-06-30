@@ -195,6 +195,7 @@ export async function confirmCardRecommendationAction(formData: FormData) {
   const db = getPoolOrThrow();
   const cardId = requiredString(formData, "card_id");
   const recIndex = requiredInt(formData, "recommendation_index");
+  const recommendationSource = optionalString(formData.get("recommendation_source")) ?? "recommendations";
   const cardResult = await db.query(
     "SELECT id, card_date, card FROM recommendation_cards WHERE id = $1 LIMIT 1",
     [cardId]
@@ -204,16 +205,27 @@ export async function confirmCardRecommendationAction(formData: FormData) {
     throw new Error(`Recommendation card ${cardId} was not found.`);
   }
   const card = isRecord(row.card) ? row.card : {};
-  const recommendations = Array.isArray(card.recommendations) ? card.recommendations : [];
+  const recommendations =
+    recommendationSource === "evaluated_recommendations" && Array.isArray(card.evaluated_recommendations)
+      ? card.evaluated_recommendations
+      : Array.isArray(card.recommendations)
+        ? card.recommendations
+        : [];
   const recommendation = recommendations[recIndex];
   if (!isRecord(recommendation)) {
-    throw new Error(`Recommendation ${recIndex} was not found on card ${cardId}.`);
+    throw new Error(`Recommendation ${recIndex} was not found in ${recommendationSource} on card ${cardId}.`);
   }
   const entryOdds = requiredNumberValue(recommendation.odds, "recommendation odds");
   const market = String(recommendation.market ?? "").toLowerCase();
   const selection = String(recommendation.selection ?? recommendation.display_line ?? "");
   const entryLine = optionalNumber(recommendation.line);
   const gameDate = dateOnly(row.card_date);
+  const sourceSelectionStatus = optionalString(recommendation.selection_status);
+  const sourceAdjustedSelectionStatus = optionalString(recommendation.adjusted_selection_status);
+  const sourceReviewFlags = Array.isArray(recommendation.review_flags)
+    ? recommendation.review_flags.map(String)
+    : [];
+  const guardrailOverride = sourceAdjustedSelectionStatus !== null && sourceAdjustedSelectionStatus !== "tracked";
   const record = {
     dedupe_key: actualBetDedupeKey({
       gameDate,
@@ -253,13 +265,22 @@ export async function confirmCardRecommendationAction(formData: FormData) {
     stake: optionalNumber(recommendation.stake) ?? DEFAULT_STAKE,
     stake_units: DEFAULT_STAKE_UNITS,
     notes: optionalString(formData.get("notes")),
-    metadata: { entry_mode: "dashboard_card_confirmation", recommendation }
+    metadata: {
+      entry_mode: "dashboard_card_confirmation",
+      guardrail_override: guardrailOverride,
+      source_selection_status: sourceSelectionStatus,
+      source_adjusted_selection_status: sourceAdjustedSelectionStatus,
+      source_review_flags: sourceReviewFlags,
+      source_candidate_list: recommendationSource,
+      recommendation
+    }
   } satisfies ActualBetRecord;
 
   const id = await insertActualBet(record);
   revalidatePath("/");
   revalidatePath("/bets");
   revalidatePath(`/cards/${gameDate}`);
+  revalidatePath(`/cards/${gameDate}/slate`);
   redirect(id ? `/bets/${id}` : "/bets");
 }
 

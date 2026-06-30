@@ -40,6 +40,7 @@ export default async function CardDatePage({
     getPolymarketCoverageForDate(date)
   ]);
   const recommendations = cardRow.card.recommendations ?? [];
+  const evaluatedRecommendations = cardRow.card.evaluated_recommendations ?? recommendations;
   const posted = posting?.status === "sent";
   const totalEv = recommendations.reduce((total, rec) => total + (numberValue(rec.display_ev_pct ?? rec.ev_pct) ?? 0), 0);
   const totalStake = recommendations.reduce((total, rec) => total + (numberValue(rec.stake) ?? 0), 0);
@@ -55,6 +56,9 @@ export default async function CardDatePage({
         actions={
           <>
             <CommandLink href={`/?date=${date}`}>Dashboard</CommandLink>
+            <CommandLink href={`/cards/${date}/slate`}>
+              {recommendations.length} selected · {evaluatedRecommendations.length} evaluated
+            </CommandLink>
             <form action={postCardToTelegramAction}>
               <input type="hidden" name="card_id" value={cardRow.id} />
               <input type="hidden" name="return_to" value={`/cards/${date}`} />
@@ -70,7 +74,7 @@ export default async function CardDatePage({
 
       <div className="cc-cardTopline">
         <MetricCard label="Card Status" value={String(cardRow.status).toUpperCase()} detail={posted ? "Posted to Telegram" : "Not posted to Telegram"} icon={ClipboardList} tone={posted ? "positive" : "warning"} />
-        <MetricCard label="Display EV" value={formatPct(totalEv)} detail="Raw EV capped at 25% per pick" icon={Check} tone={totalEv >= 0 ? "positive" : "negative"} />
+        <MetricCard label="Raw EV" value={formatPct(totalEv)} detail="Uncapped model EV across candidates" icon={Check} tone={totalEv >= 0 ? "positive" : "negative"} />
         <MetricCard label="Recommended Stake" value={formatCurrency(totalStake)} detail="Sum of candidate stakes" icon={Save} tone="info" />
         <MetricCard label="Market Coverage" value={`${polymarket.matched}/${polymarket.sides}`} detail={`${polymarket.review} need review`} icon={Radio} tone={polymarket.review ? "warning" : "positive"} />
         <MetricCard label="Guardrails" value={`${trackedCount} bet-ready`} detail={`${watchlistCount} watchlist · ${guardrailFlags} flags`} icon={Check} tone={trackedCount ? "positive" : watchlistCount ? "warning" : "neutral"} />
@@ -80,6 +84,7 @@ export default async function CardDatePage({
         <div className="cc-cardMain">
           <div className="cc-filterRow">
             <StatusBadge tone="candidate">Candidates {recommendations.length}</StatusBadge>
+            <StatusBadge tone="info">Evaluated {evaluatedRecommendations.length}</StatusBadge>
             <StatusBadge tone="positive">Actual Bets {actuals.bets.length}</StatusBadge>
             <StatusBadge tone={posted ? "positive" : "warning"}>{posted ? "Posted" : "Draft"}</StatusBadge>
             <span className="cc-filterSpacer" />
@@ -158,8 +163,8 @@ export default async function CardDatePage({
                     <form action={confirmCardRecommendationAction}>
                       <input type="hidden" name="card_id" value={cardRow.id} />
                       <input type="hidden" name="recommendation_index" value={index} />
-                      <button className="cc-button primary" type="submit" disabled={logged || !rec.odds || selectionStatus !== "tracked"}>
-                        <Check size={16} /> {logged ? "In Ledger" : selectionStatus === "tracked" ? "Approve & Bet" : "Review First"}
+                      <button className="cc-button primary" type="submit" disabled={logged || !rec.odds}>
+                        <Check size={16} /> {logged ? "In Ledger" : "Confirm Bet"}
                       </button>
                     </form>
                     <button className="cc-button secondary" type="button">

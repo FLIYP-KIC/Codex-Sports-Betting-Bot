@@ -67,7 +67,11 @@ def build_priced_recommendations(
         candidates.extend(_total_candidates(prediction, outcomes, bankroll, limits_policy))
 
     deduped_candidates, dedupe_summary = dedupe_correlated_recommendations(candidates)
-    selected = _apply_exposure_caps(deduped_candidates, bankroll, limits_policy)
+    selected, evaluated, selection_policy = _apply_exposure_caps(
+        deduped_candidates,
+        bankroll,
+        limits_policy,
+    )
     return selected, {
         "events_available": len(odds_events),
         "predictions": len(predictions),
@@ -76,7 +80,11 @@ def build_priced_recommendations(
         "raw_candidates": len(candidates),
         "deduped_candidates": len(deduped_candidates),
         "selected_candidates": len(selected),
+        "evaluated_candidates": len(evaluated),
+        "skipped_by_exposure_cap": selection_policy["skipped_by_exposure_cap"],
         "dedupe": dedupe_summary,
+        "selection_policy": selection_policy,
+        "evaluated_recommendations": evaluated,
     }
 
 
@@ -284,24 +292,49 @@ def _apply_exposure_caps(
     candidates: list[dict[str, Any]],
     bankroll: float,
     policy: BankrollPolicy,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     limits = policy.limits_for(bankroll)
     selected: list[dict[str, Any]] = []
+    evaluated: list[dict[str, Any]] = []
     daily_exposure = 0.0
     game_exposure: dict[int, float] = defaultdict(float)
 
     for candidate in sorted(candidates, key=lambda row: row["ev_pct"], reverse=True):
         game_pk = int(candidate["mlb_game_pk"])
         stake = float(candidate["stake"])
+        reasons: list[str] = []
         if daily_exposure + stake > limits.daily_exposure_cap:
-            continue
+            reasons.append("daily_exposure_cap")
         if game_exposure[game_pk] + stake > limits.game_exposure_cap:
+            reasons.append("game_exposure_cap")
+        enriched = {
+            **candidate,
+            "card_selection_status": "not_selected" if reasons else "selected",
+            "selection_cap_reason": ", ".join(reasons) if reasons else None,
+            "daily_exposure_before": round(daily_exposure, 2),
+            "daily_exposure_cap": round(limits.daily_exposure_cap, 2),
+            "game_exposure_before": round(game_exposure[game_pk], 2),
+            "game_exposure_cap": round(limits.game_exposure_cap, 2),
+        }
+        evaluated.append(enriched)
+        if reasons:
             continue
-        selected.append(candidate)
+        selected.append(enriched)
         daily_exposure += stake
         game_exposure[game_pk] += stake
 
-    return selected
+    skipped = len(evaluated) - len(selected)
+    return selected, evaluated, {
+        "bankroll": round(bankroll, 2),
+        "base_unit": round(limits.base_unit, 2),
+        "daily_exposure_cap": round(limits.daily_exposure_cap, 2),
+        "daily_exposure_pct": round(limits.daily_exposure_cap / bankroll, 4) if bankroll else 0,
+        "game_exposure_cap": round(limits.game_exposure_cap, 2),
+        "selected_candidates": len(selected),
+        "evaluated_candidates": len(evaluated),
+        "skipped_by_exposure_cap": skipped,
+        "cap_reason": "daily/game exposure cap" if skipped else None,
+    }
 
 
 def _best_outcome(outcomes: list[PricedOutcome]) -> PricedOutcome | None:

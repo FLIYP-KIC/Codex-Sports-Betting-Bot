@@ -49,6 +49,36 @@ def test_build_priced_recommendations_selects_positive_ev_candidates() -> None:
     assert moneyline["stake"] == 15
 
 
+def test_build_priced_recommendations_keeps_evaluated_candidates_before_cap() -> None:
+    predictions = [
+        GamePrediction(
+            mlb_game_pk=game_pk,
+            home_team=f"Home {game_pk}",
+            away_team=f"Away {game_pk}",
+            home_win_probability=0.7,
+            expected_total_runs=8.5,
+            moneyline_lean="HOME",
+            total_lean="PASS",
+            as_of="2026-06-04T23:05:00+00:00",
+        )
+        for game_pk in range(1, 5)
+    ]
+
+    recs, summary = build_priced_recommendations(
+        predictions=predictions,
+        odds_events=[_moneyline_event(prediction) for prediction in predictions],
+        bankroll=1000,
+    )
+
+    assert len(recs) == 3
+    assert summary["selected_candidates"] == 3
+    assert summary["evaluated_candidates"] == 4
+    assert summary["skipped_by_exposure_cap"] == 1
+    assert len(summary["evaluated_recommendations"]) == 4
+    assert summary["evaluated_recommendations"][-1]["card_selection_status"] == "not_selected"
+    assert summary["evaluated_recommendations"][-1]["selection_cap_reason"] == "daily_exposure_cap"
+
+
 def test_build_priced_recommendations_skips_started_games() -> None:
     recs, summary = build_priced_recommendations(
         predictions=[_sample_prediction()],
@@ -177,6 +207,32 @@ def _sample_odds_event() -> dict:
                             {"name": "Under", "price": -110, "point": 8.5},
                         ],
                     },
+                ],
+            }
+        ],
+    }
+
+
+def _moneyline_event(prediction: GamePrediction) -> dict:
+    return {
+        "id": f"odds-game-{prediction.mlb_game_pk}",
+        "commence_time": prediction.as_of.replace("+00:00", "Z"),
+        "home_team": prediction.home_team,
+        "away_team": prediction.away_team,
+        "bookmakers": [
+            {
+                "key": "draftkings",
+                "title": "DraftKings",
+                "last_update": "2026-06-04T17:00:00Z",
+                "markets": [
+                    {
+                        "key": "h2h",
+                        "last_update": "2026-06-04T17:00:00Z",
+                        "outcomes": [
+                            {"name": prediction.home_team, "price": 110},
+                            {"name": prediction.away_team, "price": -120},
+                        ],
+                    }
                 ],
             }
         ],

@@ -7,10 +7,10 @@ from typing import Any
 from mlb_betting_bot.clv import clv_status_from_trend
 
 
-DISPLAY_EV_CAP_PCT = 25.0
 HIGH_RAW_EV_REVIEW_PCT = 25.0
 HIGH_MARKET_DISAGREEMENT_PP = 10.0
 MIN_CONTEXT_CONFIDENCE = 0.7
+NON_BLOCKING_REVIEW_FLAGS = {"high_raw_ev_review"}
 
 
 def dedupe_correlated_recommendations(
@@ -74,18 +74,31 @@ def apply_tightening_to_card(
         )
         for rec in deduped
     ]
+    evaluated_source = list(card.get("evaluated_recommendations") or [])
+    evaluated_recommendations = [
+        enrich_recommendation(
+            dict(rec),
+            context=context_lookup.get(int(rec.get("mlb_game_pk") or 0)),
+            clv_trend=trend_lookup.get(_trend_key(rec)),
+            as_of=timestamp,
+        )
+        for rec in evaluated_source
+    ]
     counts = _adjusted_counts(recommendations)
     updated = dict(card)
     updated["recommendations"] = recommendations
+    if "evaluated_recommendations" in card:
+        updated["evaluated_recommendations"] = evaluated_recommendations
     updated["tightening"] = {
         "version": "0.2.0-model-tightening",
         "applied_at": timestamp.isoformat(),
-        "display_ev_cap_pct": DISPLAY_EV_CAP_PCT,
+        "display_ev_policy": "uncapped_raw_ev",
         "high_raw_ev_review_pct": HIGH_RAW_EV_REVIEW_PCT,
         "high_market_disagreement_pp": HIGH_MARKET_DISAGREEMENT_PP,
         "min_context_confidence": MIN_CONTEXT_CONFIDENCE,
         "dedupe": summary,
         "adjusted_selection_counts": counts,
+        "evaluated_adjusted_selection_counts": _adjusted_counts(evaluated_recommendations),
     }
     return updated
 
@@ -129,7 +142,8 @@ def enrich_recommendation(
 
     base_status = str(updated.get("selection_status") or "watchlist")
     adjusted_status = base_status
-    if base_status == "tracked" and flags:
+    blocking_flags = [flag for flag in flags if flag not in NON_BLOCKING_REVIEW_FLAGS]
+    if base_status == "tracked" and blocking_flags:
         adjusted_status = "watchlist"
     if base_status == "do-not-bet":
         adjusted_status = "do-not-bet"
@@ -179,7 +193,7 @@ def _total_side(rec: dict[str, Any]) -> str | None:
 def _display_ev(raw_ev: float | None) -> float | None:
     if raw_ev is None:
         return None
-    return round(max(-DISPLAY_EV_CAP_PCT, min(DISPLAY_EV_CAP_PCT, raw_ev)), 2)
+    return round(raw_ev, 2)
 
 
 def _tightening_rationale(rec: dict[str, Any]) -> str:
@@ -188,8 +202,10 @@ def _tightening_rationale(rec: dict[str, Any]) -> str:
         return "Passes EV, freshness, context, duplicate, and CLV guardrails."
     if "clv_no_data" in flags:
         return "Watchlist until closing-line trend is available and positive."
-    if "high_disagreement_review" in flags or "high_raw_ev_review" in flags:
+    if "high_disagreement_review" in flags:
         return "High model-vs-market disagreement; review before treating as actionable."
+    if "high_raw_ev_review" in flags:
+        return "Unusually high EV remains visible as a model-quality diagnostic."
     if "low_context_confidence" in flags or "missing_context" in flags:
         return "Needs fresher pitcher, lineup, injury, bullpen, or weather context."
     if "correlated_alternate_market" in flags:

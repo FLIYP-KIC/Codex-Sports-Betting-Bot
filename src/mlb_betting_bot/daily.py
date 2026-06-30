@@ -101,6 +101,65 @@ def build_daily_preview(
     }
 
 
+def build_daily_preview_comparison(
+    *,
+    settings: Settings,
+    store,
+    card_date: date,
+    use_odds: bool,
+    use_trained_model: bool,
+    use_polymarket: bool = True,
+    schedule_client: MLBStatsClient | None = None,
+    odds_client: Any | None = None,
+    polymarket_client: Any | None = None,
+    as_of: datetime | None = None,
+) -> dict[str, Any]:
+    preview = build_daily_preview(
+        settings=settings,
+        store=store,
+        card_date=card_date,
+        use_odds=use_odds,
+        use_trained_model=use_trained_model,
+        use_polymarket=use_polymarket,
+        schedule_client=schedule_client,
+        odds_client=odds_client,
+        polymarket_client=polymarket_client,
+        as_of=as_of,
+    )
+    stored_row = _latest_stored_card_for_date(store, card_date)
+    stored_card = stored_row.get("card") if stored_row else None
+    preview_card = preview["card"]
+    stored_count = len(stored_card.get("recommendations") or []) if stored_card else 0
+    preview_count = len(preview_card.get("recommendations") or [])
+
+    return {
+        "mode": "preview_compare",
+        "writes": False,
+        "card_date": card_date.isoformat(),
+        "stored_card": _card_snapshot(stored_row),
+        "preview_card": _card_snapshot({"card": preview_card, "as_of": preview_card.get("as_of")}),
+        "deltas": {
+            "recommendation_count": {
+                "stored": stored_count,
+                "preview": preview_count,
+                "delta": preview_count - stored_count,
+            },
+            "status_changed": (stored_card or {}).get("status") != preview_card.get("status"),
+            "summary_changed": (stored_card or {}).get("summary") != preview_card.get("summary"),
+            "recommendations": _diff_recommendations(
+                stored_card.get("recommendations") if stored_card else [],
+                preview_card.get("recommendations") or [],
+            ),
+        },
+        "odds": preview.get("odds"),
+        "model": {
+            "stored": (stored_card or {}).get("model"),
+            "preview": preview.get("model"),
+        },
+        "polymarket": preview.get("polymarket"),
+    }
+
+
 def filter_pregame_games(
     games: list[dict[str, Any]],
     *,
@@ -203,3 +262,127 @@ def _ensure_aware(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value
+
+
+def _latest_stored_card_for_date(store, card_date: date) -> dict[str, Any] | None:
+    if not hasattr(store, "fetch_recommendation_cards"):
+        return None
+    rows = store.fetch_recommendation_cards(card_date, card_date)
+    if not rows:
+        return None
+    return sorted(rows, key=lambda row: str(row.get("as_of") or row.get("created_at") or ""))[-1]
+
+
+def _card_snapshot(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not row:
+        return None
+    card = row.get("card") or {}
+    return {
+        "id": row.get("id"),
+        "as_of": row.get("as_of") or card.get("as_of"),
+        "status": card.get("status"),
+        "summary": card.get("summary"),
+        "recommendations": len(card.get("recommendations") or []),
+        "tightening": card.get("tightening"),
+    }
+
+
+def _diff_recommendations(
+    stored_recommendations: list[dict[str, Any]],
+    preview_recommendations: list[dict[str, Any]],
+) -> dict[str, Any]:
+    stored_by_key = {_recommendation_key(rec): rec for rec in stored_recommendations}
+    preview_by_key = {_recommendation_key(rec): rec for rec in preview_recommendations}
+    added_keys = sorted(set(preview_by_key) - set(stored_by_key))
+    removed_keys = sorted(set(stored_by_key) - set(preview_by_key))
+    common_keys = sorted(set(stored_by_key) & set(preview_by_key))
+    changed = [
+        change
+        for key in common_keys
+        if (change := _recommendation_change(key, stored_by_key[key], preview_by_key[key]))
+    ]
+    return {
+        "added": [_recommendation_snapshot(preview_by_key[key]) for key in added_keys],
+        "removed": [_recommendation_snapshot(stored_by_key[key]) for key in removed_keys],
+        "changed": changed,
+    }
+
+
+def _recommendation_change(
+    key: str,
+    stored: dict[str, Any],
+    preview: dict[str, Any],
+) -> dict[str, Any] | None:
+    fields = {
+        "book": (stored.get("book"), preview.get("book")),
+        "odds": (stored.get("odds"), preview.get("odds")),
+        "ev_pct": (_optional_float(stored.get("ev_pct")), _optional_float(preview.get("ev_pct"))),
+        "display_ev_pct": (
+            _optional_float(stored.get("display_ev_pct")),
+            _optional_float(preview.get("display_ev_pct")),
+        ),
+        "selection_status": (stored.get("selection_status"), preview.get("selection_status")),
+        "adjusted_selection_status": (
+            stored.get("adjusted_selection_status"),
+            preview.get("adjusted_selection_status"),
+        ),
+        "review_flags": (
+            sorted(str(flag) for flag in stored.get("review_flags") or []),
+            sorted(str(flag) for flag in preview.get("review_flags") or []),
+        ),
+    }
+    changed_fields = {
+        field: {"stored": before, "preview": after, "delta": _numeric_delta(before, after)}
+        for field, (before, after) in fields.items()
+        if before != after
+    }
+    if not changed_fields:
+        return None
+    return {
+        "key": key,
+        "selection": preview.get("display_line") or preview.get("selection"),
+        "game": f"{preview.get('away_team')} @ {preview.get('home_team')}",
+        "changes": changed_fields,
+    }
+
+
+def _recommendation_snapshot(rec: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "key": _recommendation_key(rec),
+        "game": f"{rec.get('away_team')} @ {rec.get('home_team')}",
+        "market": rec.get("market"),
+        "selection": rec.get("display_line") or rec.get("selection"),
+        "book": rec.get("book"),
+        "odds": rec.get("odds"),
+        "ev_pct": rec.get("ev_pct"),
+        "display_ev_pct": rec.get("display_ev_pct"),
+        "adjusted_selection_status": rec.get("adjusted_selection_status")
+        or rec.get("selection_status"),
+        "review_flags": sorted(str(flag) for flag in rec.get("review_flags") or []),
+    }
+
+
+def _recommendation_key(rec: dict[str, Any]) -> str:
+    return "|".join(
+        [
+            str(rec.get("mlb_game_pk") or ""),
+            str(rec.get("market") or ""),
+            str(rec.get("selection") or rec.get("display_line") or ""),
+            str(rec.get("line") or ""),
+        ]
+    )
+
+
+def _optional_float(value: Any) -> float | None:
+    if value in (None, ""):
+        return None
+    try:
+        return round(float(value), 2)
+    except (TypeError, ValueError):
+        return None
+
+
+def _numeric_delta(before: Any, after: Any) -> float | None:
+    if not isinstance(before, int | float) or not isinstance(after, int | float):
+        return None
+    return round(float(after) - float(before), 2)

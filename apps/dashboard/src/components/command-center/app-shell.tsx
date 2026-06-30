@@ -25,6 +25,7 @@ const navItems = [
   { href: "/open-bets", label: "Open Bets", icon: ListChecks },
   { href: "/ledger", label: "Ledger", icon: Landmark },
   { href: "/performance", label: "Performance", icon: BarChart3 },
+  { href: "/slate-performance", label: "Slate Quality", icon: Gauge },
   { href: "/model-audit", label: "Model Audit", icon: Brain },
   { href: "/market-review", label: "Market Review", icon: Globe2 },
   { href: "/automation", label: "Automation", icon: Bot },

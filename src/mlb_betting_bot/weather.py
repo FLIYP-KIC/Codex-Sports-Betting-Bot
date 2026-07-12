@@ -59,10 +59,15 @@ def build_open_meteo_forecast_snapshots(
                 "roof_type": ballpark.roof_type,
                 "forecast_hour_local": hourly.get("time"),
                 "temperature_2m_f": _optional_float(hourly.get("temperature_2m")),
+                "relative_humidity_2m": _optional_float(
+                    hourly.get("relative_humidity_2m")
+                ),
                 "precipitation_probability": _optional_float(
                     hourly.get("precipitation_probability")
                 ),
                 "precipitation_in": _optional_float(hourly.get("precipitation")),
+                "wind_gusts_10m_mph": _optional_float(hourly.get("wind_gusts_10m")),
+                "surface_pressure_hpa": _optional_float(hourly.get("surface_pressure")),
                 "raw": payload,
             }
         )

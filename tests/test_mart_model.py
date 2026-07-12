@@ -67,6 +67,45 @@ def test_predict_live_games_with_artifact_uses_saved_model(tmp_path) -> None:
     assert predictions[0].expected_total_runs > 0
 
 
+def test_live_mart_feature_rows_use_fresh_weather_snapshot() -> None:
+    game = _live_game(3, "2026-04-02", "2026-04-02T23:00:00Z", None, None)
+    game["venue_name"] = "Kauffman Stadium"
+    rows = build_live_mart_feature_rows(
+        [game],
+        date(2026, 4, 2),
+        weather_by_game={
+            3: {
+                "fresh": True,
+                "roof_type": "outdoor",
+                "temperature_2m_f": 84.0,
+                "relative_humidity_2m": 62.0,
+                "precipitation_in": 0.02,
+                "wind_speed_10m_mph": 12.0,
+                "wind_direction_10m": 180.0,
+                "surface_pressure_hpa": 1005.0,
+            }
+        },
+    )
+
+    features = rows[0].features
+    assert features["weather_temperature_2m_f"] == 84.0
+    assert features["weather_relative_humidity_2m"] == 62.0
+    assert features["weather_has_precipitation"] == 1
+    assert features["weather_is_missing"] == 0
+
+
+def test_live_mart_feature_rows_reject_stale_weather_snapshot() -> None:
+    game = _live_game(3, "2026-04-02", "2026-04-02T23:00:00Z", None, None)
+    rows = build_live_mart_feature_rows(
+        [game],
+        date(2026, 4, 2),
+        weather_by_game={3: {"fresh": False, "temperature_2m_f": 99.0}},
+    )
+
+    assert rows[0].features["weather_temperature_2m_f"] == 70.0
+    assert rows[0].features["weather_is_missing"] == 1
+
+
 def _build_training_fixture(tmp_path):
     duckdb_path = tmp_path / "historical.duckdb"
     _create_raw_game_log_table(

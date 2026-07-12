@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -335,32 +335,49 @@ class PostgresStore:
         count = 0
         with self._connect() as conn:
             for record in records:
-                payload = {
-                    "forecast_hour_local": None,
-                    "temperature_2m_f": None,
-                    "precipitation_probability": None,
-                    "precipitation_in": None,
+                payload: dict[str, Any] = {
+                    "mlb_game_pk": None,
+                    "provider_snapshot_at": None,
+                    "requested_snapshot_at": None,
+                    "snapshot_role": None,
+                    "mapping_status": "unmapped",
+                    "mapping_reason": None,
+                    "record_fingerprint": None,
+                    "raw_payload_id": None,
                     **record,
                     "raw": _json(record.get("raw") or {}),
                 }
-                conn.execute(
+                if payload.get("fetched_at") is None:
+                    payload["fetched_at"] = payload.get("provider_snapshot_at") or datetime.now().astimezone()
+                row = conn.execute(
                     """
                     INSERT INTO odds_snapshots (
                         provider, provider_event_id, game_date, commence_time,
                         home_team, away_team, book, book_key, market, selection,
-                        line, odds, last_update, fetched_at, raw_payload_id, raw
+                        line, odds, last_update, fetched_at, raw_payload_id, raw,
+                        mlb_game_pk, provider_snapshot_at, requested_snapshot_at,
+                        snapshot_role, mapping_status, mapping_reason,
+                        record_fingerprint
                     )
                     VALUES (
                         %(provider)s, %(provider_event_id)s, %(game_date)s,
                         %(commence_time)s, %(home_team)s, %(away_team)s,
                         %(book)s, %(book_key)s, %(market)s, %(selection)s,
                         %(line)s, %(odds)s, %(last_update)s, %(fetched_at)s,
-                        %(raw_payload_id)s, %(raw)s::jsonb
+                        %(raw_payload_id)s, %(raw)s::jsonb, %(mlb_game_pk)s,
+                        %(provider_snapshot_at)s, %(requested_snapshot_at)s,
+                        %(snapshot_role)s, %(mapping_status)s,
+                        %(mapping_reason)s, %(record_fingerprint)s
                     )
+                    ON CONFLICT (record_fingerprint)
+                        WHERE record_fingerprint IS NOT NULL
+                    DO NOTHING
+                    RETURNING id
                     """,
                     payload,
-                )
-                count += 1
+                ).fetchone()
+                if row:
+                    count += 1
         return count
 
     def insert_weather_snapshots(self, records: Iterable[dict[str, Any]]) -> int:
@@ -368,17 +385,9 @@ class PostgresStore:
         with self._connect() as conn:
             for record in records:
                 payload = {
-                    "home_catcher_id": None,
-                    "away_catcher_id": None,
-                    "home_catcher_name": None,
-                    "away_catcher_name": None,
-                    "home_pitchers_used": None,
-                    "away_pitchers_used": None,
-                    "home_bullpen_pitchers_used": None,
-                    "away_bullpen_pitchers_used": None,
-                    "home_bullpen_recent_pitches": None,
-                    "away_bullpen_recent_pitches": None,
-                    "transactions_count": 0,
+                    "relative_humidity_2m": None,
+                    "surface_pressure_hpa": None,
+                    "wind_gusts_10m_mph": None,
                     **record,
                     "raw": _json(record.get("raw") or {}),
                 }
@@ -390,7 +399,9 @@ class PostgresStore:
                         temperature_min_f, precipitation_probability_max,
                         wind_speed_10m_mph, wind_direction_10m, roof_type,
                         forecast_hour_local, temperature_2m_f,
-                        precipitation_probability, precipitation_in, raw
+                        relative_humidity_2m, precipitation_probability,
+                        precipitation_in, surface_pressure_hpa,
+                        wind_gusts_10m_mph, raw
                     )
                     VALUES (
                         %(provider)s, %(game_date)s, %(mlb_game_pk)s,
@@ -399,8 +410,10 @@ class PostgresStore:
                         %(temperature_min_f)s, %(precipitation_probability_max)s,
                         %(wind_speed_10m_mph)s, %(wind_direction_10m)s,
                         %(roof_type)s, %(forecast_hour_local)s,
-                        %(temperature_2m_f)s, %(precipitation_probability)s,
-                        %(precipitation_in)s, %(raw)s::jsonb
+                        %(temperature_2m_f)s, %(relative_humidity_2m)s,
+                        %(precipitation_probability)s, %(precipitation_in)s,
+                        %(surface_pressure_hpa)s, %(wind_gusts_10m_mph)s,
+                        %(raw)s::jsonb
                     )
                     """,
                     payload,
@@ -412,24 +425,51 @@ class PostgresStore:
         count = 0
         with self._connect() as conn:
             for record in records:
+                payload = {
+                    "probable_pitchers_available": False,
+                    "home_lineup": [],
+                    "away_lineup": [],
+                    "home_bullpen_pitches_1d": None,
+                    "home_bullpen_pitches_2d": None,
+                    "home_bullpen_pitches_3d": None,
+                    "away_bullpen_pitches_1d": None,
+                    "away_bullpen_pitches_2d": None,
+                    "away_bullpen_pitches_3d": None,
+                    "home_bullpen_availability": "unknown",
+                    "away_bullpen_availability": "unknown",
+                    "weather_review_reason": None,
+                    "refresh_metadata": {},
+                }
+                payload.update(record)
+                payload["home_lineup"] = _json(record.get("home_lineup") or [])
+                payload["away_lineup"] = _json(record.get("away_lineup") or [])
+                payload["refresh_metadata"] = _json(record.get("refresh_metadata") or {})
+                payload["raw"] = _json(record.get("raw") or {})
                 conn.execute(
                     """
                     INSERT INTO game_context_snapshots (
                         game_date, mlb_game_pk, source, status,
                         probable_home_pitcher_id, probable_away_pitcher_id,
-                        pitcher_confirmed, lineup_confirmed, injury_fresh,
+                        probable_pitchers_available, pitcher_confirmed,
+                        lineup_confirmed, injury_fresh,
                         bullpen_risk, weather_fresh, context_confidence,
                         home_catcher_id, away_catcher_id, home_catcher_name,
                         away_catcher_name, home_pitchers_used, away_pitchers_used,
                         home_bullpen_pitchers_used, away_bullpen_pitchers_used,
                         home_bullpen_recent_pitches, away_bullpen_recent_pitches,
-                        transactions_count,
+                        transactions_count, home_lineup, away_lineup,
+                        home_bullpen_pitches_1d, home_bullpen_pitches_2d,
+                        home_bullpen_pitches_3d, away_bullpen_pitches_1d,
+                        away_bullpen_pitches_2d, away_bullpen_pitches_3d,
+                        home_bullpen_availability, away_bullpen_availability,
+                        refresh_metadata, weather_review_reason,
                         fetched_at, raw
                     )
                     VALUES (
                         %(game_date)s, %(mlb_game_pk)s, %(source)s, %(status)s,
                         %(probable_home_pitcher_id)s, %(probable_away_pitcher_id)s,
-                        %(pitcher_confirmed)s, %(lineup_confirmed)s,
+                        %(probable_pitchers_available)s, %(pitcher_confirmed)s,
+                        %(lineup_confirmed)s,
                         %(injury_fresh)s, %(bullpen_risk)s, %(weather_fresh)s,
                         %(context_confidence)s, %(home_catcher_id)s,
                         %(away_catcher_id)s, %(home_catcher_name)s,
@@ -438,10 +478,18 @@ class PostgresStore:
                         %(away_bullpen_pitchers_used)s,
                         %(home_bullpen_recent_pitches)s,
                         %(away_bullpen_recent_pitches)s,
-                        %(transactions_count)s, %(fetched_at)s, %(raw)s::jsonb
+                        %(transactions_count)s, %(home_lineup)s::jsonb,
+                        %(away_lineup)s::jsonb, %(home_bullpen_pitches_1d)s,
+                        %(home_bullpen_pitches_2d)s, %(home_bullpen_pitches_3d)s,
+                        %(away_bullpen_pitches_1d)s, %(away_bullpen_pitches_2d)s,
+                        %(away_bullpen_pitches_3d)s,
+                        %(home_bullpen_availability)s,
+                        %(away_bullpen_availability)s,
+                        %(refresh_metadata)s::jsonb, %(weather_review_reason)s,
+                        %(fetched_at)s, %(raw)s::jsonb
                     )
                     """,
-                    {**record, "raw": _json(record.get("raw") or {})},
+                    payload,
                 )
                 count += 1
         return count
@@ -526,7 +574,7 @@ class PostgresStore:
                         closing_line, closing_book, closed_at, clv_implied_delta_pct,
                         line_clv, recommendation
                     )
-                    VALUES (
+                    SELECT
                         %(dedupe_key)s, %(recommendation_card_id)s, %(model_run_id)s,
                         %(game_date)s, %(mlb_game_pk)s, %(commence_time)s,
                         %(home_team)s, %(away_team)s, %(market)s, %(selection)s,
@@ -537,6 +585,14 @@ class PostgresStore:
                         %(closing_line)s, %(closing_book)s, %(closed_at)s,
                         %(clv_implied_delta_pct)s, %(line_clv)s,
                         %(recommendation)s::jsonb
+                    WHERE NOT EXISTS (
+                        SELECT 1
+                        FROM paper_bets existing
+                        WHERE existing.game_date = %(game_date)s
+                          AND existing.mlb_game_pk = %(mlb_game_pk)s
+                          AND existing.market = %(market)s
+                          AND existing.selection = %(selection)s
+                          AND existing.line IS NOT DISTINCT FROM %(line)s
                     )
                     ON CONFLICT (dedupe_key) DO NOTHING
                     RETURNING id
@@ -805,13 +861,19 @@ class PostgresStore:
                 SELECT DISTINCT ON (mlb_game_pk)
                        mlb_game_pk, game_date, source, status,
                        probable_home_pitcher_id, probable_away_pitcher_id,
-                       pitcher_confirmed, lineup_confirmed, injury_fresh,
+                       probable_pitchers_available, pitcher_confirmed,
+                       lineup_confirmed, injury_fresh,
                        bullpen_risk, weather_fresh, context_confidence,
                        home_catcher_id, away_catcher_id, home_catcher_name,
                        away_catcher_name, home_pitchers_used, away_pitchers_used,
                        home_bullpen_pitchers_used, away_bullpen_pitchers_used,
                        home_bullpen_recent_pitches, away_bullpen_recent_pitches,
-                       transactions_count, fetched_at
+                       transactions_count, home_lineup, away_lineup,
+                       home_bullpen_pitches_1d, home_bullpen_pitches_2d,
+                       home_bullpen_pitches_3d, away_bullpen_pitches_1d,
+                       away_bullpen_pitches_2d, away_bullpen_pitches_3d,
+                       home_bullpen_availability, away_bullpen_availability,
+                       refresh_metadata, weather_review_reason, fetched_at
                 FROM game_context_snapshots
                 WHERE game_date = %s
                 ORDER BY mlb_game_pk, fetched_at DESC
@@ -826,27 +888,88 @@ class PostgresStore:
                 "status": row[3],
                 "probable_home_pitcher_id": row[4],
                 "probable_away_pitcher_id": row[5],
-                "pitcher_confirmed": row[6],
-                "lineup_confirmed": row[7],
-                "injury_fresh": row[8],
-                "bullpen_risk": row[9],
-                "weather_fresh": row[10],
-                "context_confidence": row[11],
-                "home_catcher_id": row[12],
-                "away_catcher_id": row[13],
-                "home_catcher_name": row[14],
-                "away_catcher_name": row[15],
-                "home_pitchers_used": row[16],
-                "away_pitchers_used": row[17],
-                "home_bullpen_pitchers_used": row[18],
-                "away_bullpen_pitchers_used": row[19],
-                "home_bullpen_recent_pitches": row[20],
-                "away_bullpen_recent_pitches": row[21],
-                "transactions_count": row[22],
-                "fetched_at": row[23].isoformat() if hasattr(row[23], "isoformat") else row[23],
+                "probable_pitchers_available": row[6],
+                "pitcher_confirmed": row[7],
+                "lineup_confirmed": row[8],
+                "injury_fresh": row[9],
+                "bullpen_risk": row[10],
+                "weather_fresh": row[11],
+                "context_confidence": row[12],
+                "home_catcher_id": row[13],
+                "away_catcher_id": row[14],
+                "home_catcher_name": row[15],
+                "away_catcher_name": row[16],
+                "home_pitchers_used": row[17],
+                "away_pitchers_used": row[18],
+                "home_bullpen_pitchers_used": row[19],
+                "away_bullpen_pitchers_used": row[20],
+                "home_bullpen_recent_pitches": row[21],
+                "away_bullpen_recent_pitches": row[22],
+                "transactions_count": row[23],
+                "home_lineup": row[24] or [],
+                "away_lineup": row[25] or [],
+                "home_bullpen_pitches_1d": row[26],
+                "home_bullpen_pitches_2d": row[27],
+                "home_bullpen_pitches_3d": row[28],
+                "away_bullpen_pitches_1d": row[29],
+                "away_bullpen_pitches_2d": row[30],
+                "away_bullpen_pitches_3d": row[31],
+                "home_bullpen_availability": row[32],
+                "away_bullpen_availability": row[33],
+                "refresh_metadata": row[34] or {},
+                "weather_review_reason": row[35],
+                "fetched_at": row[36].isoformat() if hasattr(row[36], "isoformat") else row[36],
             }
             for row in rows
         }
+
+    def fetch_latest_weather(
+        self,
+        game_date: date,
+        *,
+        as_of: datetime | None = None,
+    ) -> dict[int, dict[str, Any]]:
+        cutoff = as_of or datetime.now(timezone.utc)
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT ON (mlb_game_pk)
+                       mlb_game_pk, provider, game_date, forecast_for,
+                       forecast_hour_local, temperature_2m_f,
+                       relative_humidity_2m, precipitation_probability,
+                       precipitation_in, wind_speed_10m_mph,
+                       wind_direction_10m, surface_pressure_hpa,
+                       wind_gusts_10m_mph, roof_type, fetched_at
+                FROM weather_snapshots
+                WHERE game_date = %s AND mlb_game_pk IS NOT NULL
+                  AND fetched_at <= %s
+                ORDER BY mlb_game_pk, fetched_at DESC
+                """,
+                (game_date, cutoff),
+            ).fetchall()
+        result: dict[int, dict[str, Any]] = {}
+        for row in rows:
+            age_minutes = max(0.0, (cutoff - row[14]).total_seconds() / 60)
+            result[int(row[0])] = {
+                "mlb_game_pk": row[0],
+                "provider": row[1],
+                "game_date": row[2].isoformat() if hasattr(row[2], "isoformat") else row[2],
+                "forecast_for": row[3].isoformat() if hasattr(row[3], "isoformat") else row[3],
+                "forecast_hour_local": row[4],
+                "temperature_2m_f": row[5],
+                "relative_humidity_2m": row[6],
+                "precipitation_probability": row[7],
+                "precipitation_in": row[8],
+                "wind_speed_10m_mph": row[9],
+                "wind_direction_10m": row[10],
+                "surface_pressure_hpa": row[11],
+                "wind_gusts_10m_mph": row[12],
+                "roof_type": row[13],
+                "fetched_at": row[14].isoformat(),
+                "age_minutes": round(age_minutes, 2),
+                "fresh": age_minutes <= 120,
+            }
+        return result
 
     def fetch_clv_trends(self, *, days: int = 45) -> dict[str, dict[str, Any]]:
         with self._connect() as conn:
@@ -858,14 +981,14 @@ class PostgresStore:
                            clv_implied_delta_pct
                     FROM actual_bets
                     WHERE clv_implied_delta_pct IS NOT NULL
-                      AND game_date >= ((timezone('America/Puerto_Rico', now()))::date - %s::int)
+                      AND game_date >= ((timezone('America/Phoenix', now()))::date - %s::int)
                     UNION ALL
                     SELECT market,
                            CASE WHEN market = 'total' THEN COALESCE(side, '') ELSE 'moneyline' END AS side,
                            clv_implied_delta_pct
                     FROM paper_bets
                     WHERE clv_implied_delta_pct IS NOT NULL
-                      AND game_date >= ((timezone('America/Puerto_Rico', now()))::date - %s::int)
+                      AND game_date >= ((timezone('America/Phoenix', now()))::date - %s::int)
                 )
                 SELECT market, side, count(*)::int,
                        avg(clv_implied_delta_pct)::float,
@@ -1074,6 +1197,120 @@ class PostgresStore:
             ).fetchone()
             return str(row[0])
 
+    def claim_scheduled_run(
+        self,
+        *,
+        source: str,
+        task_id: str,
+        run_key: str,
+        scheduled_for: datetime,
+        request: dict[str, Any],
+        lease_seconds: int,
+        max_attempts: int,
+    ) -> dict[str, Any] | None:
+        """Atomically claim new work or reclaim an eligible failed/stale lease."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO automation_runs (
+                    source, task_id, status, started_at, finished_at, request, result,
+                    run_key, scheduled_for, attempt, heartbeat_at, next_retry_at
+                )
+                VALUES (
+                    %s, %s, 'running', now(), NULL, %s::jsonb, '{}'::jsonb,
+                    %s, %s, 1, now(), NULL
+                )
+                ON CONFLICT (run_key) WHERE run_key IS NOT NULL DO UPDATE SET
+                    source = EXCLUDED.source,
+                    task_id = EXCLUDED.task_id,
+                    status = 'running',
+                    started_at = now(),
+                    finished_at = NULL,
+                    request = EXCLUDED.request,
+                    result = '{}'::jsonb,
+                    error = NULL,
+                    scheduled_for = EXCLUDED.scheduled_for,
+                    attempt = automation_runs.attempt + 1,
+                    heartbeat_at = now(),
+                    next_retry_at = NULL
+                WHERE automation_runs.attempt < %s
+                  AND (
+                    (
+                        automation_runs.status = 'error'
+                        AND COALESCE(automation_runs.next_retry_at, now()) <= now()
+                    )
+                    OR (
+                        automation_runs.status = 'running'
+                        AND COALESCE(automation_runs.heartbeat_at, automation_runs.started_at)
+                            <= now() - (%s * interval '1 second')
+                    )
+                  )
+                RETURNING id, attempt, status
+                """,
+                (
+                    source,
+                    task_id,
+                    _json(request),
+                    run_key,
+                    scheduled_for,
+                    max_attempts,
+                    lease_seconds,
+                ),
+            ).fetchone()
+        if row is None:
+            return None
+        return {"id": str(row[0]), "attempt": int(row[1]), "status": row[2]}
+
+    def heartbeat_scheduled_run(self, run_id: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                UPDATE automation_runs
+                SET heartbeat_at = now()
+                WHERE id = %s AND status = 'running' AND run_key IS NOT NULL
+                RETURNING id
+                """,
+                (run_id,),
+            ).fetchone()
+        return row is not None
+
+    def finish_scheduled_run(
+        self,
+        run_id: str,
+        *,
+        status: str,
+        result: dict[str, Any] | None = None,
+        error: str | None = None,
+        retry_delay_seconds: int = 0,
+    ) -> None:
+        if status not in {"success", "error"}:
+            raise ValueError("Scheduled run status must be 'success' or 'error'")
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE automation_runs
+                SET status = %s,
+                    result = %s::jsonb,
+                    error = %s,
+                    finished_at = now(),
+                    heartbeat_at = now(),
+                    next_retry_at = CASE
+                        WHEN %s = 'error'
+                        THEN now() + (%s * interval '1 second')
+                        ELSE NULL
+                    END
+                WHERE id = %s AND run_key IS NOT NULL
+                """,
+                (
+                    status,
+                    _json(result or {}),
+                    error,
+                    status,
+                    max(0, retry_delay_seconds),
+                    run_id,
+                ),
+            )
+
     def insert_telegram_message(
         self,
         chat_id: str,
@@ -1095,6 +1332,52 @@ class PostgresStore:
                 (chat_id, message_type, text, status, telegram_message_id, error),
             ).fetchone()
             return int(row[0])
+
+    def claim_telegram_notification(
+        self,
+        *,
+        chat_id: str,
+        message_type: str,
+        text: str,
+        notification_key: str,
+    ) -> int | None:
+        """Claim a scheduled notification once; existing pending/sent/error rows win."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO telegram_messages (
+                    chat_id, message_type, text, status, notification_key
+                )
+                VALUES (%s, %s, %s, 'pending', %s)
+                ON CONFLICT (notification_key) WHERE notification_key IS NOT NULL
+                DO NOTHING
+                RETURNING id
+                """,
+                (chat_id, message_type, text, notification_key),
+            ).fetchone()
+        return int(row[0]) if row else None
+
+    def finish_telegram_notification(
+        self,
+        notification_id: int,
+        *,
+        status: str,
+        telegram_message_id: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        if status not in {"sent", "error"}:
+            raise ValueError("Telegram notification status must be 'sent' or 'error'")
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE telegram_messages
+                SET status = %s,
+                    telegram_message_id = %s,
+                    error = %s
+                WHERE id = %s AND notification_key IS NOT NULL
+                """,
+                (status, telegram_message_id, error, notification_id),
+            )
 
     def insert_historical_source_run(
         self,

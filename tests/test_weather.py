@@ -41,10 +41,13 @@ class FakeOpenMeteoClient:
             "hourly": {
                 "time": ["2026-06-09T22:00", "2026-06-09T23:00"],
                 "temperature_2m": [78.0, 76.5],
+                "relative_humidity_2m": [44.0, 51.0],
                 "precipitation_probability": [10, 25],
                 "precipitation": [0.0, 0.01],
                 "wind_speed_10m": [6.5, 9.2],
                 "wind_direction_10m": [170, 190],
+                "wind_gusts_10m": [11.0, 14.0],
+                "surface_pressure": [1008.0, 1007.0],
             }
         }
 
@@ -120,4 +123,7 @@ def test_build_open_meteo_forecast_snapshots_maps_venue() -> None:
     assert rows[0]["forecast_hour_local"] == "2026-06-09T23:00"
     assert rows[0]["temperature_2m_f"] == 76.5
     assert rows[0]["wind_speed_10m_mph"] == 9.2
+    assert rows[0]["relative_humidity_2m"] == 51.0
+    assert rows[0]["surface_pressure_hpa"] == 1007.0
+    assert rows[0]["wind_gusts_10m_mph"] == 14.0
     assert rows[0]["roof_type"] == "outdoor"

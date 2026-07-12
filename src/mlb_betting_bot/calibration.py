@@ -10,8 +10,8 @@ import pandas as pd
 from mlb_betting_bot.markets import MarketType, minimum_edge_threshold
 
 
-DEFAULT_POLICY_VERSION = "0.2.0-paper-gate"
-DEFAULT_TRACKED_THRESHOLDS = {"moneyline": 30.0, "total": 40.0}
+DEFAULT_POLICY_VERSION = "0.3.0-market-anchored-gate"
+DEFAULT_TRACKED_THRESHOLDS = {"moneyline": 5.0, "total": 7.5}
 DEFAULT_MIN_SAMPLE = 100
 DEFAULT_MAX_ODDS_AGE_MINUTES = 120
 
@@ -50,7 +50,7 @@ def default_ev_policy() -> EVPolicy:
             "moneyline": minimum_edge_threshold(MarketType.SIDE),
             "total": minimum_edge_threshold(MarketType.TOTAL),
         },
-        source="built_in_from_0.2.0_backtest",
+        source="market_anchored_walk_forward_validation",
     )
 
 
@@ -89,6 +89,7 @@ def ev_policy_from_backtest_metrics(
             market=market,
             min_roi_pct=min_roi_pct,
             min_bets=min_bets,
+            min_threshold_pct=base.threshold_for(market),
         )
         if selected:
             threshold, sample = selected
@@ -98,7 +99,11 @@ def ev_policy_from_backtest_metrics(
             thresholds[market] = base.threshold_for(market)
 
     return EVPolicy(
-        version=str(metrics.get("model_version") or "0.2.0-calibrated-paper-gate"),
+        version=(
+            f"{metrics.get('model_version')}-calibrated-market-anchored-gate"
+            if metrics.get("model_version")
+            else DEFAULT_POLICY_VERSION
+        ),
         tracked_thresholds=thresholds,
         watchlist_thresholds=base.watchlist_thresholds,
         min_sample=min_bets,
@@ -259,12 +264,13 @@ def _select_threshold_for_market(
     market: str,
     min_roi_pct: float,
     min_bets: int,
+    min_threshold_pct: float = 0.0,
 ) -> tuple[float, dict[str, Any]] | None:
     candidates: list[tuple[float, dict[str, Any]]] = []
     for row in sensitivity:
         threshold = _optional_float(row.get("threshold_pct"))
         market_metrics = (row.get("by_market") or {}).get(market) or {}
-        if threshold is None:
+        if threshold is None or threshold < min_threshold_pct:
             continue
         bets = int(market_metrics.get("bets") or 0)
         roi = float(market_metrics.get("roi_pct") or 0)

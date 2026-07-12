@@ -50,7 +50,7 @@ class Settings:
     @classmethod
     def from_env(cls) -> "Settings":
         return cls(
-            timezone=os.getenv("MLB_BOT_TIMEZONE", "America/Puerto_Rico"),
+            timezone=os.getenv("MLB_BOT_TIMEZONE", "America/Phoenix"),
             bankroll=_float_env("MLB_BOT_BANKROLL", 1000.0),
             data_dir=Path(os.getenv("MLB_BOT_DATA_DIR", "data")),
             duckdb_path=Path(os.getenv("MLB_BOT_DUCKDB_PATH", "data/mlb_betting.duckdb")),

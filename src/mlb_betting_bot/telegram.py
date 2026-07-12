@@ -43,11 +43,22 @@ def format_card_for_telegram(card: dict[str, Any]) -> str:
                 else "-"
             )
             stake = _format_stake(rec.get("stake"))
+            status = str(
+                rec.get("adjusted_selection_status")
+                or rec.get("selection_status")
+                or "candidate"
+            ).upper()
             lines.append(
-                f"- {matchup}: {line} at {price} ({book}) | EV {ev} | play to {play_to} | stake {stake}"
+                f"- [{status}] {matchup}: {line} at {price} ({book}) | EV {ev} | play to {play_to} | stake {stake}"
                 if matchup
-                else f"- {line} at {price} ({book}) | EV {ev} | play to {play_to} | stake {stake}"
+                else f"- [{status}] {line} at {price} ({book}) | EV {ev} | play to {play_to} | stake {stake}"
             )
+            probability_context = _format_probability_context(rec)
+            if probability_context:
+                lines.append(f"  {probability_context}")
+            rationale = rec.get("tightening_rationale") or rec.get("rationale")
+            if rationale:
+                lines.append(f"  Why: {rationale}")
             polymarket = rec.get("polymarket_reference")
             if isinstance(polymarket, dict):
                 pm_price = _format_price(polymarket.get("price"))
@@ -105,6 +116,18 @@ def _format_signed_pct(value: Any) -> str:
         prefix = "+" if value > 0 else ""
         return f"{prefix}{value:.2f}%"
     return "-"
+
+
+def _format_probability_context(recommendation: dict[str, Any]) -> str | None:
+    hybrid = recommendation.get("model_probability")
+    raw = recommendation.get("raw_model_probability")
+    market = recommendation.get("market_consensus_probability")
+    if not all(isinstance(value, (int, float)) for value in (hybrid, raw, market)):
+        return None
+    return (
+        f"Probability: hybrid {hybrid * 100:.1f}% · "
+        f"model {raw * 100:.1f}% · market {market * 100:.1f}%"
+    )
 
 
 def _format_matchup(recommendation: dict[str, Any]) -> str:

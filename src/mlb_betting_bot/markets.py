@@ -45,8 +45,7 @@ class BetCandidate:
 
 def minimum_edge_threshold(market_type: MarketType, postseason: bool = False) -> float:
     if market_type in (MarketType.SIDE, MarketType.TOTAL):
-        return 2.0 if postseason else 1.5
+        return 3.5 if postseason else 3.0
     if market_type == MarketType.PROP:
         return 3.5 if postseason else 3.0
     return 0.0
-

@@ -1,0 +1,101 @@
+# Scheduled Runtime Operations
+
+The production-style local stack runs Postgres, a signed FastAPI worker, and a
+single scheduler from Docker Compose. Codex is not the process manager for these
+services.
+
+Do not leave a separate host/Codex 08:00 daily-card automation enabled after
+starting the container scheduler. That external automation does not share the
+scheduler run key and can create a duplicate card and Telegram message. Disable
+it manually only after the Docker scheduler is healthy; this repository does
+not mutate user-level Codex automations.
+
+## Daily cadence
+
+The scheduler uses `MLB_BOT_TIMEZONE` and the actual MLB game start times stored
+in Postgres:
+
+| Phase | Default | Work |
+|---|---:|---|
+| Morning | 08:00 local | Refresh schedule, game context, weather, and odds; score and send the initial card |
+| Lineup refresh | T-60 | Refresh context/weather/odds and rescore without another Telegram send |
+| Final card refresh | T-30 | Refresh context/weather/odds and rescore without another Telegram send |
+| Closing line | T-5 | Fetch near-close odds and update CLV |
+| Nightly | 03:00 next day | Settle results and produce the nightly learning report |
+
+Starts within 30 minutes are grouped into one cohort, which keeps the data
+fresh while limiting odds-provider calls. T-60 and T-30 jobs catch up after a
+restart only if their cohort has not begun. T-5 jobs expire at first pitch.
+Morning and nightly jobs catch up later in their valid local day.
+
+Every scheduled pass claims a unique Postgres run key. A second scheduler skips
+the claimed job, and a crashed lease can be reclaimed. Failed work retries up to
+three times with bounded exponential backoff. The dashboard continues to read
+these records from `automation_runs`.
+
+## Configuration
+
+Defaults can be overridden without rebuilding the image:
+
+```dotenv
+MLB_BOT_MORNING_TIME=08:00
+MLB_BOT_NIGHTLY_TIME=03:00
+MLB_BOT_REFRESH_MINUTES=60,30
+MLB_BOT_CLOSING_MINUTES=5
+MLB_BOT_COHORT_MINUTES=30
+MLB_BOT_SCHEDULER_POLL_SECONDS=60
+MLB_BOT_SCHEDULER_LEASE_SECONDS=3600
+MLB_BOT_SCHEDULER_MAX_ATTEMPTS=3
+MLB_BOT_SCHEDULER_RETRY_BASE_SECONDS=60
+```
+
+The game-relative cadence uses roughly three odds requests per start-time
+cohort in addition to the morning request. The exact provider credit cost
+depends on the markets and regions requested. Increase
+`MLB_BOT_COHORT_MINUTES`, remove a refresh minute, or disable an unneeded market
+when quota pressure matters more than late-breaking accuracy.
+
+## Start and operate
+
+The containers require the host UID/GID so the bind-mounted model and DuckDB
+files remain writable. Compose fails fast when either value is missing. On
+macOS/Linux, pass those values when starting the stack:
+
+```bash
+LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) \
+  docker compose --env-file .env -f infra/docker-compose.yml up -d --build
+
+docker compose --env-file .env -f infra/docker-compose.yml ps
+docker compose --env-file .env -f infra/docker-compose.yml logs -f worker scheduler
+```
+
+The worker is available at `http://127.0.0.1:8000` by default. Postgres stays on
+port 5432 for the host-run dashboard. Application logs rotate at five 10 MB
+files per container.
+
+Use a dry cycle to inspect due work without claiming jobs or calling providers:
+
+```bash
+docker compose --env-file .env -f infra/docker-compose.yml run --rm scheduler \
+  mlb-bot run-scheduler-cycle
+```
+
+Run migrations before diagnosing an automation failure. Then inspect the
+container status, scheduler logs, provider freshness, and the latest
+`automation_runs` rows. Restarting the scheduler is safe because run keys are
+idempotent:
+
+```bash
+docker compose --env-file .env -f infra/docker-compose.yml run --rm migrate
+docker compose --env-file .env -f infra/docker-compose.yml restart scheduler
+```
+
+Back up both the `postgres-data` volume and the host `data/` directory. Postgres
+contains the audit trail; `data/` contains DuckDB and trained model artifacts.
+
+## Secrets and weather
+
+`.env` is injected at runtime and excluded from the image and Git. Open-Meteo
+remains the default forecast source and does not require an API key. A second
+weather API or Google service is not required for scheduler reliability; add a
+paid weather source only as a measured fallback or verification feed.

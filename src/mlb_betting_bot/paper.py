@@ -49,6 +49,9 @@ def build_paper_bet_records(
     for recommendation in card.get("recommendations") or []:
         if not recommendation.get("passes_threshold"):
             continue
+        selection_status = recommendation.get("selection_status")
+        if selection_status is not None and selection_status != "tracked":
+            continue
         if str(recommendation.get("market", "")).lower() not in PAPER_MARKETS:
             continue
         odds = _optional_int(recommendation.get("odds"))
@@ -96,8 +99,6 @@ def paper_bet_dedupe_key(game_date: str, recommendation: dict[str, Any]) -> str:
         str(recommendation.get("market", "")).lower(),
         str(recommendation.get("selection") or recommendation.get("display_line") or ""),
         str(recommendation.get("line") or ""),
-        str(recommendation.get("odds") or ""),
-        str(recommendation.get("book_key") or recommendation.get("book") or ""),
     ]
     return "|".join(_normalize_key_part(part) for part in parts)
 

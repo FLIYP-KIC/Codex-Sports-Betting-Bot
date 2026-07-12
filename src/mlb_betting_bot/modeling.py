@@ -22,6 +22,7 @@ class GamePrediction:
     moneyline_lean: str
     total_lean: str
     as_of: str
+    total_runs_dispersion: float = 0.13
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -33,6 +34,7 @@ class GamePrediction:
             "moneyline_lean": self.moneyline_lean,
             "total_lean": self.total_lean,
             "as_of": self.as_of,
+            "total_runs_dispersion": self.total_runs_dispersion,
         }
 
 
@@ -107,4 +109,3 @@ def _total_lean(expected_total_runs: float) -> str:
     if expected_total_runs <= 7.0:
         return "UNDER"
     return "PASS"
-

@@ -21,11 +21,16 @@ from mlb_betting_bot.market_snapshots import build_odds_snapshot_records, summar
 from mlb_betting_bot.odds import TheOddsAPIClient
 from mlb_betting_bot.paper import attach_paper_tracking
 from mlb_betting_bot.polymarket import attach_polymarket_references_to_card, ingest_polymarket_mlb
+from mlb_betting_bot.pregame_context import refresh_pregame_context
 from mlb_betting_bot.scoring import score_daily_card_with_odds
 from mlb_betting_bot.security import verify_signature
 from mlb_betting_bot.storage import PostgresStore
 from mlb_betting_bot.telegram import format_card_for_telegram, send_telegram_message
-from mlb_betting_bot.tightening import apply_tightening_to_card
+from mlb_betting_bot.telegram_delivery import deliver_telegram_message
+from mlb_betting_bot.tightening import (
+    apply_tightening_to_card,
+    force_non_actionable_for_operational_failure,
+)
 
 
 app = FastAPI(title="MLB Betting Bot Local Worker")
@@ -42,6 +47,20 @@ create_app()
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/ready")
+async def ready() -> dict[str, str]:
+    settings = _settings()
+    store = _store(settings)
+    try:
+        store.fetch_games(_today(settings), _today(settings))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Postgres is unavailable") from exc
+    _, model_artifact = _resolve_trained_model(store)
+    if model_artifact is None:
+        raise HTTPException(status_code=503, detail="A trained model artifact is unavailable")
+    return {"status": "ready", "model_artifact": str(model_artifact)}
 
 
 @app.post("/jobs/ingest/mlb")
@@ -88,6 +107,16 @@ async def score_daily(request: Request) -> dict[str, Any]:
     settings = _settings()
     store = _store(settings)
     card_date = _payload_date(payload, "card_date", _today(settings))
+    timestamp = datetime.now(ZoneInfo(settings.timezone))
+    pregame_refresh: dict[str, Any] | None = None
+    if payload.get("refresh_context", True):
+        try:
+            pregame_refresh = refresh_pregame_context(store, card_date).as_dict()
+        except Exception as exc:
+            pregame_refresh = {
+                "status": "failed",
+                "error": f"{type(exc).__name__}: {exc}",
+            }
     odds_events = None
     odds_usage = None
     if payload.get("use_odds", True) and settings.the_odds_api_key:
@@ -116,12 +145,15 @@ async def score_daily(request: Request) -> dict[str, Any]:
         )
     model_run_id, model_artifact = _resolve_trained_model(store)
     games = store.fetch_games(None, card_date)
+    weather_by_game = store.fetch_latest_weather(card_date)
     card = score_daily_card_with_odds(
         games,
         card_date,
         odds_events=odds_events,
         bankroll=settings.bankroll,
         model_artifact=model_artifact,
+        weather_by_game=weather_by_game,
+        as_of=timestamp,
     )
     polymarket_result = None
     if payload.get("use_polymarket", True) and settings.polymarket_enabled:
@@ -134,6 +166,11 @@ async def score_daily(request: Request) -> dict[str, Any]:
         card = attach_polymarket_references_to_card(card, polymarket_result)
     card = apply_paper_gate_to_card(card, policy=_active_ev_policy(store))
     card = _apply_model_tightening(card, store, card_date)
+    if (pregame_refresh or {}).get("status") == "failed":
+        card = force_non_actionable_for_operational_failure(
+            card,
+            reason="pregame_refresh_failed",
+        )
     card = attach_paper_tracking(card)
     card_id = store.insert_recommendation_card(card)
     store.insert_predictions(model_run_id, card["predictions"], datetime.fromisoformat(card["as_of"]))
@@ -145,6 +182,7 @@ async def score_daily(request: Request) -> dict[str, Any]:
         "odds_usage": odds_usage,
         "model": _model_echo(model_run_id, model_artifact),
         "paper_bets": {"inserted": paper_bets_inserted},
+        "pregame_refresh": pregame_refresh,
         "polymarket": {
             "coverage": polymarket_result.get("coverage") if polymarket_result else None,
             "writes": polymarket_result.get("writes") if polymarket_result else False,
@@ -154,20 +192,18 @@ async def score_daily(request: Request) -> dict[str, Any]:
     if payload.get("send_telegram", True):
         if settings.telegram_bot_token and settings.telegram_chat_id:
             message = format_card_for_telegram(card)
-            response = send_telegram_message(
-                settings.telegram_bot_token,
-                settings.telegram_chat_id,
-                message,
+            result["telegram"] = deliver_telegram_message(
+                store=store,
+                bot_token=settings.telegram_bot_token,
+                chat_id=settings.telegram_chat_id,
+                message_type="daily_card",
+                text=message,
+                notification_key=(
+                    str(payload["notification_key"])
+                    if payload.get("notification_key")
+                    else None
+                ),
             )
-            message_id = str((response.get("result") or {}).get("message_id", ""))
-            store.insert_telegram_message(
-                settings.telegram_chat_id,
-                "daily_card",
-                message,
-                "sent",
-                telegram_message_id=message_id,
-            )
-            result["telegram"] = {"status": "sent", "message_id": message_id}
         else:
             result["telegram"] = {"status": "skipped_missing_config"}
     store.insert_automation_run("local_worker", "score_daily", "success", payload, result)

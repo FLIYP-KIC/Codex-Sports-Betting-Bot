@@ -6,6 +6,7 @@ from mlb_betting_bot.pricing import (
     flatten_event_outcomes,
     match_odds_event,
     total_probability_scale,
+    total_outcome_probabilities,
     total_over_probability,
 )
 
@@ -46,7 +47,10 @@ def test_build_priced_recommendations_selects_positive_ev_candidates() -> None:
     assert moneyline["ev_score"] == moneyline["ev_pct"]
     assert moneyline["play_to_odds"] > moneyline["fair_line"]
     assert moneyline["buy_at"] == "DraftKings +110"
-    assert moneyline["stake"] == 15
+    assert 0 < moneyline["stake"] <= 20
+    assert moneyline["probability_source"] == "market_anchored_hybrid"
+    assert moneyline["raw_model_probability"] == 0.6
+    assert moneyline["market_consensus_probability"] is not None
 
 
 def test_build_priced_recommendations_keeps_evaluated_candidates_before_cap() -> None:
@@ -70,10 +74,10 @@ def test_build_priced_recommendations_keeps_evaluated_candidates_before_cap() ->
         bankroll=1000,
     )
 
-    assert len(recs) == 3
-    assert summary["selected_candidates"] == 3
+    assert len(recs) == 2
+    assert summary["selected_candidates"] == 2
     assert summary["evaluated_candidates"] == 4
-    assert summary["skipped_by_exposure_cap"] == 1
+    assert summary["skipped_by_exposure_cap"] == 2
     assert len(summary["evaluated_recommendations"]) == 4
     assert summary["evaluated_recommendations"][-1]["card_selection_status"] == "not_selected"
     assert summary["evaluated_recommendations"][-1]["selection_cap_reason"] == "daily_exposure_cap"
@@ -92,6 +96,17 @@ def test_build_priced_recommendations_skips_started_games() -> None:
 
 
 def test_build_priced_recommendations_filters_outlier_totals_and_dedupes_books() -> None:
+    prediction = _sample_prediction()
+    prediction = GamePrediction(
+        mlb_game_pk=prediction.mlb_game_pk,
+        home_team=prediction.home_team,
+        away_team=prediction.away_team,
+        home_win_probability=prediction.home_win_probability,
+        expected_total_runs=11.0,
+        moneyline_lean=prediction.moneyline_lean,
+        total_lean=prediction.total_lean,
+        as_of=prediction.as_of,
+    )
     event = _sample_odds_event()
     event["bookmakers"].append(
         {
@@ -113,7 +128,7 @@ def test_build_priced_recommendations_filters_outlier_totals_and_dedupes_books()
     )
 
     recs, _summary = build_priced_recommendations(
-        predictions=[_sample_prediction()],
+        predictions=[prediction],
         odds_events=[event],
         bankroll=1000,
     )
@@ -164,6 +179,17 @@ def test_total_over_probability_moves_with_expected_runs() -> None:
     assert low < 0.5
     assert high > 0.5
     assert total_probability_scale(12.5) > total_probability_scale(8.5)
+
+
+def test_total_distribution_prices_integer_pushes_and_sums_to_one() -> None:
+    over, under, push = total_outcome_probabilities(9.0, 9.0)
+
+    assert push > 0
+    assert round(over + under + push, 6) == 1.0
+
+    half_over, half_under, half_push = total_outcome_probabilities(9.0, 8.5)
+    assert half_push == 0
+    assert round(half_over + half_under, 6) == 1.0
 
 
 def _sample_prediction() -> GamePrediction:

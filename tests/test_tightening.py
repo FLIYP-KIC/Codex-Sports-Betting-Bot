@@ -4,6 +4,7 @@ from mlb_betting_bot.tightening import (
     apply_tightening_to_card,
     dedupe_correlated_recommendations,
     enrich_recommendation,
+    force_non_actionable_for_operational_failure,
 )
 
 
@@ -71,6 +72,25 @@ def test_apply_tightening_requires_context_and_positive_clv_for_tracked() -> Non
     )
 
     assert bet_ready["recommendations"][0]["adjusted_selection_status"] == "tracked"
+
+
+def test_refresh_failure_forces_diagnostic_only_card() -> None:
+    card = {
+        "status": "PRICED_EV",
+        "recommendations": [{**_rec(), "stake": 25.0, "stake_units": 0.5}],
+    }
+
+    blocked = force_non_actionable_for_operational_failure(
+        card,
+        reason="pregame_refresh_failed",
+    )
+
+    rec = blocked["recommendations"][0]
+    assert blocked["status"] == "WATCHLIST"
+    assert rec["selection_status"] == "watchlist"
+    assert rec["adjusted_selection_status"] == "watchlist"
+    assert rec["stake"] == 0
+    assert "pregame_refresh_failed" in rec["review_flags"]
 
 
 def _rec(

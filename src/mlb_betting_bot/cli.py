@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -62,20 +62,41 @@ from mlb_betting_bot.mart_model import (
     train_mart_baseline_model,
 )
 from mlb_betting_bot.market_snapshots import build_odds_snapshot_records, summarize_odds_snapshots
+from mlb_betting_bot.modern_odds import (
+    DEFAULT_SNAPSHOT_ROLES,
+    TheOddsAPIHistoricalClient,
+    build_backfill_plan,
+    build_modern_decision_price_mart,
+    load_backfill_artifact_records,
+    materialize_modern_odds_records,
+    run_historical_backfill,
+)
 from mlb_betting_bot.odds import TheOddsAPIClient
+from mlb_betting_bot.orchestration import (
+    SchedulerConfig,
+    run_scheduler_cycle as execute_scheduler_cycle,
+    run_scheduler_loop,
+)
 from mlb_betting_bot.paper import (
     attach_paper_tracking,
     settle_paper_bets as build_paper_bet_settlements,
     summarize_paper_bets,
 )
 from mlb_betting_bot.polymarket import attach_polymarket_references_to_card, ingest_polymarket_mlb
+from mlb_betting_bot.pregame_context import refresh_pregame_context
 from mlb_betting_bot.runline import build_runline_backtest_diagnostics
 from mlb_betting_bot.scoring import score_daily_card_with_odds
 from mlb_betting_bot.slate_performance import build_slate_performance_report
 from mlb_betting_bot.storage import PostgresStore
+from mlb_betting_bot.statcast_features import materialize_statcast_cache
 from mlb_betting_bot.supabase_log import build_log_record
-from mlb_betting_bot.telegram import format_card_for_telegram, send_telegram_message
-from mlb_betting_bot.tightening import apply_tightening_to_card, dedupe_correlated_recommendations
+from mlb_betting_bot.telegram import format_card_for_telegram
+from mlb_betting_bot.telegram_delivery import deliver_telegram_message
+from mlb_betting_bot.tightening import (
+    apply_tightening_to_card,
+    dedupe_correlated_recommendations,
+    force_non_actionable_for_operational_failure,
+)
 from mlb_betting_bot.weather import (
     build_open_meteo_forecast_snapshots,
     build_open_meteo_game_weather,
@@ -428,6 +449,131 @@ def historical_odds_backtest(
     )
 
 
+@app.command("backfill-modern-odds")
+def backfill_modern_odds(
+    start_date: str = typer.Option(..., "--start-date"),
+    end_date: str = typer.Option(..., "--end-date"),
+    roles: list[str] = typer.Option(list(DEFAULT_SNAPSHOT_ROLES), "--role"),
+    markets: list[str] = typer.Option(["h2h", "totals"], "--market"),
+    output_dir: str | None = typer.Option(None, "--output-dir"),
+    execute: bool = typer.Option(False, "--execute/--dry-run"),
+    max_credits: int = typer.Option(0, "--max-credits"),
+    write_postgres: bool = typer.Option(False, "--write-postgres/--no-write-postgres"),
+) -> None:
+    """Plan a modern odds backfill; no paid calls occur unless --execute is explicit."""
+    settings = load_settings()
+    store = _store()
+    start = _parse_date_option(start_date, "start-date")
+    end = _parse_date_option(end_date, "end-date")
+    games = store.fetch_games(start, end)
+    if not games:
+        raise typer.BadParameter(
+            "No local games found for this range. Run ingest-mlb for the range first."
+        )
+    normalized_markets = tuple(_normalize_odds_markets(markets))
+    plan = build_backfill_plan(
+        games,
+        start_date=start,
+        end_date=end,
+        roles=tuple(roles),
+        markets=normalized_markets,
+        local_timezone=settings.timezone,
+    )
+    if execute and not settings.the_odds_api_key:
+        raise typer.BadParameter("THE_ODDS_API_KEY is required with --execute")
+    target_dir = Path(output_dir) if output_dir else (
+        settings.data_dir / "historical" / "the_odds_api" / f"{start}_{end}"
+    )
+    result = run_historical_backfill(
+        plan,
+        client=TheOddsAPIHistoricalClient(settings.the_odds_api_key or ""),
+        games=games,
+        output_dir=target_dir,
+        execute=execute,
+        max_credits=max_credits,
+    )
+    inserted = 0
+    if execute and write_postgres:
+        inserted = store.insert_odds_snapshots(load_backfill_artifact_records(target_dir))
+    typer.echo(
+        json.dumps(
+            {
+                **result.__dict__,
+                "output_dir": str(target_dir),
+                "roles": roles,
+                "markets": normalized_markets,
+                "postgres_inserted": inserted,
+                "warning": (
+                    "Dry run only; no historical API credits were used."
+                    if not execute
+                    else None
+                ),
+            },
+            indent=2,
+            default=str,
+        )
+    )
+
+
+@app.command("materialize-modern-odds")
+def materialize_modern_odds(
+    input_dir: str = typer.Option(..., "--input-dir"),
+    staged_table: str = typer.Option("stg_mlb_modern_odds", "--staged-table"),
+    mart_table: str = typer.Option("mart_mlb_modern_decision_prices", "--mart-table"),
+    minimum_books: int = typer.Option(2, "--minimum-books"),
+) -> None:
+    """Materialize already-cached modern odds artifacts; this command never calls an API."""
+    settings = load_settings()
+    records = load_backfill_artifact_records(Path(input_dir))
+    if not records:
+        raise typer.BadParameter("No snapshot_*.json records found in input-dir")
+    staged_rows = materialize_modern_odds_records(
+        records,
+        settings.duckdb_path,
+        table_name=staged_table,
+    )
+    mart_rows = build_modern_decision_price_mart(
+        settings.duckdb_path,
+        source_table=staged_table,
+        output_table=mart_table,
+        minimum_books=minimum_books,
+    )
+    typer.echo(
+        json.dumps(
+            {
+                "input_dir": input_dir,
+                "records_read": len(records),
+                "staged_table": staged_table,
+                "staged_rows": staged_rows,
+                "mart_table": mart_table,
+                "mart_rows": mart_rows,
+            },
+            indent=2,
+        )
+    )
+
+
+@app.command("materialize-statcast-cache")
+def materialize_statcast_cache_command(
+    files: list[Path] = typer.Option(..., "--file", exists=True, dir_okay=False),
+    raw_table: str = typer.Option("raw_statcast_pitches", "--raw-table"),
+    pitch_table: str = typer.Option("stg_statcast_pitches", "--pitch-table"),
+    plate_appearance_table: str = typer.Option(
+        "stg_statcast_plate_appearances", "--plate-appearance-table"
+    ),
+) -> None:
+    """Materialize cached Statcast CSVs; this command never downloads data."""
+    settings = load_settings()
+    result = materialize_statcast_cache(
+        files,
+        settings.duckdb_path,
+        raw_table=raw_table,
+        pitch_table=pitch_table,
+        plate_appearance_table=plate_appearance_table,
+    )
+    typer.echo(json.dumps(result.__dict__, indent=2, default=str))
+
+
 @app.command("calibrate-ev-policy")
 def calibrate_ev_policy(
     min_roi_pct: float = typer.Option(0.0),
@@ -644,11 +790,19 @@ def score_daily(
     card_date: str = typer.Option(...),
     use_odds: bool = typer.Option(True, "--use-odds/--no-odds"),
     use_trained_model: bool = typer.Option(True, "--use-trained-model/--baseline-model"),
+    refresh_context: bool = typer.Option(True, "--refresh-context/--no-refresh-context"),
 ) -> None:
     """Generate a recommendation-only daily card, using odds when configured."""
     settings = load_settings()
     store = _store()
     card_day = _parse_date_option(card_date, "card-date")
+    timestamp = datetime.now(timezone.utc)
+    refresh_failed = False
+    if refresh_context:
+        try:
+            refresh_pregame_context(store, card_day)
+        except Exception:
+            refresh_failed = True
     odds_events, odds_usage = _fetch_current_odds(settings, store) if use_odds else (None, None)
     model_run_id, model_artifact = resolve_trained_model(store, enabled=use_trained_model)
     card = score_daily_card_with_odds(
@@ -657,9 +811,16 @@ def score_daily(
         odds_events=odds_events,
         bankroll=settings.bankroll,
         model_artifact=model_artifact,
+        weather_by_game=store.fetch_latest_weather(card_day),
+        as_of=timestamp,
     )
     card = apply_paper_gate_to_card(card, policy=_active_ev_policy(store))
     card = _apply_model_tightening(card, store, card_day)
+    if refresh_failed:
+        card = force_non_actionable_for_operational_failure(
+            card,
+            reason="pregame_refresh_failed",
+        )
     card_id = store.insert_recommendation_card(card)
     store.insert_predictions(model_run_id, card["predictions"], datetime.fromisoformat(card["as_of"]))
     typer.echo(
@@ -824,11 +985,18 @@ def collect_closing_lines(
     markets: list[str] = typer.Option(["h2h", "totals"], "--markets"),
     write: bool = typer.Option(False, "--write/--dry-run"),
     fetch: bool = typer.Option(True, "--fetch/--use-existing"),
+    game_pks: list[int] = typer.Option([], "--game-pk"),
 ) -> None:
     """Collect near-close odds and compute CLV for paper and actual bets on one date."""
     settings = load_settings()
     store = _store()
     target_date = _parse_date_option(bet_date, "date")
+    selected_game_pks = {int(value) for value in game_pks}
+    cohort_games = [
+        game
+        for game in store.fetch_games(target_date, target_date)
+        if not selected_game_pks or int(game["mlb_game_pk"]) in selected_game_pks
+    ]
     normalized_markets = tuple(_normalize_odds_markets(markets))
     records: list[dict[str, Any]] = []
     raw_payload_id = None
@@ -839,11 +1007,7 @@ def collect_closing_lines(
         response = TheOddsAPIClient(settings.the_odds_api_key).fetch_mlb_odds_with_usage(
             markets=normalized_markets,
         )
-        events = [
-            event
-            for event in response.events
-            if str(event.get("commence_time") or "").startswith(target_date.isoformat())
-        ]
+        events = _events_matching_games(response.events, cohort_games)
         usage = response.usage
         if write:
             raw_payload_id = store.save_raw_payload(
@@ -865,9 +1029,21 @@ def collect_closing_lines(
         if write:
             store.insert_odds_snapshots(records)
 
-    snapshots = records or store.fetch_odds_snapshots_for_date(target_date)
-    paper_bets = store.fetch_paper_bets(target_date)
-    actual_bets = store.fetch_actual_bets(target_date)
+    snapshots = records if fetch else store.fetch_odds_snapshots_for_date(target_date)
+    if selected_game_pks:
+        snapshots = [
+            row for row in snapshots if _snapshot_matches_games(row, cohort_games)
+        ]
+    paper_bets = [
+        bet
+        for bet in store.fetch_paper_bets(target_date)
+        if not selected_game_pks or int(bet["mlb_game_pk"]) in selected_game_pks
+    ]
+    actual_bets = [
+        bet
+        for bet in store.fetch_actual_bets(target_date)
+        if not selected_game_pks or int(bet["mlb_game_pk"]) in selected_game_pks
+    ]
     paper_updates = _closing_updates_for_bets(paper_bets, snapshots)
     actual_updates = _closing_updates_for_bets(actual_bets, snapshots)
     paper_updated = store.update_paper_bet_closing_lines(paper_updates) if write else 0
@@ -877,6 +1053,7 @@ def collect_closing_lines(
         "write": write,
         "fetch": fetch,
         "markets": normalized_markets,
+        "game_pks": sorted(selected_game_pks),
         "raw_payload_id": raw_payload_id,
         "snapshots": len(snapshots),
         "paper_bets": len(paper_bets),
@@ -1176,11 +1353,14 @@ def run_daily(
     use_odds: bool = typer.Option(True, "--use-odds/--no-odds"),
     use_trained_model: bool = typer.Option(True, "--use-trained-model/--baseline-model"),
     use_polymarket: bool = typer.Option(True, "--use-polymarket/--no-polymarket"),
+    refresh_context: bool = typer.Option(True, "--refresh-context/--no-refresh-context"),
+    telegram_notification_key: str | None = typer.Option(None, hidden=True),
 ) -> None:
     """Run the local daily analysis pipeline and write the card to the dashboard database."""
     settings = load_settings()
     store = _store()
     card_day = _parse_date_option(card_date, "card-date")
+    timestamp = datetime.now(timezone.utc)
     ingest_start = (
         _parse_date_option(ingest_start_date, "ingest-start-date")
         if ingest_start_date
@@ -1199,9 +1379,21 @@ def run_daily(
         "use_odds": use_odds,
         "use_trained_model": use_trained_model,
         "use_polymarket": use_polymarket,
+        "refresh_context": refresh_context,
+        "telegram_notification_key": telegram_notification_key,
     }
 
     result: dict[str, object] = {}
+    refresh_failed = False
+    if refresh_context:
+        try:
+            result["pregame_refresh"] = refresh_pregame_context(store, card_day).as_dict()
+        except Exception as exc:
+            refresh_failed = True
+            result["pregame_refresh"] = {
+                "status": "failed",
+                "error": f"{type(exc).__name__}: {exc}",
+            }
     if ingest_start and ingest_end:
         result["ingest"] = ingest_mlb_schedule(store, ingest_start, ingest_end)
 
@@ -1221,6 +1413,8 @@ def run_daily(
         odds_events=odds_events,
         bankroll=settings.bankroll,
         model_artifact=model_artifact,
+        weather_by_game=store.fetch_latest_weather(card_day),
+        as_of=timestamp,
     )
     polymarket_result = None
     if use_polymarket and settings.polymarket_enabled:
@@ -1238,6 +1432,11 @@ def run_daily(
         }
     card = apply_paper_gate_to_card(card, policy=_active_ev_policy(store))
     card = _apply_model_tightening(card, store, card_day)
+    if refresh_failed:
+        card = force_non_actionable_for_operational_failure(
+            card,
+            reason="pregame_refresh_failed",
+        )
     card = attach_paper_tracking(card)
     card_id = store.insert_recommendation_card(card)
     store.insert_predictions(model_run_id, card["predictions"], datetime.fromisoformat(card["as_of"]))
@@ -1252,20 +1451,14 @@ def run_daily(
     if send_telegram:
         if settings.telegram_bot_token and settings.telegram_chat_id:
             message = format_card_for_telegram(card)
-            telegram_response = send_telegram_message(
-                settings.telegram_bot_token,
-                settings.telegram_chat_id,
-                message,
+            result["telegram"] = deliver_telegram_message(
+                store=store,
+                bot_token=settings.telegram_bot_token,
+                chat_id=settings.telegram_chat_id,
+                message_type="daily_card",
+                text=message,
+                notification_key=telegram_notification_key,
             )
-            message_id = str((telegram_response.get("result") or {}).get("message_id", ""))
-            store.insert_telegram_message(
-                settings.telegram_chat_id,
-                "daily_card",
-                message,
-                "sent",
-                telegram_message_id=message_id,
-            )
-            result["telegram"] = {"status": "sent", "message_id": message_id}
         else:
             result["telegram"] = {"status": "skipped_missing_config"}
 
@@ -1405,10 +1598,128 @@ def supabase_log_test() -> None:
     typer.echo({"ok": True, "rows": len(response), "table": settings.supabase_log_table})
 
 
+@app.command("run-scheduler-cycle")
+def run_scheduler_cycle_command(
+    as_of: str | None = typer.Option(None, help="Timezone-aware ISO-8601 test clock."),
+    execute: bool = typer.Option(False, "--execute/--dry-run"),
+) -> None:
+    """Plan or execute one idempotent scheduler cycle."""
+    config = SchedulerConfig.from_env()
+    timestamp = _parse_scheduler_datetime(as_of, config) if as_of else datetime.now(timezone.utc)
+    report = execute_scheduler_cycle(
+        _store(),
+        _CliSchedulerOperations(),
+        as_of=timestamp,
+        config=config,
+        execute=execute,
+    )
+    typer.echo(json.dumps(report, indent=2, default=str))
+
+
+@app.command("scheduler-status")
+def scheduler_status() -> None:
+    """Show jobs currently due without claiming or executing them."""
+    config = SchedulerConfig.from_env()
+    report = execute_scheduler_cycle(
+        _store(),
+        _CliSchedulerOperations(),
+        as_of=datetime.now(timezone.utc),
+        config=config,
+        execute=False,
+    )
+    typer.echo(json.dumps(report, indent=2, default=str))
+
+
+@app.command("scheduler")
+def scheduler_command() -> None:
+    """Run the resilient game-relative scheduler loop."""
+    config = SchedulerConfig.from_env()
+
+    def log_cycle(report: dict[str, Any]) -> None:
+        if report["due"] or report["failed"]:
+            typer.echo(json.dumps(report, default=str))
+
+    run_scheduler_loop(
+        _store(),
+        _CliSchedulerOperations(),
+        config=config,
+        on_cycle=log_cycle,
+    )
+
+
 @app.command()
-def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
+def serve(
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    reload: bool = typer.Option(False, "--reload/--no-reload"),
+) -> None:
     """Run the local signed worker API."""
-    uvicorn.run("mlb_betting_bot.worker:app", host=host, port=port, reload=True)
+    uvicorn.run("mlb_betting_bot.worker:app", host=host, port=port, reload=reload)
+
+
+class _CliSchedulerOperations:
+    """Narrow adapter around existing CLI operations; no subprocesses are spawned."""
+
+    def refresh_and_score(
+        self,
+        *,
+        card_date: date,
+        stage: str,
+        notify: bool,
+        notification_key: str | None = None,
+    ) -> dict[str, Any]:
+        run_daily(
+            card_date=card_date.isoformat(),
+            ingest_start_date=None,
+            ingest_end_date=None,
+            send_telegram=notify,
+            sync_supabase=None,
+            use_odds=True,
+            use_trained_model=True,
+            use_polymarket=True,
+            refresh_context=True,
+            telegram_notification_key=notification_key,
+        )
+        return {
+            "stage": stage,
+            "card_date": card_date.isoformat(),
+            "notify": notify,
+            "notification_key": notification_key,
+        }
+
+    def collect_closing_lines(
+        self,
+        *,
+        card_date: date,
+        game_pks: tuple[int, ...] = (),
+    ) -> dict[str, Any]:
+        collect_closing_lines(
+            bet_date=card_date.isoformat(),
+            markets=["h2h", "totals"],
+            write=True,
+            fetch=True,
+            game_pks=list(game_pks),
+        )
+        return {
+            "card_date": card_date.isoformat(),
+            "game_pks": list(game_pks),
+            "closing_lines": "completed",
+        }
+
+    def nightly(self, *, card_date: date) -> dict[str, Any]:
+        settle_paper_bets(bet_date=card_date.isoformat())
+        settle_actual_bets(bet_date=card_date.isoformat())
+        nightly_learn_report(
+            report_date=card_date.isoformat(),
+            lookback_days=7,
+            clv_days=45,
+        )
+        return {"card_date": card_date.isoformat(), "nightly": "completed"}
+
+
+def _parse_scheduler_datetime(raw: str, config: SchedulerConfig) -> datetime:
+    parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    return parsed.replace(tzinfo=config.timezone) if parsed.tzinfo is None else parsed
 
 
 def _store() -> PostgresStore:
@@ -2080,6 +2391,53 @@ def _closing_updates_for_bets(
         except (KeyError, TypeError, ValueError):
             continue
     return updates
+
+
+def _event_matches_games(event: dict[str, Any], games: list[dict[str, Any]]) -> bool:
+    event_home = _normalized_team_name(event.get("home_team"))
+    event_away = _normalized_team_name(event.get("away_team"))
+    event_time = _optional_datetime(event.get("commence_time"))
+    for game in games:
+        if _normalized_team_name(game.get("home_team_name")) != event_home:
+            continue
+        if _normalized_team_name(game.get("away_team_name")) != event_away:
+            continue
+        game_time = _optional_datetime(game.get("start_time"))
+        if event_time is None or game_time is None:
+            return True
+        if abs((event_time - game_time).total_seconds()) <= 30 * 60:
+            return True
+    return False
+
+
+def _events_matching_games(
+    events: list[dict[str, Any]],
+    games: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    return [event for event in events if _event_matches_games(event, games)]
+
+
+def _snapshot_matches_games(snapshot: dict[str, Any], games: list[dict[str, Any]]) -> bool:
+    game_pk = snapshot.get("mlb_game_pk")
+    if game_pk is not None:
+        return any(int(game["mlb_game_pk"]) == int(game_pk) for game in games)
+    return _event_matches_games(snapshot, games)
+
+
+def _normalized_team_name(value: Any) -> str:
+    return "".join(character for character in str(value or "").lower() if character.isalnum())
+
+
+def _optional_datetime(value: Any) -> datetime | None:
+    if not value:
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def _safe_mlb_game_payload(

@@ -21,6 +21,10 @@ model-backed edge exists).
 - [Data source catalog](docs/data-source-catalog.md)
 - [Historical data pipeline](docs/historical-data-pipeline.md)
 - [Architecture](docs/architecture.md)
+- [Prediction model v0.3](docs/model-v0.3.md)
+- [Pregame context and weather](docs/pregame-context.md)
+- [Modern odds and Statcast roadmap](docs/odds-statcast-roadmap.md)
+- [Scheduled runtime operations](docs/operations-scheduler.md)
 - [SharpEdge Command Center design](docs/design/sharpedge-command-center/README.md)
 
 ## Setup
@@ -156,6 +160,10 @@ snapshots:
 mlb-bot calibrate-ev-policy --min-roi-pct 0 --min-bets 100
 mlb-bot ingest-odds-snapshot --date 2026-06-09 --write
 mlb-bot ingest-weather-forecast --date 2026-06-09 --write
+
+# Refresh weather, official lineups, transactions, and recent bullpen context
+# automatically before scoring (default for score-daily and run-daily).
+mlb-bot score-daily --card-date 2026-06-09 --refresh-context
 mlb-bot ingest-game-context --date 2026-06-09 --write --schedule-only
 mlb-bot audit-source-health
 mlb-bot backtest-runline

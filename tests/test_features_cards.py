@@ -105,11 +105,11 @@ def test_priced_card_serializes_evaluated_recommendations_and_selection_policy()
         bankroll=1000,
     ).as_dict()
 
-    assert len(card["recommendations"]) == 3
+    assert len(card["recommendations"]) == 2
     assert len(card["evaluated_recommendations"]) == 4
-    assert card["selection_policy"]["selected_candidates"] == 3
+    assert card["selection_policy"]["selected_candidates"] == 2
     assert card["selection_policy"]["evaluated_candidates"] == 4
-    assert card["odds_summary"]["skipped_by_exposure_cap"] == 1
+    assert card["odds_summary"]["skipped_by_exposure_cap"] == 2
     assert "evaluated_recommendations" not in card["odds_summary"]
 
 

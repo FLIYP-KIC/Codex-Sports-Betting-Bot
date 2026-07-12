@@ -103,6 +103,38 @@ def apply_tightening_to_card(
     return updated
 
 
+def force_non_actionable_for_operational_failure(
+    card: dict[str, Any],
+    *,
+    reason: str,
+) -> dict[str, Any]:
+    """Keep diagnostics visible while preventing a failed refresh from issuing bets."""
+
+    def blocked(rec: dict[str, Any]) -> dict[str, Any]:
+        updated = dict(rec)
+        flags = {*updated.get("review_flags", []), reason}
+        if str(updated.get("selection_status") or "") != "do-not-bet":
+            updated["selection_status"] = "watchlist"
+            updated["adjusted_selection_status"] = "watchlist"
+        updated["stake"] = 0.0
+        updated["stake_units"] = 0.0
+        updated["review_flags"] = sorted(flags)
+        updated["tightening_rationale"] = (
+            "Pregame refresh failed; recommendations are diagnostic-only until context is restored."
+        )
+        return updated
+
+    updated = dict(card)
+    updated["recommendations"] = [blocked(rec) for rec in card.get("recommendations") or []]
+    if "evaluated_recommendations" in card:
+        updated["evaluated_recommendations"] = [
+            blocked(rec) for rec in card.get("evaluated_recommendations") or []
+        ]
+    updated["status"] = "WATCHLIST"
+    updated["operational_block"] = {"active": True, "reason": reason}
+    return updated
+
+
 def enrich_recommendation(
     rec: dict[str, Any],
     *,
@@ -135,6 +167,9 @@ def enrich_recommendation(
         flags.append("missing_context")
     elif context_confidence < MIN_CONTEXT_CONFIDENCE:
         flags.append("low_context_confidence")
+    weather_review_reason = str((context or {}).get("weather_review_reason") or "")
+    if weather_review_reason:
+        flags.append(weather_review_reason)
     if clv_status != "positive":
         flags.append(f"clv_{clv_status}")
     if int(updated.get("correlated_alternates_count") or 0) > 0:
@@ -208,6 +243,8 @@ def _tightening_rationale(rec: dict[str, Any]) -> str:
         return "Unusually high EV remains visible as a model-quality diagnostic."
     if "low_context_confidence" in flags or "missing_context" in flags:
         return "Needs fresher pitcher, lineup, injury, bullpen, or weather context."
+    if "retractable_roof_unknown" in flags:
+        return "Retractable-roof status is unknown; outdoor weather impact requires review."
     if "correlated_alternate_market" in flags:
         return "Selected from correlated alternate lines; review market shape."
     return "Guardrails require review before action."

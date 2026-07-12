@@ -53,12 +53,19 @@ def build_daily_preview(
         odds_usage = response.usage
 
     model_run_id, model_artifact = resolve_trained_model(store, enabled=use_trained_model)
+    weather_by_game = (
+        store.fetch_latest_weather(card_date, as_of=timestamp)
+        if hasattr(store, "fetch_latest_weather")
+        else {}
+    )
     card = score_daily_card_with_odds(
         [*context_games, *eligible_games],
         card_date,
         odds_events=odds_events,
         bankroll=settings.bankroll,
         model_artifact=model_artifact,
+        weather_by_game=weather_by_game,
+        as_of=timestamp,
     )
     polymarket_result = None
     if use_polymarket and settings.polymarket_enabled:

@@ -10,10 +10,23 @@ import numpy as np
 import pandas as pd
 
 from mlb_betting_bot.backtesting import DEFAULT_SPLIT
-from mlb_betting_bot.ev import decimal_from_american, ev_percent
+from mlb_betting_bot.ev import (
+    decimal_from_american,
+    ev_percent_with_push,
+    no_vig_probabilities,
+)
 from mlb_betting_bot.markets import MarketType, minimum_edge_threshold
-from mlb_betting_bot.mart_model import MART_FEATURE_COLUMNS
-from mlb_betting_bot.pricing import total_over_probability
+from mlb_betting_bot.mart_model import (
+    DEFAULT_TOTAL_RUNS_DISPERSION,
+    MART_FEATURE_COLUMNS,
+    MART_MODEL_VERSION,
+    _fit_models,
+)
+from mlb_betting_bot.pricing import (
+    MONEYLINE_MODEL_WEIGHT,
+    TOTALS_MODEL_WEIGHT,
+    total_outcome_probabilities,
+)
 
 
 HISTORICAL_ODDS_BACKTEST_NAME = "historical_odds_closing_line"
@@ -110,6 +123,7 @@ def build_historical_odds_stage(
               AND opponent_team_id IS NOT NULL
               AND market IS NOT NULL
               AND close_price IS NOT NULL
+              AND abs(close_price) BETWEEN 100 AND 500
             """
         )
         frame = conn.execute(f'SELECT * FROM "{staged_table}"').df()
@@ -340,11 +354,6 @@ def _load_historical_odds_frames(
 
 
 def _walk_forward_predictions(mart: pd.DataFrame) -> pd.DataFrame:
-    from sklearn.impute import SimpleImputer
-    from sklearn.linear_model import LogisticRegression, Ridge
-    from sklearn.pipeline import Pipeline
-    from sklearn.preprocessing import StandardScaler
-
     frame = mart.copy()
     frame["game_date"] = pd.to_datetime(frame["game_date"]).dt.date
     predictions: list[pd.DataFrame] = []
@@ -353,22 +362,8 @@ def _walk_forward_predictions(mart: pd.DataFrame) -> pd.DataFrame:
         target = frame[frame["season"].astype(int) == season]
         if train.empty or target.empty:
             continue
-        moneyline_model = Pipeline(
-            [
-                ("imputer", SimpleImputer(strategy="median")),
-                ("scaler", StandardScaler()),
-                ("model", LogisticRegression(max_iter=1000, random_state=42)),
-            ]
-        )
-        totals_model = Pipeline(
-            [
-                ("imputer", SimpleImputer(strategy="median")),
-                ("scaler", StandardScaler()),
-                ("model", Ridge(alpha=5.0)),
-            ]
-        )
-        moneyline_model.fit(train[MART_FEATURE_COLUMNS], train["label_home_win"].astype(int))
-        totals_model.fit(train[MART_FEATURE_COLUMNS], train["label_total_runs"].astype(float))
+        train_mask = frame.index.isin(train.index)
+        moneyline_model, totals_model = _fit_models(frame, pd.Series(train_mask, index=frame.index))
         prediction = target[
             [
                 "retrosheet_game_key",
@@ -389,7 +384,8 @@ def _walk_forward_predictions(mart: pd.DataFrame) -> pd.DataFrame:
             totals_model.predict(target[MART_FEATURE_COLUMNS]),
             0.0,
         )
-        prediction["prediction_mode"] = "walk_forward_prior_seasons"
+        prediction["total_runs_dispersion"] = DEFAULT_TOTAL_RUNS_DISPERSION
+        prediction["prediction_mode"] = "walk_forward_hybrid_ensemble_prior_seasons"
         predictions.append(prediction)
     if not predictions:
         return pd.DataFrame()
@@ -422,11 +418,38 @@ def _evaluate_priced_candidates(predictions: pd.DataFrame, odds: pd.DataFrame) -
 
 def _moneyline_candidate_rows(prediction: pd.Series, game_odds: pd.DataFrame) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
+    home_odds = _best_source_row(
+        game_odds[
+            (game_odds["market"] == "moneyline")
+            & (game_odds["selection_team_id"] == str(prediction["home_team_id"]))
+        ]
+    )
+    away_odds = _best_source_row(
+        game_odds[
+            (game_odds["market"] == "moneyline")
+            & (game_odds["selection_team_id"] == str(prediction["away_team_id"]))
+        ]
+    )
+    consensus_home_probability = None
+    if home_odds is not None and away_odds is not None:
+        consensus_home_probability, _ = no_vig_probabilities(
+            (int(home_odds["close_price"]), int(away_odds["close_price"]))
+        )
     selections = [
-        (str(prediction["home_team_id"]), float(prediction["home_win_probability"]), "home"),
-        (str(prediction["away_team_id"]), 1 - float(prediction["home_win_probability"]), "away"),
+        (
+            str(prediction["home_team_id"]),
+            float(prediction["home_win_probability"]),
+            consensus_home_probability,
+            "home",
+        ),
+        (
+            str(prediction["away_team_id"]),
+            1 - float(prediction["home_win_probability"]),
+            1 - consensus_home_probability if consensus_home_probability is not None else None,
+            "away",
+        ),
     ]
-    for team_id, probability, side in selections:
+    for team_id, raw_probability, market_probability, side in selections:
         odds = _best_source_row(
             game_odds[
                 (game_odds["market"] == "moneyline")
@@ -438,6 +461,11 @@ def _moneyline_candidate_rows(prediction: pd.Series, game_odds: pd.DataFrame) ->
         outcome = int(prediction["label_home_win"]) if side == "home" else 1 - int(
             prediction["label_home_win"]
         )
+        probability = _market_anchored_probability(
+            raw_probability,
+            market_probability,
+            MONEYLINE_MODEL_WEIGHT,
+        )
         rows.append(
             _candidate_row(
                 prediction=prediction,
@@ -445,6 +473,9 @@ def _moneyline_candidate_rows(prediction: pd.Series, game_odds: pd.DataFrame) ->
                 market="moneyline",
                 selection=f"{team_id} ML",
                 model_probability=probability,
+                raw_model_probability=raw_probability,
+                market_consensus_probability=market_probability,
+                push_probability=0.0,
                 actual_outcome="win" if outcome else "loss",
             )
         )
@@ -458,8 +489,30 @@ def _total_candidate_rows(prediction: pd.Series, game_odds: pd.DataFrame) -> lis
         odds = _best_source_row(group)
         if odds is None:
             continue
-        over_probability = total_over_probability(float(prediction["expected_total_runs"]), float(line))
-        probability = over_probability if side == "over" else 1 - over_probability
+        over_probability, under_probability, push_probability = total_outcome_probabilities(
+            float(prediction["expected_total_runs"]),
+            float(line),
+            dispersion=float(
+                prediction.get("total_runs_dispersion", DEFAULT_TOTAL_RUNS_DISPERSION)
+            ),
+        )
+        raw_probability = over_probability if side == "over" else under_probability
+        opposite_side = "under" if side == "over" else "over"
+        opposite_odds = _best_source_row(
+            totals[(totals["side"] == opposite_side) & (totals["line"] == line)]
+        )
+        market_probability = None
+        if opposite_odds is not None:
+            market_probability, _ = no_vig_probabilities(
+                (int(odds["close_price"]), int(opposite_odds["close_price"]))
+            )
+        non_push_probability = 1 - push_probability
+        conditional_probability = _market_anchored_probability(
+            raw_probability / non_push_probability,
+            market_probability,
+            TOTALS_MODEL_WEIGHT,
+        )
+        probability = non_push_probability * conditional_probability
         actual_total = float(prediction["label_total_runs"])
         if actual_total == float(line):
             actual_outcome = "push"
@@ -476,6 +529,9 @@ def _total_candidate_rows(prediction: pd.Series, game_odds: pd.DataFrame) -> lis
                 market="total",
                 selection=f"{str(side).title()} {float(line):g}",
                 model_probability=probability,
+                raw_model_probability=raw_probability,
+                market_consensus_probability=market_probability,
+                push_probability=push_probability,
                 actual_outcome=actual_outcome,
             )
         )
@@ -489,17 +545,20 @@ def _candidate_row(
     market: str,
     selection: str,
     model_probability: float,
+    raw_model_probability: float,
+    market_consensus_probability: float | None,
+    push_probability: float,
     actual_outcome: str,
 ) -> dict[str, Any]:
     close_price = int(odds["close_price"])
     threshold = minimum_edge_threshold(
         MarketType.SIDE if market == "moneyline" else MarketType.TOTAL
     )
-    ev_pct = ev_percent(model_probability, close_price)
+    ev_pct = ev_percent_with_push(model_probability, push_probability, close_price)
     passes_threshold = ev_pct >= threshold
     profit_units = _profit_units(close_price, actual_outcome) if passes_threshold else 0.0
     open_ev_pct = (
-        ev_percent(model_probability, int(odds["open_price"]))
+        ev_percent_with_push(model_probability, push_probability, int(odds["open_price"]))
         if not pd.isna(odds.get("open_price"))
         else None
     )
@@ -517,6 +576,13 @@ def _candidate_row(
         "open_price": _none_if_nan(odds.get("open_price")),
         "close_price": close_price,
         "model_probability": round(float(model_probability), 4),
+        "raw_model_probability": round(float(raw_model_probability), 4),
+        "market_consensus_probability": (
+            round(float(market_consensus_probability), 4)
+            if market_consensus_probability is not None
+            else None
+        ),
+        "push_probability": round(float(push_probability), 4),
         "expected_total_runs": round(float(prediction["expected_total_runs"]), 4),
         "actual_total_runs": float(prediction["label_total_runs"]),
         "ev_pct": round(float(ev_pct), 4),
@@ -540,11 +606,12 @@ def _build_backtest_metrics(
     selected = evaluated[evaluated["simulated"].astype(bool)] if not evaluated.empty else evaluated
     metrics = {
         "name": HISTORICAL_ODDS_BACKTEST_NAME,
+        "model_version": MART_MODEL_VERSION,
         "entry_price": "closing_price",
         "stake_units": 1.0,
         "markets_simulated": ["moneyline", "total"],
         "markets_ingested_not_simulated": ["runline"],
-        "prediction_mode": "walk_forward_prior_seasons",
+        "prediction_mode": "walk_forward_hybrid_ensemble_prior_seasons",
         "windows": {
             "all": _summary_metrics(selected),
             "validation": _summary_metrics(
@@ -715,6 +782,16 @@ def _game_lookup_key(game_date: date, first_team: str, second_team: str) -> tupl
     return game_date, left, right
 
 
+def _market_anchored_probability(
+    model_probability: float,
+    market_probability: float | None,
+    model_weight: float,
+) -> float:
+    if market_probability is None:
+        return model_probability
+    return model_weight * model_probability + (1 - model_weight) * market_probability
+
+
 def _best_source_row(frame: pd.DataFrame) -> pd.Series | None:
     if frame.empty:
         return None
@@ -756,6 +833,9 @@ def _priced_backtest_columns() -> list[str]:
         "open_price",
         "close_price",
         "model_probability",
+        "raw_model_probability",
+        "market_consensus_probability",
+        "push_probability",
         "expected_total_runs",
         "actual_total_runs",
         "ev_pct",

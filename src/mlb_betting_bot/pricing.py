@@ -5,13 +5,16 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from statistics import median
 from typing import Any
 
 from mlb_betting_bot.ev import (
-    american_for_ev_threshold,
-    ev_percent,
+    american_for_ev_threshold_with_push,
+    ev_percent_with_push,
     fair_american_from_probability,
+    fractional_kelly_with_push,
     implied_probability_from_american,
+    no_vig_probabilities,
 )
 from mlb_betting_bot.markets import MarketType, minimum_edge_threshold
 from mlb_betting_bot.modeling import GamePrediction
@@ -20,6 +23,10 @@ from mlb_betting_bot.tightening import dedupe_correlated_recommendations
 
 
 TOTAL_RUNS_PROBABILITY_SCALE = 2.25
+DEFAULT_TOTAL_RUNS_DISPERSION = 0.13
+MONEYLINE_MODEL_WEIGHT = 0.20
+TOTALS_MODEL_WEIGHT = 0.30
+FRACTIONAL_KELLY = 0.25
 MONEYLINE_PRICE_LIMIT = 500
 MIN_TOTAL_LINE = 5.0
 MAX_TOTAL_LINE = 13.5
@@ -151,6 +158,11 @@ def _moneyline_candidates(
     policy: BankrollPolicy,
 ) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
+    consensus = _moneyline_consensus_probabilities(
+        outcomes,
+        prediction.home_team,
+        prediction.away_team,
+    )
     selections = {
         prediction.home_team: prediction.home_win_probability,
         prediction.away_team: round(1 - prediction.home_win_probability, 4),
@@ -166,10 +178,19 @@ def _moneyline_candidates(
             ]
         )
         if best:
+            market_probability = consensus.get(_normalize_team_name(team_name))
+            decision_probability = _market_anchored_probability(
+                probability,
+                market_probability,
+                model_weight=MONEYLINE_MODEL_WEIGHT,
+            )
             candidate = _candidate_dict(
                 prediction=prediction,
                 outcome=best,
-                model_probability=probability,
+                model_probability=decision_probability,
+                raw_model_probability=probability,
+                market_consensus_probability=market_probability,
+                push_probability=0.0,
                 market_type=MarketType.SIDE,
                 market_name="moneyline",
                 selection=team_name,
@@ -193,6 +214,8 @@ def _total_candidates(
     for outcome in outcomes:
         if outcome.market != "totals" or outcome.point is None:
             continue
+        if not _is_plausible_american_odds(outcome.price):
+            continue
         if not _is_plausible_total_line(outcome.point):
             continue
         selection = outcome.selection.title()
@@ -204,12 +227,33 @@ def _total_candidates(
         outcome = _best_outcome(group)
         if not outcome:
             continue
-        over_probability = total_over_probability(prediction.expected_total_runs, outcome.point)
-        probability = over_probability if selection == "Over" else 1 - over_probability
+        over_probability, under_probability, push_probability = total_outcome_probabilities(
+            prediction.expected_total_runs,
+            outcome.point,
+            dispersion=prediction.total_runs_dispersion,
+        )
+        raw_probability = over_probability if selection == "Over" else under_probability
+        market_over_probability = _total_consensus_over_probability(outcomes, point)
+        market_probability = (
+            market_over_probability
+            if selection == "Over"
+            else (1 - market_over_probability if market_over_probability is not None else None)
+        )
+        non_push_probability = 1 - push_probability
+        raw_conditional_probability = raw_probability / non_push_probability
+        conditional_probability = _market_anchored_probability(
+            raw_conditional_probability,
+            market_probability,
+            model_weight=TOTALS_MODEL_WEIGHT,
+        )
+        probability = non_push_probability * conditional_probability
         candidate = _candidate_dict(
             prediction=prediction,
             outcome=outcome,
             model_probability=probability,
+            raw_model_probability=raw_probability,
+            market_consensus_probability=market_probability,
+            push_probability=push_probability,
             market_type=MarketType.TOTAL,
             market_name="total",
             selection=f"{selection} {point:g}",
@@ -222,10 +266,48 @@ def _total_candidates(
     return candidates
 
 
-def total_over_probability(expected_total_runs: float, line: float) -> float:
-    logit = (expected_total_runs - line) / total_probability_scale(line)
-    probability = 1 / (1 + math.exp(-logit))
-    return round(probability, 4)
+def total_over_probability(
+    expected_total_runs: float,
+    line: float,
+    dispersion: float = DEFAULT_TOTAL_RUNS_DISPERSION,
+) -> float:
+    over, _under, _push = total_outcome_probabilities(
+        expected_total_runs,
+        line,
+        dispersion=dispersion,
+    )
+    return over
+
+
+def total_outcome_probabilities(
+    expected_total_runs: float,
+    line: float,
+    *,
+    dispersion: float = DEFAULT_TOTAL_RUNS_DISPERSION,
+    max_runs: int = 60,
+) -> tuple[float, float, float]:
+    """Price over, under, and push from a learned negative-binomial run model."""
+    if expected_total_runs <= 0:
+        raise ValueError("Expected total runs must be positive")
+    if dispersion <= 0:
+        raise ValueError("Total-runs dispersion must be positive")
+    size = 1 / dispersion
+    success_probability = size / (size + expected_total_runs)
+    probabilities = [
+        math.exp(
+            math.lgamma(runs + size)
+            - math.lgamma(size)
+            - math.lgamma(runs + 1)
+            + size * math.log(success_probability)
+            + runs * math.log1p(-success_probability)
+        )
+        for runs in range(max_runs + 1)
+    ]
+    under = sum(probability for runs, probability in enumerate(probabilities) if runs < line)
+    over = sum(probability for runs, probability in enumerate(probabilities) if runs > line)
+    push = sum(probability for runs, probability in enumerate(probabilities) if runs == line)
+    total = over + under + push
+    return tuple(round(value / total, 6) for value in (over, under, push))
 
 
 def total_probability_scale(line: float) -> float:
@@ -243,6 +325,9 @@ def _candidate_dict(
     prediction: GamePrediction,
     outcome: PricedOutcome,
     model_probability: float,
+    raw_model_probability: float,
+    market_consensus_probability: float | None,
+    push_probability: float,
     market_type: MarketType,
     market_name: str,
     selection: str,
@@ -251,12 +336,24 @@ def _candidate_dict(
     policy: BankrollPolicy,
 ) -> dict[str, Any]:
     probability = min(max(model_probability, 0.0001), 0.9999)
+    push_probability = min(max(push_probability, 0.0), 1 - probability - 0.0001)
     threshold = minimum_edge_threshold(market_type)
-    ev_pct = ev_percent(probability, outcome.price)
-    fair_line = fair_american_from_probability(probability)
-    play_to_odds = american_for_ev_threshold(probability, threshold)
+    ev_pct = ev_percent_with_push(probability, push_probability, outcome.price)
+    conditional_probability = probability / (1 - push_probability)
+    fair_line = fair_american_from_probability(conditional_probability)
+    play_to_odds = american_for_ev_threshold_with_push(
+        probability,
+        push_probability,
+        threshold,
+    )
     limits = policy.limits_for(bankroll)
-    stake = min(limits.base_unit, limits.straight_max)
+    kelly_fraction = fractional_kelly_with_push(
+        probability,
+        push_probability,
+        outcome.price,
+        fraction=FRACTIONAL_KELLY,
+    )
+    stake = min(bankroll * kelly_fraction, limits.straight_max)
     return {
         "mlb_game_pk": prediction.mlb_game_pk,
         "odds_event_id": outcome.odds_event_id,
@@ -273,6 +370,23 @@ def _candidate_dict(
         "current_price": outcome.price,
         "line": outcome.point,
         "model_probability": round(probability, 4),
+        "raw_model_probability": round(float(raw_model_probability), 4),
+        "market_consensus_probability": (
+            round(float(market_consensus_probability), 4)
+            if market_consensus_probability is not None
+            else None
+        ),
+        "push_probability": round(push_probability, 4),
+        "probability_source": (
+            "market_anchored_hybrid"
+            if market_consensus_probability is not None
+            else "standalone_model_fallback"
+        ),
+        "model_weight": (
+            MONEYLINE_MODEL_WEIGHT if market_type == MarketType.SIDE else TOTALS_MODEL_WEIGHT
+        )
+        if market_consensus_probability is not None
+        else 1.0,
         "implied_probability": round(implied_probability_from_american(outcome.price), 4),
         "fair_line": fair_line,
         "play_to_odds": play_to_odds,
@@ -283,9 +397,75 @@ def _candidate_dict(
         "passes_threshold": ev_pct >= threshold,
         "stake": round(stake, 2),
         "stake_pct": round(stake / bankroll, 4) if bankroll else 0,
+        "kelly_fraction": round(kelly_fraction, 6),
+        "kelly_multiplier": FRACTIONAL_KELLY,
         "last_update": outcome.last_update,
-        "rationale": "Priced +EV candidate from model probability versus best available market price.",
+        "rationale": (
+            "Market-anchored model edge versus the best available price; "
+            "stake uses quarter Kelly with hard exposure caps."
+        ),
     }
+
+
+def _market_anchored_probability(
+    model_probability: float,
+    market_probability: float | None,
+    *,
+    model_weight: float,
+) -> float:
+    if market_probability is None:
+        return model_probability
+    return model_weight * model_probability + (1 - model_weight) * market_probability
+
+
+def _moneyline_consensus_probabilities(
+    outcomes: list[PricedOutcome],
+    home_team: str,
+    away_team: str,
+) -> dict[str, float]:
+    home_key = _normalize_team_name(home_team)
+    away_key = _normalize_team_name(away_team)
+    by_book: dict[str, dict[str, int]] = defaultdict(dict)
+    for outcome in outcomes:
+        if outcome.market != "h2h" or not _is_plausible_moneyline_price(outcome.price):
+            continue
+        selection = _normalize_team_name(outcome.selection)
+        if selection in {home_key, away_key}:
+            by_book[outcome.bookmaker_key][selection] = outcome.price
+    home_probabilities: list[float] = []
+    for prices in by_book.values():
+        if home_key not in prices or away_key not in prices:
+            continue
+        home_probability, _away_probability = no_vig_probabilities(
+            (prices[home_key], prices[away_key])
+        )
+        home_probabilities.append(home_probability)
+    if not home_probabilities:
+        return {}
+    home_probability = float(median(home_probabilities))
+    return {home_key: home_probability, away_key: 1 - home_probability}
+
+
+def _total_consensus_over_probability(
+    outcomes: list[PricedOutcome],
+    line: float,
+) -> float | None:
+    by_book: dict[str, dict[str, int]] = defaultdict(dict)
+    for outcome in outcomes:
+        if outcome.market != "totals" or outcome.point != line:
+            continue
+        selection = outcome.selection.title()
+        if selection in {"Over", "Under"}:
+            by_book[outcome.bookmaker_key][selection] = outcome.price
+    probabilities: list[float] = []
+    for prices in by_book.values():
+        if "Over" not in prices or "Under" not in prices:
+            continue
+        over_probability, _under_probability = no_vig_probabilities(
+            (prices["Over"], prices["Under"])
+        )
+        probabilities.append(over_probability)
+    return float(median(probabilities)) if probabilities else None
 
 
 def _apply_exposure_caps(
@@ -396,7 +576,11 @@ def _ensure_aware(value: datetime) -> datetime:
 
 
 def _is_plausible_moneyline_price(price: int) -> bool:
-    return -MONEYLINE_PRICE_LIMIT <= price <= MONEYLINE_PRICE_LIMIT and price != 0
+    return _is_plausible_american_odds(price)
+
+
+def _is_plausible_american_odds(price: int) -> bool:
+    return 100 <= abs(price) <= MONEYLINE_PRICE_LIMIT
 
 
 def _is_plausible_total_line(point: float) -> bool:

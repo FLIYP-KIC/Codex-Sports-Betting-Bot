@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import datetime, timezone
 
 from mlb_betting_bot.paper import (
@@ -104,6 +105,22 @@ def test_paper_bet_records_use_card_date_not_utc_commence_date() -> None:
     )
 
     assert records[0]["game_date"] == "2026-06-05"
+
+
+def test_paper_bet_identity_ignores_transient_price_and_book() -> None:
+    later_card = deepcopy(_card())
+    later_card["recommendations"][0]["odds"] = 130
+    later_card["recommendations"][0]["book"] = "FanDuel"
+    later_card["recommendations"][0]["book_key"] = "fanduel"
+
+    first = build_paper_bet_records(
+        recommendation_card_id="card-a", model_run_id="model-a", card=_card()
+    )[0]
+    later = build_paper_bet_records(
+        recommendation_card_id="card-b", model_run_id="model-a", card=later_card
+    )[0]
+
+    assert first["dedupe_key"] == later["dedupe_key"]
 
 
 def test_attach_paper_tracking_adds_card_metadata() -> None:

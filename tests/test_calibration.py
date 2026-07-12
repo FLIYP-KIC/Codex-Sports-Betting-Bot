@@ -55,7 +55,7 @@ def test_classify_recommendation_tracks_watchlist_and_stale() -> None:
         as_of=as_of,
     )
     watchlist = classify_recommendation(
-        {"market": "moneyline", "ev_pct": 5, "last_update": as_of.isoformat()},
+        {"market": "moneyline", "ev_pct": 4, "last_update": as_of.isoformat()},
         policy=policy,
         as_of=as_of,
     )
@@ -72,7 +72,7 @@ def test_apply_paper_gate_to_card_adds_policy_summary() -> None:
         "summary": "old",
         "recommendations": [
             {"market": "moneyline", "ev_pct": 31, "last_update": "2026-06-09T13:30:00+00:00"},
-            {"market": "total", "ev_pct": 2, "last_update": "2026-06-09T13:30:00+00:00"},
+            {"market": "total", "ev_pct": 4, "last_update": "2026-06-09T13:30:00+00:00"},
         ],
     }
 

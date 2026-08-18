@@ -37,7 +37,9 @@ from mlb_betting_bot.daily import (
     build_daily_preview,
     build_daily_preview_comparison,
     model_echo,
+    resolve_runline_model,
     resolve_trained_model,
+    runline_model_echo,
 )
 from mlb_betting_bot.game_context import build_game_context_snapshot, summarize_game_context
 from mlb_betting_bot.historical_sources import (
@@ -464,7 +466,7 @@ def backfill_modern_odds(
     start_date: str = typer.Option(..., "--start-date"),
     end_date: str = typer.Option(..., "--end-date"),
     roles: list[str] = typer.Option(list(DEFAULT_SNAPSHOT_ROLES), "--role"),
-    markets: list[str] = typer.Option(["h2h", "totals"], "--market"),
+    markets: list[str] = typer.Option(["h2h", "spreads", "totals"], "--market"),
     output_dir: str | None = typer.Option(None, "--output-dir"),
     execute: bool = typer.Option(False, "--execute/--dry-run"),
     max_credits: int = typer.Option(0, "--max-credits"),
@@ -849,14 +851,29 @@ def score_daily(
             refresh_pregame_context(store, card_day)
         except Exception:
             refresh_failed = True
-    odds_events, odds_usage = _fetch_current_odds(settings, store) if use_odds else (None, None)
+    odds_events, odds_usage = (
+        _fetch_current_odds(
+            settings,
+            store,
+            card_date=card_day,
+            snapshot_role="manual",
+            fetched_at=timestamp,
+        )
+        if use_odds
+        else (None, None)
+    )
     model_run_id, model_artifact = resolve_trained_model(store, enabled=use_trained_model)
+    runline_model_run_id, runline_model_artifact = resolve_runline_model(
+        store,
+        enabled=use_trained_model,
+    )
     card = score_daily_card_with_odds(
         store.fetch_games(None, card_day),
         card_day,
         odds_events=odds_events,
         bankroll=settings.bankroll,
         model_artifact=model_artifact,
+        runline_model_artifact=runline_model_artifact,
         weather_by_game=store.fetch_latest_weather(card_day),
         as_of=timestamp,
     )
@@ -868,7 +885,12 @@ def score_daily(
             reason="pregame_refresh_failed",
         )
     card_id = store.insert_recommendation_card(card)
-    store.insert_predictions(model_run_id, card["predictions"], datetime.fromisoformat(card["as_of"]))
+    store.insert_predictions(
+        model_run_id,
+        card["predictions"],
+        datetime.fromisoformat(card["as_of"]),
+        runline_model_run_id=runline_model_run_id,
+    )
     typer.echo(
         {
             "card_id": card_id,
@@ -876,6 +898,10 @@ def score_daily(
             "summary": card["summary"],
             "odds_usage": odds_usage,
             "model": model_echo(model_run_id, model_artifact),
+            "runline_model": runline_model_echo(
+                runline_model_run_id,
+                runline_model_artifact,
+            ),
         }
     )
 
@@ -965,7 +991,7 @@ def ingest_polymarket_mlb_command(
 @app.command("ingest-odds-snapshot")
 def ingest_odds_snapshot(
     card_date: str | None = typer.Option(None, "--date", "--card-date"),
-    markets: list[str] = typer.Option(["h2h", "totals"], "--markets"),
+    markets: list[str] = typer.Option(["h2h", "spreads", "totals"], "--markets"),
     write: bool = typer.Option(False, "--write/--dry-run"),
 ) -> None:
     """Fetch The Odds API MLB odds and optionally write line snapshots."""
@@ -998,6 +1024,8 @@ def ingest_odds_snapshot(
         events,
         provider="the_odds_api",
         raw_payload_id=raw_payload_id,
+        canonical_games=(store.fetch_games(target_date, target_date) if target_date else None),
+        snapshot_role="manual",
     )
     inserted = store.insert_odds_snapshots(records) if write else 0
     summary = summarize_odds_snapshots(records)
@@ -1028,7 +1056,7 @@ def ingest_odds_snapshot(
 @app.command("collect-closing-lines")
 def collect_closing_lines(
     bet_date: str = typer.Option(..., "--date"),
-    markets: list[str] = typer.Option(["h2h", "totals"], "--markets"),
+    markets: list[str] = typer.Option(["h2h", "spreads", "totals"], "--markets"),
     write: bool = typer.Option(False, "--write/--dry-run"),
     fetch: bool = typer.Option(True, "--fetch/--use-existing"),
     game_pks: list[int] = typer.Option([], "--game-pk"),
@@ -1071,6 +1099,8 @@ def collect_closing_lines(
             events,
             provider="the_odds_api",
             raw_payload_id=raw_payload_id,
+            canonical_games=cohort_games,
+            snapshot_role="closing",
         )
         if write:
             store.insert_odds_snapshots(records)
@@ -1487,20 +1517,35 @@ def run_daily(
 
     odds_events: list[dict] | None = None
     if use_odds:
-        odds_events, odds_usage = _fetch_current_odds(settings, store)
+        odds_events, odds_usage = _fetch_current_odds(
+            settings,
+            store,
+            card_date=card_day,
+            snapshot_role=provider_stage,
+            fetched_at=timestamp,
+        )
         result["odds"] = {
             "events": len(odds_events) if odds_events is not None else 0,
             "usage": odds_usage,
         }
 
     model_run_id, model_artifact = resolve_trained_model(store, enabled=use_trained_model)
+    runline_model_run_id, runline_model_artifact = resolve_runline_model(
+        store,
+        enabled=use_trained_model,
+    )
     result["model"] = model_echo(model_run_id, model_artifact)
+    result["runline_model"] = runline_model_echo(
+        runline_model_run_id,
+        runline_model_artifact,
+    )
     card = score_daily_card_with_odds(
         store.fetch_games(None, card_day),
         card_day,
         odds_events=odds_events,
         bankroll=settings.bankroll,
         model_artifact=model_artifact,
+        runline_model_artifact=runline_model_artifact,
         weather_by_game=store.fetch_latest_weather(card_day),
         as_of=timestamp,
     )
@@ -1532,8 +1577,18 @@ def run_daily(
         )
     card = attach_paper_tracking(card)
     card_id = store.insert_recommendation_card(card)
-    store.insert_predictions(model_run_id, card["predictions"], datetime.fromisoformat(card["as_of"]))
-    paper_bets_inserted = store.insert_paper_bets_from_card(card_id, model_run_id, card)
+    store.insert_predictions(
+        model_run_id,
+        card["predictions"],
+        datetime.fromisoformat(card["as_of"]),
+        runline_model_run_id=runline_model_run_id,
+    )
+    paper_bets_inserted = store.insert_paper_bets_from_card(
+        card_id,
+        model_run_id,
+        card,
+        runline_model_run_id=runline_model_run_id,
+    )
     card = attach_paper_tracking(card, inserted=paper_bets_inserted)
     store.update_recommendation_card(card_id, card)
     result["card_id"] = card_id
@@ -1789,7 +1844,7 @@ class _CliSchedulerOperations:
     ) -> dict[str, Any]:
         collect_closing_lines(
             bet_date=card_date.isoformat(),
-            markets=["h2h", "totals"],
+            markets=["h2h", "spreads", "totals"],
             write=True,
             fetch=True,
             game_pks=list(game_pks),
@@ -1901,7 +1956,7 @@ def _normalize_odds_markets(values: list[str]) -> list[str]:
             if market not in allowed:
                 raise typer.BadParameter("markets supports h2h,totals,spreads")
             normalized.append(market)
-    return normalized or ["h2h", "totals"]
+    return normalized or ["h2h", "spreads", "totals"]
 
 
 def _active_ev_policy(store: PostgresStore):
@@ -2557,22 +2612,34 @@ def _safe_mlb_game_payload(
 def _fetch_current_odds(
     settings,
     store: PostgresStore,
+    *,
+    card_date: date,
+    snapshot_role: str,
+    fetched_at: datetime,
 ) -> tuple[list[dict] | None, dict[str, int | None] | None]:
     if not settings.the_odds_api_key:
         return None, None
     response = TheOddsAPIClient(settings.the_odds_api_key).fetch_mlb_odds_with_usage(
-        markets=("h2h", "totals"),
+        markets=("h2h", "spreads", "totals"),
     )
     raw_payload_id = store.save_raw_payload(
         provider="the_odds_api",
         endpoint="/v4/sports/baseball_mlb/odds",
-        params={"regions": "us", "markets": "h2h,totals", "odds_format": "american"},
+        params={
+            "regions": "us",
+            "markets": "h2h,spreads,totals",
+            "odds_format": "american",
+            "snapshot_role": snapshot_role,
+        },
         payload={"events": response.events, "usage": response.usage},
     )
     records = build_odds_snapshot_records(
         response.events,
         provider="the_odds_api",
         raw_payload_id=raw_payload_id,
+        canonical_games=store.fetch_games(card_date, card_date),
+        snapshot_role=snapshot_role,
+        fetched_at=fetched_at,
     )
     store.insert_odds_snapshots(records)
     store.insert_source_health_run(

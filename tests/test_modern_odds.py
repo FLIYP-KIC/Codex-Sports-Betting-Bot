@@ -62,6 +62,13 @@ def _event() -> dict:
                             {"name": "Under", "point": 8.5, "price": -115},
                         ],
                     },
+                    {
+                        "key": "spreads",
+                        "outcomes": [
+                            {"name": "New York Yankees", "point": -1.5, "price": 145},
+                            {"name": "Boston Red Sox", "point": 1.5, "price": -165},
+                        ],
+                    },
                 ],
             },
             {
@@ -75,7 +82,14 @@ def _event() -> dict:
                             {"name": "New York Yankees", "price": -118},
                             {"name": "Boston Red Sox", "price": 108},
                         ],
-                    }
+                    },
+                    {
+                        "key": "spreads",
+                        "outcomes": [
+                            {"name": "New York Yankees", "point": -1.5, "price": 150},
+                            {"name": "Boston Red Sox", "point": 1.5, "price": -170},
+                        ],
+                    },
                 ],
             },
         ],
@@ -126,7 +140,7 @@ def test_backfill_plan_deduplicates_times_and_calculates_credit_ceiling() -> Non
     )
 
     assert len(plan.requests) == 4
-    assert plan.projected_credits == 4 * 2 * 1 * 10
+    assert plan.projected_credits == 4 * 3 * 1 * 10
 
 
 def test_backfill_plan_keeps_late_game_on_explicit_local_game_date() -> None:
@@ -242,7 +256,7 @@ def test_execute_with_fake_provider_checkpoints_and_resumes_idempotently(tmp_pat
     assert first.credits_spent == plan.projected_credits
     assert second.requests_completed == 0
     assert client.calls == 1
-    assert len(load_backfill_artifact_records(tmp_path)) == 6
+    assert len(load_backfill_artifact_records(tmp_path)) == 10
 
 
 def test_execute_retries_only_with_budget_and_counts_every_attempt(tmp_path) -> None:
@@ -323,6 +337,19 @@ def test_event_mapping_uses_time_to_disambiguate_doubleheader() -> None:
     assert mapping == {"mlb_game_pk": 1, "status": "matched", "reason": None}
 
 
+def test_event_mapping_quarantines_multiple_candidates_inside_tolerance() -> None:
+    games = _games()
+    games[1]["start_time"] = "2025-07-02T00:00:00Z"
+
+    mapping = match_event_to_mlb_game(_event(), games)
+
+    assert mapping == {
+        "mlb_game_pk": None,
+        "status": "ambiguous",
+        "reason": "multiple_team_time_candidates",
+    }
+
+
 def test_flatten_only_labels_role_for_that_events_target_time() -> None:
     snapshot = HistoricalOddsSnapshot(
         requested_at=datetime(2025, 7, 1, 22, 5, tzinfo=timezone.utc),
@@ -338,10 +365,10 @@ def test_flatten_only_labels_role_for_that_events_target_time() -> None:
         games=_games(),
     )
 
-    assert len(records) == 6
+    assert len(records) == 10
     assert {record.snapshot_role for record in records} == {"t_minus_60"}
     assert all(record.mlb_game_pk == 1 for record in records)
-    assert len({record.record_fingerprint for record in records}) == 6
+    assert len({record.record_fingerprint for record in records}) == 10
 
 
 def test_flatten_labels_t_minus_30_at_exact_production_refresh_time() -> None:
@@ -359,7 +386,7 @@ def test_flatten_labels_t_minus_30_at_exact_production_refresh_time() -> None:
         games=_games(),
     )
 
-    assert len(records) == 6
+    assert len(records) == 10
     assert {record.snapshot_role for record in records} == {"t_minus_30"}
 
 
@@ -378,17 +405,37 @@ def test_materialization_is_idempotent_and_mart_requires_pregame_two_sided_books
     )
     path = tmp_path / "odds.duckdb"
 
-    assert materialize_modern_odds_records(records, path) == 6
-    assert materialize_modern_odds_records(records, path) == 6
-    assert build_modern_decision_price_mart(path) == 4
+    assert materialize_modern_odds_records(records, path) == 10
+    assert materialize_modern_odds_records(records, path) == 10
+    assert build_modern_decision_price_mart(path) == 6
 
     with duckdb.connect(str(path), read_only=True) as conn:
         rows = conn.execute(
             """
-            SELECT market, selection, best_odds, book_count, quality_status
+            SELECT market, selection, best_odds, book_count,
+                   consensus_method, quality_status
             FROM mart_mlb_modern_decision_prices
             ORDER BY market, selection
             """
         ).fetchall()
-    assert rows[0] == ("h2h", "Boston Red Sox", 110, 2, "valid")
+    assert rows[0] == (
+        "h2h",
+        "Boston Red Sox",
+        110,
+        2,
+        "leave_one_best_book_out",
+        "valid",
+    )
     assert rows[-1][-1] == "insufficient_books"
+
+    with duckdb.connect(str(path), read_only=True) as conn:
+        spread = conn.execute(
+            """
+            SELECT best_book_key, consensus_no_vig_probability, quality_status
+            FROM mart_mlb_modern_decision_prices
+            WHERE market = 'spreads' AND selection = 'New York Yankees'
+            """
+        ).fetchone()
+    assert spread[0] == "fanduel"
+    assert spread[1] is not None
+    assert spread[2] == "valid"

@@ -14,6 +14,14 @@ def format_card_for_telegram(card: dict[str, Any]) -> str:
         f"Status: {card.get('status', 'unknown')}",
         str(card.get("summary", "")),
     ]
+    runline_model = card.get("runline_model") or {}
+    if isinstance(runline_model, dict):
+        model_status = str(runline_model.get("status") or "unavailable")
+        projected_games = int(runline_model.get("projected_games") or 0)
+        if model_status != "unavailable" or projected_games:
+            lines.append(
+                f"Run-line model: {model_status} · {projected_games} projected · shadow"
+            )
     paper_tracking = card.get("paper_tracking") or {}
     if isinstance(paper_tracking, dict) and paper_tracking.get("eligible_recommendations"):
         eligible = paper_tracking.get("eligible_recommendations")
@@ -26,6 +34,26 @@ def format_card_for_telegram(card: dict[str, Any]) -> str:
         )
         unit_text = f" · {stake_units:g}u each" if isinstance(stake_units, (int, float)) else ""
         lines.append(f"Paper tracking: {eligible} eligible · {suffix}{unit_text}")
+    runline_shadow = card.get("runline_shadow") or {}
+    if isinstance(runline_shadow, dict) and runline_shadow.get("candidates"):
+        lines.append(
+            "Run line: SHADOW · "
+            f"{runline_shadow['candidates']} watchlist candidate(s) · 0u · no wager placement"
+        )
+    provider_intake = card.get("provider_intake") or {}
+    if isinstance(provider_intake, dict) and provider_intake:
+        coverage = provider_intake.get("coverage")
+        coverage_text = f"{coverage * 100:.0f}%" if isinstance(coverage, (int, float)) else "-"
+        conflicts = int(provider_intake.get("conflicts") or 0)
+        mode = str(provider_intake.get("mode") or "shadow")
+        lines.append(
+            f"Supplemental data: {coverage_text} matched · {conflicts} conflict(s) · {mode}"
+        )
+        quota = provider_intake.get("quota") or {}
+        if isinstance(quota, dict) and quota.get("requests_remaining") is not None:
+            lines.append(
+                f"API-Sports quota: {quota['requests_remaining']} request(s) remaining"
+            )
 
     recommendations = card.get("recommendations") or []
     if recommendations:
@@ -56,6 +84,8 @@ def format_card_for_telegram(card: dict[str, Any]) -> str:
             probability_context = _format_probability_context(rec)
             if probability_context:
                 lines.append(f"  {probability_context}")
+            if rec.get("shadow_mode"):
+                lines.append("  Mode: SHADOW ONLY · zero stake · promotion required")
             rationale = rec.get("tightening_rationale") or rec.get("rationale")
             if rationale:
                 lines.append(f"  Why: {rationale}")
@@ -71,6 +101,17 @@ def format_card_for_telegram(card: dict[str, Any]) -> str:
                 pm_roi = _format_signed_pct(polymarket.get("roi_on_cost_pct"))
                 lines.append(
                     f"  Polymarket: {pm_price} ({pm_odds}) | edge {pm_edge} | cost ROI {pm_roi}"
+                )
+            api_sports = rec.get("api_sports_reference")
+            if isinstance(api_sports, dict):
+                auxiliary_odds = api_sports.get("odds")
+                formatted = (
+                    format_american_odds(auxiliary_odds)
+                    if isinstance(auxiliary_odds, int)
+                    else "-"
+                )
+                lines.append(
+                    f"  API-Sports: {formatted} ({api_sports.get('book') or 'reference'})"
                 )
     else:
         lines.append("")
@@ -119,6 +160,23 @@ def _format_signed_pct(value: Any) -> str:
 
 
 def _format_probability_context(recommendation: dict[str, Any]) -> str | None:
+    explicit_values = {
+        "decision": recommendation.get("decision_probability"),
+        "base": recommendation.get("base_model_probability"),
+        "calibrated": recommendation.get("calibrated_model_probability"),
+        "LOO market": recommendation.get("market_consensus_probability"),
+    }
+    if any(
+        isinstance(explicit_values[label], (int, float))
+        for label in ("decision", "base", "calibrated")
+    ):
+        parts = [
+            f"{label} {value * 100:.1f}%"
+            for label, value in explicit_values.items()
+            if isinstance(value, (int, float))
+        ]
+        return "Probability: " + " · ".join(parts)
+
     hybrid = recommendation.get("model_probability")
     raw = recommendation.get("raw_model_probability")
     market = recommendation.get("market_consensus_probability")

@@ -11,7 +11,12 @@ from mlb_betting_bot.markets import MarketType, minimum_edge_threshold
 
 
 DEFAULT_POLICY_VERSION = "0.3.0-market-anchored-gate"
-DEFAULT_TRACKED_THRESHOLDS = {"moneyline": 5.0, "total": 7.5}
+DEFAULT_TRACKED_THRESHOLDS = {"moneyline": 5.0, "total": 7.5, "runline": 999.0}
+DEFAULT_WATCHLIST_THRESHOLDS = {
+    "moneyline": minimum_edge_threshold(MarketType.SIDE),
+    "total": minimum_edge_threshold(MarketType.TOTAL),
+    "runline": minimum_edge_threshold(MarketType.RUNLINE),
+}
 DEFAULT_MIN_SAMPLE = 100
 DEFAULT_MAX_ODDS_AGE_MINUTES = 120
 
@@ -26,10 +31,22 @@ class EVPolicy:
     source: str = "default"
 
     def threshold_for(self, market: str) -> float:
-        return float(self.tracked_thresholds.get(_normalize_market(market), 999.0))
+        normalized = _normalize_market(market)
+        return float(
+            self.tracked_thresholds.get(
+                normalized,
+                DEFAULT_TRACKED_THRESHOLDS.get(normalized, 999.0),
+            )
+        )
 
     def watchlist_for(self, market: str) -> float:
-        return float(self.watchlist_thresholds.get(_normalize_market(market), 999.0))
+        normalized = _normalize_market(market)
+        return float(
+            self.watchlist_thresholds.get(
+                normalized,
+                DEFAULT_WATCHLIST_THRESHOLDS.get(normalized, 999.0),
+            )
+        )
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -46,10 +63,7 @@ def default_ev_policy() -> EVPolicy:
     return EVPolicy(
         version=DEFAULT_POLICY_VERSION,
         tracked_thresholds=dict(DEFAULT_TRACKED_THRESHOLDS),
-        watchlist_thresholds={
-            "moneyline": minimum_edge_threshold(MarketType.SIDE),
-            "total": minimum_edge_threshold(MarketType.TOTAL),
-        },
+        watchlist_thresholds=dict(DEFAULT_WATCHLIST_THRESHOLDS),
         source="market_anchored_walk_forward_validation",
     )
 
@@ -59,12 +73,18 @@ def ev_policy_from_store_row(row: dict[str, Any] | None) -> EVPolicy:
         return default_ev_policy()
     thresholds = row.get("thresholds") if isinstance(row.get("thresholds"), dict) else {}
     config = row.get("config") if isinstance(row.get("config"), dict) else {}
-    tracked = thresholds.get("tracked_thresholds") or thresholds
-    watchlist = thresholds.get("watchlist_thresholds") or default_ev_policy().watchlist_thresholds
+    tracked = {
+        **DEFAULT_TRACKED_THRESHOLDS,
+        **dict(thresholds.get("tracked_thresholds") or thresholds),
+    }
+    watchlist = {
+        **DEFAULT_WATCHLIST_THRESHOLDS,
+        **dict(thresholds.get("watchlist_thresholds") or {}),
+    }
     return EVPolicy(
         version=str(row.get("policy_version") or DEFAULT_POLICY_VERSION),
-        tracked_thresholds={str(key): float(value) for key, value in dict(tracked).items()},
-        watchlist_thresholds={str(key): float(value) for key, value in dict(watchlist).items()},
+        tracked_thresholds={str(key): float(value) for key, value in tracked.items()},
+        watchlist_thresholds={str(key): float(value) for key, value in watchlist.items()},
         min_sample=int(config.get("min_sample") or DEFAULT_MIN_SAMPLE),
         max_odds_age_minutes=int(
             config.get("max_odds_age_minutes") or DEFAULT_MAX_ODDS_AGE_MINUTES
@@ -336,6 +356,8 @@ def _normalize_market(value: Any) -> str:
         return "moneyline"
     if market in {"totals"}:
         return "total"
+    if market in {"spread", "spreads", "run_line"}:
+        return "runline"
     return market
 
 

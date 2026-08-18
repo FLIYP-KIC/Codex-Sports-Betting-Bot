@@ -66,6 +66,23 @@ def test_classify_recommendation_tracks_watchlist_and_stale() -> None:
     assert watchlist["selection_status"] == "watchlist"
 
 
+def test_runline_policy_is_watchlist_only_until_explicit_promotion() -> None:
+    as_of = datetime(2026, 6, 9, 14, 0, tzinfo=timezone.utc)
+
+    recommendation = classify_recommendation(
+        {
+            "market": "runline",
+            "ev_pct": 25,
+            "last_update": as_of.isoformat(),
+        },
+        as_of=as_of,
+    )
+
+    assert recommendation["selection_status"] == "watchlist"
+    assert recommendation["calibration"]["tracked_threshold_pct"] == 999
+    assert recommendation["calibration"]["watchlist_threshold_pct"] == 3
+
+
 def test_apply_paper_gate_to_card_adds_policy_summary() -> None:
     card = {
         "as_of": "2026-06-09T14:00:00+00:00",

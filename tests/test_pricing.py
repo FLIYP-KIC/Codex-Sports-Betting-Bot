@@ -1,6 +1,8 @@
+from dataclasses import replace
 from datetime import datetime, timezone
 
-from mlb_betting_bot.modeling import GamePrediction
+from mlb_betting_bot.ev import no_vig_probabilities
+from mlb_betting_bot.modeling import GamePrediction, RunLineProjection
 from mlb_betting_bot.pricing import (
     build_priced_recommendations,
     flatten_event_outcomes,
@@ -26,6 +28,35 @@ def test_match_odds_event_by_teams_and_commence_time() -> None:
 
     assert event is not None
     assert event["id"] == "odds-game-1"
+
+
+def test_match_odds_event_resolves_doubleheader_by_unique_start_time() -> None:
+    first = _sample_odds_event()
+    first["id"] = "doubleheader-1"
+    first["commence_time"] = "2026-06-04T17:05:00Z"
+    second = _sample_odds_event()
+    second["id"] = "doubleheader-2"
+    second["commence_time"] = "2026-06-04T23:05:00Z"
+    prediction = GamePrediction(
+        **{
+            **_sample_prediction().__dict__,
+            "as_of": "2026-06-04T17:05:00+00:00",
+        }
+    )
+
+    event = match_odds_event(prediction, [second, first])
+
+    assert event is not None
+    assert event["id"] == "doubleheader-1"
+
+
+def test_match_odds_event_quarantines_ambiguous_doubleheader_times() -> None:
+    first = _sample_odds_event()
+    first["commence_time"] = "2026-06-04T22:30:00Z"
+    second = _sample_odds_event()
+    second["commence_time"] = "2026-06-04T23:30:00Z"
+
+    assert match_odds_event(_sample_prediction(), [first, second]) is None
 
 
 def test_build_priced_recommendations_selects_positive_ev_candidates() -> None:
@@ -192,6 +223,154 @@ def test_total_distribution_prices_integer_pushes_and_sums_to_one() -> None:
     assert round(half_over + half_under, 6) == 1.0
 
 
+def test_runline_requires_standard_complementary_pair_and_uses_loo_consensus() -> None:
+    prediction = _runline_prediction()
+    event = _runline_event()
+
+    recs, summary = build_priced_recommendations(
+        predictions=[prediction],
+        odds_events=[event],
+        bankroll=1000,
+    )
+
+    assert [rec["market"] for rec in recs] == ["runline"]
+    runline = recs[0]
+    expected_fanduel_home, _ = no_vig_probabilities((145, -165))
+    expected_draftkings_home, _ = no_vig_probabilities((150, -170))
+    assert runline["display_line"] == "New York Yankees -1.5"
+    assert runline["book"] == "DraftKings"
+    assert runline["market_consensus_probability"] == round(expected_fanduel_home, 4)
+    assert runline["selected_book_no_vig_probability"] == round(
+        expected_draftkings_home, 4
+    )
+    assert runline["market_consensus_books"] == 1
+    assert runline["market_consensus_method"] == "median_leave_one_book_out_no_vig"
+    assert runline["base_model_probability"] == 0.45
+    assert runline["calibrated_model_probability"] == 0.45
+    assert runline["decision_probability"] == 0.45
+    assert runline["model_probability"] == 0.45
+    assert runline["shadow_mode"] is True
+    assert runline["actionable"] is False
+    assert runline["stake"] == 0
+    assert runline["stake_units"] == 0
+    assert summary["runline"]["valid_book_pairs"] == 2
+    assert summary["runline"]["priced_candidates"] == 1
+    assert summary["runline"]["actionable_candidates"] == 0
+
+
+def test_runline_preserves_distinct_pre_and_post_calibration_probabilities() -> None:
+    prediction = _runline_prediction()
+    projection = prediction.runline_projection
+    assert projection is not None
+    prediction = replace(
+        prediction,
+        runline_projection=replace(
+            projection,
+            base_away_2_plus_probability=0.35,
+            base_one_run_probability=0.25,
+            base_home_2_plus_probability=0.40,
+        ),
+    )
+
+    recs, _summary = build_priced_recommendations(
+        predictions=[prediction],
+        odds_events=[_runline_event()],
+        bankroll=1000,
+    )
+
+    assert len(recs) == 1
+    assert recs[0]["base_model_probability"] == 0.40
+    assert recs[0]["calibrated_model_probability"] == 0.45
+    assert recs[0]["decision_probability"] == 0.45
+    assert recs[0]["runline_projection"]["base_home_2_plus_probability"] == 0.40
+
+
+def test_runline_rejects_single_sided_mismatched_and_alternate_spreads() -> None:
+    event = _runline_event()
+    event["bookmakers"] = [
+        {
+            "key": "single",
+            "title": "Single",
+            "markets": [
+                {
+                    "key": "spreads",
+                    "outcomes": [
+                        {"name": "New York Yankees", "price": 150, "point": -1.5}
+                    ],
+                }
+            ],
+        },
+        {
+            "key": "mismatch",
+            "title": "Mismatch",
+            "markets": [
+                {
+                    "key": "spreads",
+                    "outcomes": [
+                        {"name": "New York Yankees", "price": 150, "point": -1.5},
+                        {"name": "Boston Red Sox", "price": -170, "point": 2.5},
+                    ],
+                }
+            ],
+        },
+    ]
+
+    recs, summary = build_priced_recommendations(
+        predictions=[_runline_prediction()],
+        odds_events=[event],
+        bankroll=1000,
+    )
+
+    assert recs == []
+    assert summary["runline"]["valid_book_pairs"] == 0
+    assert summary["runline"]["rejected_books"] == 2
+    assert summary["runline"]["non_standard_outcomes"] == 1
+
+
+def test_runline_consensus_never_mixes_opposite_signed_team_lines() -> None:
+    event = _runline_event()
+    event["bookmakers"][1]["markets"][0]["outcomes"] = [
+        {"name": "New York Yankees", "price": -165, "point": 1.5},
+        {"name": "Boston Red Sox", "price": 145, "point": -1.5},
+    ]
+
+    recs, summary = build_priced_recommendations(
+        predictions=[_runline_prediction()],
+        odds_events=[event],
+        bankroll=1000,
+    )
+
+    assert [rec["display_line"] for rec in recs] == ["New York Yankees -1.5"]
+    assert recs[0]["book"] == "DraftKings"
+    assert recs[0]["market_consensus_probability"] is None
+    assert recs[0]["market_consensus_books"] == 0
+    assert summary["runline"]["valid_book_pairs"] == 2
+    assert summary["runline"]["priced_candidates"] == 2
+
+
+def test_moneyline_keeps_side_family_slot_while_runline_is_shadow_only() -> None:
+    event = _runline_event()
+    event["bookmakers"][0]["markets"].append(
+        {
+            "key": "h2h",
+            "outcomes": [
+                {"name": "New York Yankees", "price": 110},
+                {"name": "Boston Red Sox", "price": -120},
+            ],
+        }
+    )
+
+    recs, summary = build_priced_recommendations(
+        predictions=[_runline_prediction(home_win_probability=0.6)],
+        odds_events=[event],
+        bankroll=1000,
+    )
+
+    side_family = [rec for rec in recs if rec["market"] in {"moneyline", "runline"}]
+    assert [rec["market"] for rec in side_family] == ["moneyline"]
+    assert summary["dedupe"]["shadow_candidates_dropped"] == 1
+
+
 def _sample_prediction() -> GamePrediction:
     return GamePrediction(
         mlb_game_pk=123,
@@ -202,6 +381,28 @@ def _sample_prediction() -> GamePrediction:
         moneyline_lean="HOME",
         total_lean="OVER",
         as_of="2026-06-04T23:05:00+00:00",
+    )
+
+
+def _runline_prediction(home_win_probability: float = 0.5) -> GamePrediction:
+    return GamePrediction(
+        mlb_game_pk=123,
+        home_team="New York Yankees",
+        away_team="Boston Red Sox",
+        home_win_probability=home_win_probability,
+        expected_total_runs=8.5,
+        moneyline_lean="PASS",
+        total_lean="PASS",
+        as_of="2026-06-04T23:05:00+00:00",
+        runline_projection=RunLineProjection(
+            away_2_plus_probability=0.30,
+            one_run_probability=0.25,
+            home_2_plus_probability=0.45,
+            component_weights={"logistic": 0.6, "hist_gradient_boosting": 0.4},
+            calibration_method="identity",
+            model_version="test",
+            as_of="2026-06-04T23:05:00+00:00",
+        ),
     )
 
 
@@ -261,5 +462,46 @@ def _moneyline_event(prediction: GamePrediction) -> dict:
                     }
                 ],
             }
+        ],
+    }
+
+
+def _runline_event() -> dict:
+    return {
+        "id": "odds-game-1",
+        "commence_time": "2026-06-04T23:05:00Z",
+        "home_team": "New York Yankees",
+        "away_team": "Boston Red Sox",
+        "bookmakers": [
+            {
+                "key": "draftkings",
+                "title": "DraftKings",
+                "last_update": "2026-06-04T17:00:00Z",
+                "markets": [
+                    {
+                        "key": "spreads",
+                        "last_update": "2026-06-04T17:00:00Z",
+                        "outcomes": [
+                            {"name": "New York Yankees", "price": 150, "point": -1.5},
+                            {"name": "Boston Red Sox", "price": -170, "point": 1.5},
+                        ],
+                    }
+                ],
+            },
+            {
+                "key": "fanduel",
+                "title": "FanDuel",
+                "last_update": "2026-06-04T17:01:00Z",
+                "markets": [
+                    {
+                        "key": "spreads",
+                        "last_update": "2026-06-04T17:01:00Z",
+                        "outcomes": [
+                            {"name": "New York Yankees", "price": 145, "point": -1.5},
+                            {"name": "Boston Red Sox", "price": -165, "point": 1.5},
+                        ],
+                    }
+                ],
+            },
         ],
     }

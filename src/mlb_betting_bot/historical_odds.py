@@ -15,6 +15,12 @@ from mlb_betting_bot.ev import (
     ev_percent_with_push,
     no_vig_probabilities,
 )
+from mlb_betting_bot.historical_identity import (
+    HISTORICAL_ODDS_IDENTITY_VERSION,
+    IDENTITY_ASSIGNMENT_COLUMNS,
+    identity_audit_metrics,
+    reconcile_historical_odds_events,
+)
 from mlb_betting_bot.markets import MarketType, minimum_edge_threshold
 from mlb_betting_bot.mart_model import (
     DEFAULT_TOTAL_RUNS_DISPERSION,
@@ -36,10 +42,18 @@ ODDS_DATA_GAP_NOTE = (
     "or self-collected daily snapshots going forward."
 )
 
-STAGED_ODDS_COLUMNS = [
+SOURCE_ODDS_COLUMNS = [
     "source_id",
     "source_file",
     "source_row_id",
+    "source_event_key",
+    "source_game_number",
+    "source_team_role",
+    "source_home_team_id",
+    "source_away_team_id",
+    "source_rotation_number",
+    "source_starting_pitcher",
+    "source_enrichment_method",
     "game_date",
     "season",
     "team_id",
@@ -57,6 +71,8 @@ STAGED_ODDS_COLUMNS = [
     "unsupported_reason",
 ]
 
+STAGED_ODDS_COLUMNS = [*SOURCE_ODDS_COLUMNS, *IDENTITY_ASSIGNMENT_COLUMNS]
+
 
 @dataclass(frozen=True)
 class HistoricalOddsBuildResult:
@@ -69,6 +85,11 @@ class HistoricalOddsBuildResult:
     date_min: str | None
     date_max: str | None
     data_gaps: list[str]
+    mapping_table: str
+    quarantine_table: str
+    audit_table: str
+    identity_version: int
+    audit_metrics: dict[str, int]
 
 
 @dataclass(frozen=True)
@@ -88,6 +109,10 @@ def build_historical_odds_stage(
     end_season: int = 2025,
     raw_table: str = "raw_historical_odds_import",
     staged_table: str = "stg_mlb_historical_odds",
+    mart_table: str = "mart_mlb_game_backtest",
+    mapping_table: str = "map_mlb_historical_odds_games",
+    quarantine_table: str = "quarantine_mlb_historical_odds_games",
+    audit_table: str = "audit_mlb_historical_odds_identity",
 ) -> HistoricalOddsBuildResult:
     frames = _load_historical_odds_frames(data_dir, start_season, end_season)
     if not frames:
@@ -96,20 +121,80 @@ def build_historical_odds_stage(
             "sbro_mlb_odds_archive first."
         )
 
-    raw_frame = pd.concat(frames, ignore_index=True)
+    source_frame = pd.concat(frames, ignore_index=True)
+    source_frame = source_frame.reindex(columns=SOURCE_ODDS_COLUMNS)
+    source_frame["source_row_id"] = source_frame["source_row_id"].astype(int)
+    source_frame["source_event_key"] = source_frame["source_event_key"].astype(str)
+    source_frame["game_date"] = pd.to_datetime(source_frame["game_date"]).dt.date
+    source_frame["season"] = source_frame["season"].astype(int)
+
+    import duckdb
+
+    with duckdb.connect(str(duckdb_path), read_only=True) as conn:
+        if mart_table not in {str(row[0]) for row in conn.execute("SHOW TABLES").fetchall()}:
+            raise ValueError(
+                f"DuckDB table '{mart_table}' is required for canonical historical odds identity"
+            )
+        mart = conn.execute(f'SELECT * FROM "{mart_table}"').df()
+
+    in_scope = source_frame[
+        source_frame["season"].between(int(start_season), int(end_season))
+    ].copy()
+    out_of_scope = source_frame[
+        ~source_frame["season"].between(int(start_season), int(end_season))
+    ].copy()
+    mapped_in_scope, mapping_frame = reconcile_historical_odds_events(in_scope, mart)
+    for column in IDENTITY_ASSIGNMENT_COLUMNS:
+        out_of_scope[column] = None
+    out_of_scope["mapping_status"] = "out_of_scope"
+    out_of_scope["match_method"] = "season_out_of_scope"
+    out_of_scope["candidate_count"] = 0
+    out_of_scope["audit_details"] = json.dumps(
+        {"requested_seasons": [int(start_season), int(end_season)]},
+        sort_keys=True,
+    )
+    out_of_scope["historical_odds_identity_version"] = HISTORICAL_ODDS_IDENTITY_VERSION
+    raw_frame = pd.concat([mapped_in_scope, out_of_scope], ignore_index=True)
     raw_frame = raw_frame.reindex(columns=STAGED_ODDS_COLUMNS)
     raw_frame["game_date"] = pd.to_datetime(raw_frame["game_date"]).dt.date
     raw_frame["season"] = raw_frame["season"].astype(int)
 
     duckdb_path.parent.mkdir(parents=True, exist_ok=True)
-    import duckdb
-
     with duckdb.connect(str(duckdb_path)) as conn:
+        _preserve_identity_v1_table(conn, raw_table)
+        _preserve_identity_v1_table(conn, staged_table)
         conn.register("historical_odds_import_frame", raw_frame)
+        conn.register("historical_odds_mapping_frame", mapping_frame)
+        quarantine_frame = mapping_frame[mapping_frame["mapping_status"] != "matched"].copy()
+        conn.register("historical_odds_quarantine_frame", quarantine_frame)
         conn.execute(
             f"""
             CREATE OR REPLACE TABLE "{raw_table}" AS
             SELECT * FROM historical_odds_import_frame
+            """
+        )
+        conn.execute(
+            f"""
+            CREATE OR REPLACE TABLE "{mapping_table}" AS
+            SELECT * FROM historical_odds_mapping_frame
+            """
+        )
+        conn.execute(
+            f"""
+            CREATE UNIQUE INDEX IF NOT EXISTS "{mapping_table}_source_event_uq"
+            ON "{mapping_table}" (source_id, source_file, source_event_key)
+            """
+        )
+        conn.execute(
+            f"""
+            CREATE UNIQUE INDEX IF NOT EXISTS "{mapping_table}_canonical_event_uq"
+            ON "{mapping_table}" (source_id, source_file, retrosheet_game_key)
+            """
+        )
+        conn.execute(
+            f"""
+            CREATE OR REPLACE TABLE "{quarantine_table}" AS
+            SELECT * FROM historical_odds_quarantine_frame
             """
         )
         conn.execute(
@@ -124,11 +209,44 @@ def build_historical_odds_stage(
               AND market IS NOT NULL
               AND close_price IS NOT NULL
               AND abs(close_price) BETWEEN 100 AND 500
+              AND mapping_status = 'matched'
+              AND retrosheet_game_key IS NOT NULL
+              AND historical_odds_identity_version = {HISTORICAL_ODDS_IDENTITY_VERSION}
             """
         )
         frame = conn.execute(f'SELECT * FROM "{staged_table}"').df()
+        frame["game_date"] = pd.to_datetime(frame["game_date"]).dt.date
 
-    return _stage_result(frame, raw_table, staged_table, start_season, end_season)
+        audit_metrics = identity_audit_metrics(mapping_frame, len(frame))
+        audit_frame = pd.DataFrame(
+            [
+                {
+                    "historical_odds_identity_version": HISTORICAL_ODDS_IDENTITY_VERSION,
+                    "built_at": datetime.now(timezone.utc),
+                    "raw_rows": int(len(raw_frame)),
+                    **audit_metrics,
+                }
+            ]
+        )
+        conn.register("historical_odds_audit_frame", audit_frame)
+        conn.execute(
+            f"""
+            CREATE OR REPLACE TABLE "{audit_table}" AS
+            SELECT * FROM historical_odds_audit_frame
+            """
+        )
+
+    return _stage_result(
+        frame,
+        raw_table,
+        staged_table,
+        start_season,
+        end_season,
+        mapping_table=mapping_table,
+        quarantine_table=quarantine_table,
+        audit_table=audit_table,
+        audit_metrics=audit_metrics,
+    )
 
 
 def run_historical_odds_backtest(
@@ -149,6 +267,18 @@ def run_historical_odds_backtest(
         raise ValueError(f"DuckDB table '{mart_table}' has no rows")
     if odds.empty:
         raise ValueError(f"DuckDB table '{odds_table}' has no rows")
+    if "historical_odds_identity_version" not in odds.columns:
+        raise ValueError(
+            f"DuckDB table '{odds_table}' predates canonical historical odds identity v2"
+        )
+    identity_versions = set(
+        odds["historical_odds_identity_version"].dropna().astype(int).unique()
+    )
+    if identity_versions != {HISTORICAL_ODDS_IDENTITY_VERSION}:
+        raise ValueError(
+            "Historical odds backtests cannot mix identity versions; "
+            f"expected {HISTORICAL_ODDS_IDENTITY_VERSION}, found {sorted(identity_versions)}"
+        )
 
     predictions = _walk_forward_predictions(mart)
     evaluated = _evaluate_priced_candidates(predictions, odds)
@@ -186,6 +316,8 @@ def parse_kaggle_mlb_vegas_odds_csv(path: Path) -> pd.DataFrame:
     if not {"date", "team", "opponent", "moneyLine"}.issubset(frame.columns):
         return _empty_odds_frame()
 
+    source_metadata = _kaggle_source_metadata(frame, path)
+
     rows: list[dict[str, Any]] = []
     for source_row_id, row in frame.iterrows():
         game_date = _parse_date(row.get("date"))
@@ -196,10 +328,19 @@ def parse_kaggle_mlb_vegas_odds_csv(path: Path) -> pd.DataFrame:
         opponent_team_id = normalize_team_id(row.get("opponent"))
         if not team_id or not opponent_team_id:
             continue
+        metadata = source_metadata.get(int(source_row_id), {})
         common = {
             "source_id": "kaggle_mlb_vegas_odds",
             "source_file": str(path),
             "source_row_id": int(source_row_id),
+            "source_event_key": metadata.get("source_event_key"),
+            "source_game_number": metadata.get("source_game_number"),
+            "source_team_role": metadata.get("source_team_role"),
+            "source_home_team_id": metadata.get("source_home_team_id"),
+            "source_away_team_id": metadata.get("source_away_team_id"),
+            "source_rotation_number": None,
+            "source_starting_pitcher": None,
+            "source_enrichment_method": metadata.get("source_enrichment_method"),
             "game_date": game_date,
             "season": season,
             "team_id": team_id,
@@ -230,7 +371,7 @@ def parse_kaggle_mlb_vegas_odds_csv(path: Path) -> pd.DataFrame:
                 "line": _optional_float(row.get("runLine")),
                 "open_price": None,
                 "close_price": _optional_int(row.get("runLineOdds")),
-                "unsupported_reason": "unsupported_model_target",
+                "unsupported_reason": None,
             }
         )
         for side, price_column in (("over", "overOdds"), ("under", "underOdds")):
@@ -246,32 +387,309 @@ def parse_kaggle_mlb_vegas_odds_csv(path: Path) -> pd.DataFrame:
                     "unsupported_reason": None,
                 }
             )
-    return pd.DataFrame(rows, columns=STAGED_ODDS_COLUMNS)
+    return pd.DataFrame(rows, columns=SOURCE_ODDS_COLUMNS)
+
+
+def _kaggle_source_metadata(frame: pd.DataFrame, path: Path) -> dict[int, dict[str, Any]]:
+    prepared = frame.copy()
+    prepared["_game_date"] = prepared["date"].map(_parse_date)
+    prepared["_team_id"] = prepared["team"].map(normalize_team_id)
+    prepared["_opponent_team_id"] = prepared["opponent"].map(normalize_team_id)
+    metadata: dict[int, dict[str, Any]] = {}
+    summary_groups = _frame_index_groups(
+        prepared,
+        ("_game_date", "_team_id", "_opponent_team_id"),
+    )
+
+    companion_path = path.with_name("oddsData.csv")
+    companion = pd.DataFrame()
+    if companion_path.exists():
+        candidate = pd.read_csv(companion_path)
+        if {"date", "at", "team", "gameNumber", "line"}.issubset(candidate.columns):
+            companion = candidate.copy()
+            companion["_game_date"] = companion["date"].map(_parse_date)
+            companion["_team_id"] = companion["team"].map(normalize_team_id)
+
+    if not companion.empty:
+        companion_groups = _frame_index_groups(companion, ("_game_date", "_team_id"))
+        for source_row_id, row in prepared.iterrows():
+            if not _valid_kaggle_metadata_row(row):
+                continue
+            candidate_indexes = companion_groups.get(
+                (row["_game_date"], row["_team_id"]),
+                [],
+            )
+            candidates = companion.loc[candidate_indexes]
+            exact = [
+                candidate
+                for _, candidate in candidates.iterrows()
+                if _kaggle_companion_row_matches(row, candidate)
+            ]
+            if len(exact) == 1:
+                metadata[int(source_row_id)] = _kaggle_companion_metadata(
+                    row,
+                    exact[0],
+                    "companion_exact_prices",
+                )
+
+        # One provider row has historically shipped with inverted signs. Resolve only
+        # through a uniquely identified reciprocal team row, never by closest price.
+        for source_row_id, row in prepared.iterrows():
+            if int(source_row_id) in metadata:
+                continue
+            if not _valid_kaggle_metadata_row(row):
+                continue
+            reciprocal_indexes = summary_groups.get(
+                (row["_game_date"], row["_opponent_team_id"], row["_team_id"]),
+                [],
+            )
+            reciprocals = prepared.loc[reciprocal_indexes]
+            reciprocals = reciprocals[
+                reciprocals.apply(lambda other: _reciprocal_scores(row, other), axis=1)
+            ]
+            resolved = [
+                metadata[int(index)]
+                for index in reciprocals.index
+                if int(index) in metadata
+            ]
+            event_numbers = {
+                item.get("source_game_number")
+                for item in resolved
+                if item.get("source_game_number") is not None
+            }
+            if len(event_numbers) != 1:
+                continue
+            reciprocal = next(
+                item
+                for item in resolved
+                if item.get("source_game_number") in event_numbers
+            )
+            role = {"away": "home", "home": "away"}.get(
+                reciprocal.get("source_team_role")
+            )
+            metadata[int(source_row_id)] = _kaggle_metadata(
+                row,
+                source_game_number=next(iter(event_numbers)),
+                source_team_role=role,
+                method="companion_reciprocal",
+            )
+
+        for source_row_id, row in prepared.iterrows():
+            if int(source_row_id) in metadata:
+                continue
+            if not _valid_kaggle_metadata_row(row):
+                continue
+            candidate_indexes = companion_groups.get(
+                (row["_game_date"], row["_team_id"]),
+                [],
+            )
+            candidates = companion.loc[candidate_indexes]
+            if len(candidates) == 1:
+                metadata[int(source_row_id)] = _kaggle_companion_metadata(
+                    row,
+                    candidates.iloc[0],
+                    "companion_unique_team_date",
+                )
+
+    fallback_pairs = _kaggle_fallback_pairs(prepared, set(metadata), summary_groups)
+    for source_row_id, row in prepared.iterrows():
+        source_row_id = int(source_row_id)
+        if not _valid_kaggle_metadata_row(row):
+            continue
+        item = metadata.get(source_row_id)
+        if item is None:
+            item = _kaggle_metadata(
+                row,
+                source_game_number=None,
+                source_team_role=None,
+                method="summary_reciprocal_pair"
+                if len(fallback_pairs[source_row_id]) == 2
+                else "summary_row_only",
+            )
+            pair_token = "-".join(str(value) for value in fallback_pairs[source_row_id])
+            item["source_event_key"] = (
+                f"{_source_game_key(row['_game_date'], row['_team_id'], row['_opponent_team_id'])}"
+                f"-summary-{pair_token}"
+            )
+        metadata[source_row_id] = item
+    return metadata
+
+
+def _kaggle_companion_row_matches(summary: pd.Series, companion: pd.Series) -> bool:
+    comparisons = (
+        ("moneyLine", "line"),
+        ("runLine", "runLine"),
+        ("runLineOdds", "runLineOdds"),
+        ("total", "total"),
+        ("overOdds", "overOdds"),
+        ("underOdds", "underOdds"),
+    )
+    comparable = 0
+    for summary_column, companion_column in comparisons:
+        left = summary.get(summary_column)
+        right = companion.get(companion_column)
+        if _is_missing(left) or _is_missing(right):
+            continue
+        comparable += 1
+        if not _numeric_equal(left, right):
+            return False
+    return comparable > 0
+
+
+def _kaggle_companion_metadata(
+    summary: pd.Series,
+    companion: pd.Series,
+    method: str,
+) -> dict[str, Any]:
+    role = {"V": "away", "H": "home"}.get(str(companion.get("at")).upper())
+    return _kaggle_metadata(
+        summary,
+        source_game_number=_optional_int(companion.get("gameNumber")),
+        source_team_role=role,
+        method=method,
+    )
+
+
+def _kaggle_metadata(
+    row: pd.Series,
+    *,
+    source_game_number: int | None,
+    source_team_role: str | None,
+    method: str,
+) -> dict[str, Any]:
+    team_id = str(row["_team_id"])
+    opponent_team_id = str(row["_opponent_team_id"])
+    source_away_team_id = team_id if source_team_role == "away" else opponent_team_id
+    source_home_team_id = team_id if source_team_role == "home" else opponent_team_id
+    if source_team_role not in {"away", "home"}:
+        source_away_team_id = None
+        source_home_team_id = None
+    if source_away_team_id and source_home_team_id:
+        matchup = f"{source_away_team_id}-{source_home_team_id}"
+    else:
+        matchup = "-".join(sorted([team_id, opponent_team_id]))
+    game_number = f"g{source_game_number}" if source_game_number is not None else "g-unknown"
+    return {
+        "source_event_key": f"{row['_game_date'].isoformat()}-{matchup}-{game_number}",
+        "source_game_number": source_game_number,
+        "source_team_role": source_team_role,
+        "source_home_team_id": source_home_team_id,
+        "source_away_team_id": source_away_team_id,
+        "source_enrichment_method": method,
+    }
+
+
+def _kaggle_fallback_pairs(
+    frame: pd.DataFrame,
+    already_matched: set[int],
+    summary_groups: dict[tuple[Any, ...], list[int]],
+) -> dict[int, tuple[int, ...]]:
+    result: dict[int, tuple[int, ...]] = {}
+    for source_row_id, row in frame.iterrows():
+        source_row_id = int(source_row_id)
+        if source_row_id in already_matched or source_row_id in result:
+            continue
+        if not _valid_kaggle_metadata_row(row):
+            result[source_row_id] = (source_row_id,)
+            continue
+        reciprocal_indexes = summary_groups.get(
+            (row["_game_date"], row["_opponent_team_id"], row["_team_id"]),
+            [],
+        )
+        reciprocals = frame.loc[reciprocal_indexes]
+        reciprocals = reciprocals[
+            reciprocals.apply(lambda other: _reciprocal_scores(row, other), axis=1)
+        ]
+        reciprocal_ids = [
+            int(index)
+            for index in reciprocals.index
+            if int(index) not in already_matched and int(index) not in result
+        ]
+        pair = tuple(sorted([source_row_id, reciprocal_ids[0]])) if len(reciprocal_ids) == 1 else (source_row_id,)
+        for index in pair:
+            result[index] = pair
+    for source_row_id in frame.index:
+        result.setdefault(int(source_row_id), (int(source_row_id),))
+    return result
+
+
+def _frame_index_groups(
+    frame: pd.DataFrame,
+    columns: tuple[str, ...],
+) -> dict[tuple[Any, ...], list[int]]:
+    result: dict[tuple[Any, ...], list[int]] = {}
+    for index, row in frame.iterrows():
+        key = tuple(row[column] for column in columns)
+        if any(_is_missing(value) for value in key):
+            continue
+        result.setdefault(key, []).append(int(index))
+    return result
+
+
+def _valid_kaggle_metadata_row(row: pd.Series) -> bool:
+    return not any(
+        _is_missing(row.get(column))
+        for column in ("_game_date", "_team_id", "_opponent_team_id")
+    )
+
+
+def _reciprocal_scores(left: pd.Series, right: pd.Series) -> bool:
+    return _numeric_equal(left.get("runs"), right.get("oppRuns")) and _numeric_equal(
+        left.get("oppRuns"), right.get("runs")
+    )
 
 
 def parse_sbro_mlb_odds_xlsx(path: Path, season: int) -> pd.DataFrame:
     frame = pd.read_excel(path)
     rows: list[dict[str, Any]] = []
-    clean = frame.dropna(subset=["Date", "VH", "Team"]).reset_index(drop=True)
+    clean = frame.dropna(subset=["Date", "VH", "Team"]).copy()
+    clean["_source_row_id"] = clean.index.astype(int)
+    clean = clean.reset_index(drop=True)
     for index in range(0, len(clean), 2):
         pair = clean.iloc[index : index + 2]
         if len(pair) != 2:
             continue
         away = pair[pair["VH"].astype(str).str.upper() == "V"]
         home = pair[pair["VH"].astype(str).str.upper() == "H"]
-        if away.empty or home.empty:
+        first = pair.iloc[0]
+        second = pair.iloc[1]
+        pair_date = _parse_sbro_date(first.get("Date"), season)
+        pair_teams = [normalize_team_id(first.get("Team")), normalize_team_id(second.get("Team"))]
+        if pair_date is None or any(team is None for team in pair_teams):
             continue
+        source_home_team_id = normalize_team_id(home.iloc[0].get("Team")) if len(home) == 1 else None
+        source_away_team_id = normalize_team_id(away.iloc[0].get("Team")) if len(away) == 1 else None
+        rotations = sorted(
+            value
+            for value in (_optional_int(first.get("Rot")), _optional_int(second.get("Rot")))
+            if value is not None
+        )
+        rotation_key = "-".join(str(value) for value in rotations) or f"rows-{index}-{index + 1}"
+        ordered_teams = sorted(str(team) for team in pair_teams if team is not None)
+        source_event_key = (
+            f"{pair_date.isoformat()}-{'-'.join(ordered_teams)}-rot-{rotation_key}"
+        )
         for row_index, row in pair.iterrows():
             game_date = _parse_sbro_date(row.get("Date"), season)
             team_id = normalize_team_id(row.get("Team"))
-            opponent_row = home.iloc[0] if str(row.get("VH")).upper() == "V" else away.iloc[0]
+            opponent_row = pair.iloc[1] if row_index == pair.index[0] else pair.iloc[0]
             opponent_team_id = normalize_team_id(opponent_row.get("Team"))
             if game_date is None or not team_id or not opponent_team_id:
                 continue
+            raw_role = str(row.get("VH")).upper()
+            source_team_role = {"V": "away", "H": "home"}.get(raw_role, "neutral")
             common = {
                 "source_id": "sbro_mlb_odds_archive",
                 "source_file": str(path),
-                "source_row_id": int(row_index),
+                "source_row_id": int(row.get("_source_row_id")),
+                "source_event_key": source_event_key,
+                "source_game_number": None,
+                "source_team_role": source_team_role,
+                "source_home_team_id": source_home_team_id,
+                "source_away_team_id": source_away_team_id,
+                "source_rotation_number": _optional_int(row.get("Rot")),
+                "source_starting_pitcher": _optional_text(row.get("Pitcher")),
+                "source_enrichment_method": "paired_rotation_rows",
                 "game_date": game_date,
                 "season": season,
                 "team_id": team_id,
@@ -299,26 +717,30 @@ def parse_sbro_mlb_odds_xlsx(path: Path, season: int) -> pd.DataFrame:
                     "market": "runline",
                     "selection_team_id": team_id,
                     "side": "team",
-                    "line": _optional_float(row.get("RunLine")),
+                    "line": _optional_float(_first_present(row, "RunLine", "Run Line")),
                     "open_price": None,
                     "close_price": _optional_int(row.get("Unnamed: 18")),
-                    "unsupported_reason": "unsupported_model_target",
+                    "unsupported_reason": None,
                 }
             )
-            total_side = "over" if str(row.get("VH")).upper() == "V" else "under"
+            total_side = "over" if source_team_role in {"away", "neutral"} and row_index == pair.index[0] else "under"
+            if source_team_role == "away":
+                total_side = "over"
+            elif source_team_role == "home":
+                total_side = "under"
             rows.append(
                 {
                     **common,
                     "market": "total",
                     "selection_team_id": None,
                     "side": total_side,
-                    "line": _optional_float(row.get("CloseOU")),
+                    "line": _optional_float(_first_present(row, "CloseOU", "Close OU")),
                     "open_price": _optional_int(row.get("Unnamed: 20")),
                     "close_price": _optional_int(row.get("Unnamed: 22")),
                     "unsupported_reason": None,
                 }
             )
-    return pd.DataFrame(rows, columns=STAGED_ODDS_COLUMNS)
+    return pd.DataFrame(rows, columns=SOURCE_ODDS_COLUMNS)
 
 
 def normalize_team_id(value: Any) -> str | None:
@@ -399,11 +821,7 @@ def _evaluate_priced_candidates(predictions: pd.DataFrame, odds: pd.DataFrame) -
     odds_lookup = _odds_lookup(odds)
 
     for _, prediction in predictions.iterrows():
-        game_key = _game_lookup_key(
-            prediction["game_date"],
-            str(prediction["home_team_id"]),
-            str(prediction["away_team_id"]),
-        )
+        game_key = str(prediction["retrosheet_game_key"])
         game_odds = odds_lookup.get(game_key)
         if game_odds is None or game_odds.empty:
             continue
@@ -607,6 +1025,7 @@ def _build_backtest_metrics(
     metrics = {
         "name": HISTORICAL_ODDS_BACKTEST_NAME,
         "model_version": MART_MODEL_VERSION,
+        "historical_odds_identity_version": HISTORICAL_ODDS_IDENTITY_VERSION,
         "entry_price": "closing_price",
         "stake_units": 1.0,
         "markets_simulated": ["moneyline", "total"],
@@ -741,6 +1160,11 @@ def _stage_result(
     staged_table: str,
     start_season: int,
     end_season: int,
+    *,
+    mapping_table: str,
+    quarantine_table: str,
+    audit_table: str,
+    audit_metrics: dict[str, int],
 ) -> HistoricalOddsBuildResult:
     source_counts = frame["source_id"].value_counts().to_dict() if not frame.empty else {}
     market_counts = frame["market"].value_counts().to_dict() if not frame.empty else {}
@@ -755,6 +1179,11 @@ def _stage_result(
         date_min=str(frame["game_date"].min()) if not frame.empty else None,
         date_max=str(frame["game_date"].max()) if not frame.empty else None,
         data_gaps=_coverage_gaps(frame, start_season, end_season),
+        mapping_table=mapping_table,
+        quarantine_table=quarantine_table,
+        audit_table=audit_table,
+        identity_version=HISTORICAL_ODDS_IDENTITY_VERSION,
+        audit_metrics=audit_metrics,
     )
 
 
@@ -769,17 +1198,18 @@ def _coverage_gaps(frame: pd.DataFrame, start_season: int, end_season: int) -> l
     return gaps
 
 
-def _odds_lookup(odds: pd.DataFrame) -> dict[tuple[date, str, str], pd.DataFrame]:
-    lookup: dict[tuple[date, str, str], list[pd.Series]] = {}
+def _odds_lookup(odds: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    if "retrosheet_game_key" not in odds.columns:
+        raise ValueError(
+            "Historical odds must be reconciled to retrosheet_game_key before backtesting"
+        )
+    lookup: dict[str, list[pd.Series]] = {}
     for _, row in odds.iterrows():
-        key = _game_lookup_key(row["game_date"], str(row["team_id"]), str(row["opponent_team_id"]))
+        if pd.isna(row["retrosheet_game_key"]):
+            continue
+        key = str(row["retrosheet_game_key"])
         lookup.setdefault(key, []).append(row)
     return {key: pd.DataFrame(rows) for key, rows in lookup.items()}
-
-
-def _game_lookup_key(game_date: date, first_team: str, second_team: str) -> tuple[date, str, str]:
-    left, right = sorted([first_team, second_team])
-    return game_date, left, right
 
 
 def _market_anchored_probability(
@@ -852,7 +1282,33 @@ def _priced_backtest_columns() -> list[str]:
 
 
 def _empty_odds_frame() -> pd.DataFrame:
-    return pd.DataFrame(columns=STAGED_ODDS_COLUMNS)
+    return pd.DataFrame(columns=SOURCE_ODDS_COLUMNS)
+
+
+def _preserve_identity_v1_table(conn: Any, table_name: str) -> None:
+    tables = {str(row[0]) for row in conn.execute("SHOW TABLES").fetchall()}
+    if table_name not in tables:
+        return
+    columns = {
+        str(row[0])
+        for row in conn.execute(f'DESCRIBE "{table_name}"').fetchall()
+    }
+    if "historical_odds_identity_version" in columns:
+        return
+    legacy_table = f"{table_name}_identity_v1"
+    if legacy_table in tables:
+        return
+    conn.execute(
+        f'CREATE TABLE "{legacy_table}" AS SELECT * FROM "{table_name}"'
+    )
+
+
+def _first_present(row: pd.Series, *columns: str) -> Any:
+    for column in columns:
+        value = row.get(column)
+        if not _is_missing(value):
+            return value
+    return None
 
 
 def _season_from_sbro_filename(path: Path) -> int | None:
@@ -909,6 +1365,31 @@ def _optional_int(value: Any) -> int | None:
         return None
 
 
+def _optional_text(value: Any) -> str | None:
+    if _is_missing(value):
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _numeric_equal(left: Any, right: Any) -> bool:
+    if _is_missing(left) or _is_missing(right):
+        return False
+    try:
+        return abs(float(left) - float(right)) < 1e-9
+    except (TypeError, ValueError):
+        return False
+
+
+def _is_missing(value: Any) -> bool:
+    if value is None:
+        return True
+    try:
+        return bool(pd.isna(value))
+    except (TypeError, ValueError):
+        return False
+
+
 def _none_if_nan(value: Any) -> Any:
     if value is None or pd.isna(value):
         return None
@@ -928,6 +1409,7 @@ TEAM_ID_ALIASES = {
     "ATL": "ATL",
     "BAL": "BAL",
     "BOS": "BOS",
+    "BRS": "BOS",
     "CHC": "CHN",
     "CUB": "CHN",
     "CHN": "CHN",
@@ -941,11 +1423,13 @@ TEAM_ID_ALIASES = {
     "DET": "DET",
     "HOU": "HOU",
     "KC": "KCA",
+    "KAN": "KCA",
     "KCR": "KCA",
     "KCA": "KCA",
     "LAA": "ANA",
     "LAD": "LAN",
     "LAN": "LAN",
+    "LOS": "LAN",
     "MIA": "MIA",
     "MIL": "MIL",
     "MIN": "MIN",
@@ -960,15 +1444,18 @@ TEAM_ID_ALIASES = {
     "SD": "SDN",
     "SDP": "SDN",
     "SDN": "SDN",
+    "SDG": "SDN",
     "SEA": "SEA",
     "SF": "SFN",
     "SFG": "SFN",
     "SFN": "SFN",
+    "SFO": "SFN",
     "STL": "SLN",
     "SLN": "SLN",
     "TB": "TBA",
     "TBR": "TBA",
     "TBA": "TBA",
+    "TAM": "TBA",
     "TEX": "TEX",
     "TOR": "TOR",
     "WAS": "WAS",

@@ -25,6 +25,7 @@ model-backed edge exists).
 - [Pregame context and weather](docs/pregame-context.md)
 - [Modern odds and Statcast roadmap](docs/odds-statcast-roadmap.md)
 - [Scheduled runtime operations](docs/operations-scheduler.md)
+- [Supplemental daily providers](docs/supplemental-providers.md)
 - [SharpEdge Command Center design](docs/design/sharpedge-command-center/README.md)
 
 ## Setup
@@ -37,6 +38,18 @@ cp .env.example .env
 ```
 
 Fill `.env` with only the providers you plan to use. Do not commit real keys.
+
+The permanent-free supplemental providers run in shadow mode by default. Add
+`BALLDONTLIE_API_KEY` and `API_SPORTS_API_KEY` to `.env`, then inspect the
+available endpoints without exposing credentials:
+
+```bash
+mlb-bot probe-supplemental-providers --read-only
+```
+
+SportsDataIO free-trial responses are deliberately quarantined as contract
+metadata because the provider scrambles trial values. They never enter games,
+features, predictions, recommendations, or dashboard performance totals.
 
 ## Local Services
 

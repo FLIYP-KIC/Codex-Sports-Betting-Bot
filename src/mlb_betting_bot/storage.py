@@ -517,6 +517,311 @@ class PostgresStore:
             ).fetchone()
             return int(row[0])
 
+    def upsert_provider_entity_mappings(self, records: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for record in records:
+                conn.execute(
+                    """
+                    INSERT INTO provider_entity_mappings (
+                        provider, entity_type, provider_entity_id, mlb_entity_id,
+                        canonical_name, confidence, match_status, match_reason, metadata
+                    )
+                    VALUES (
+                        %(provider)s, %(entity_type)s, %(provider_entity_id)s,
+                        %(mlb_entity_id)s, %(canonical_name)s, %(confidence)s,
+                        %(match_status)s, %(match_reason)s, %(metadata)s::jsonb
+                    )
+                    ON CONFLICT (provider, entity_type, provider_entity_id) DO UPDATE SET
+                        mlb_entity_id = EXCLUDED.mlb_entity_id,
+                        canonical_name = EXCLUDED.canonical_name,
+                        confidence = EXCLUDED.confidence,
+                        match_status = EXCLUDED.match_status,
+                        match_reason = EXCLUDED.match_reason,
+                        metadata = EXCLUDED.metadata,
+                        updated_at = now()
+                    """,
+                    {**record, "metadata": _json(record.get("metadata") or {})},
+                )
+                count += 1
+        return count
+
+    def fetch_provider_entity_mapping(
+        self,
+        *,
+        provider: str,
+        entity_type: str,
+        mlb_entity_id: str,
+    ) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT provider_entity_id, canonical_name, confidence,
+                       match_status, match_reason, metadata, updated_at
+                FROM provider_entity_mappings
+                WHERE provider = %s
+                  AND entity_type = %s
+                  AND mlb_entity_id = %s
+                ORDER BY confidence DESC, updated_at DESC
+                LIMIT 1
+                """,
+                (provider, entity_type, mlb_entity_id),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "provider_entity_id": row[0],
+            "canonical_name": row[1],
+            "confidence": row[2],
+            "match_status": row[3],
+            "match_reason": row[4],
+            "metadata": row[5] or {},
+            "updated_at": row[6].isoformat() if row[6] else None,
+        }
+
+    def fetch_provider_entity_mappings(
+        self,
+        *,
+        provider: str,
+        entity_type: str,
+    ) -> dict[str, str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT provider_entity_id, mlb_entity_id
+                FROM provider_entity_mappings
+                WHERE provider = %s
+                  AND entity_type = %s
+                  AND match_status = 'matched'
+                  AND mlb_entity_id IS NOT NULL
+                """,
+                (provider, entity_type),
+            ).fetchall()
+        return {str(row[0]): str(row[1]) for row in rows}
+
+    def insert_provider_game_observations(self, records: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for record in records:
+                row = conn.execute(
+                    """
+                    INSERT INTO provider_game_observations (
+                        provider, provider_game_id, game_date, start_time,
+                        home_team_id, away_team_id, home_team_name, away_team_name,
+                        status, home_score, away_score, mlb_game_pk, mapping_status,
+                        mapping_reason, conflict_flags, fetched_at, raw_payload_id,
+                        raw, observation_fingerprint
+                    )
+                    VALUES (
+                        %(provider)s, %(provider_game_id)s, %(game_date)s,
+                        %(start_time)s, %(home_team_id)s, %(away_team_id)s,
+                        %(home_team_name)s, %(away_team_name)s, %(status)s,
+                        %(home_score)s, %(away_score)s, %(mlb_game_pk)s,
+                        %(mapping_status)s, %(mapping_reason)s,
+                        %(conflict_flags)s::jsonb, %(fetched_at)s,
+                        %(raw_payload_id)s, %(raw)s::jsonb,
+                        %(observation_fingerprint)s
+                    )
+                    ON CONFLICT (observation_fingerprint) DO NOTHING
+                    RETURNING id
+                    """,
+                    {
+                        **record,
+                        "conflict_flags": _json(record.get("conflict_flags") or []),
+                        "raw": _json(record.get("raw") or {}),
+                    },
+                ).fetchone()
+                if row:
+                    count += 1
+        return count
+
+    def insert_supplemental_context_signals(self, records: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for record in records:
+                row = conn.execute(
+                    """
+                    INSERT INTO supplemental_context_signals (
+                        game_date, mlb_game_pk, signal_type, subject, signal_value,
+                        provider, source_url, source_class, confidence,
+                        corroboration_count, scoring_eligible, effective_at,
+                        expires_at, content_hash, metadata, fetched_at,
+                        signal_fingerprint
+                    )
+                    VALUES (
+                        %(game_date)s, %(mlb_game_pk)s, %(signal_type)s,
+                        %(subject)s, %(signal_value)s, %(provider)s,
+                        %(source_url)s, %(source_class)s, %(confidence)s,
+                        %(corroboration_count)s, %(scoring_eligible)s,
+                        %(effective_at)s, %(expires_at)s, %(content_hash)s,
+                        %(metadata)s::jsonb, %(fetched_at)s,
+                        %(signal_fingerprint)s
+                    )
+                    ON CONFLICT (signal_fingerprint) DO NOTHING
+                    RETURNING id
+                    """,
+                    {**record, "metadata": _json(record.get("metadata") or {})},
+                ).fetchone()
+                if row:
+                    count += 1
+        return count
+
+    def claim_provider_requests(
+        self,
+        *,
+        provider: str,
+        usage_date: date,
+        category: str,
+        requests: int,
+        requests_limit: int,
+        recovery_reserve: int,
+        category_limit: int,
+    ) -> dict[str, Any]:
+        if requests <= 0:
+            raise ValueError("requests must be positive")
+        with self._connect() as conn:
+            conn.execute("LOCK TABLE provider_request_usage IN SHARE ROW EXCLUSIVE MODE")
+            total = int(
+                conn.execute(
+                    """
+                    SELECT coalesce(sum(requests_used), 0)
+                    FROM provider_request_usage
+                    WHERE provider = %s AND usage_date = %s
+                    """,
+                    (provider, usage_date),
+                ).fetchone()[0]
+            )
+            current = conn.execute(
+                """
+                SELECT requests_used FROM provider_request_usage
+                WHERE provider = %s AND usage_date = %s AND category = %s
+                """,
+                (provider, usage_date, category),
+            ).fetchone()
+            category_used = int(current[0]) if current else 0
+            allowed = provider_request_allowed(
+                total_used=total,
+                category_used=category_used,
+                requested=requests,
+                requests_limit=requests_limit,
+                recovery_reserve=recovery_reserve,
+                category_limit=category_limit,
+                recovery=category == "recovery",
+            )
+            if allowed:
+                conn.execute(
+                    """
+                    INSERT INTO provider_request_usage (
+                        provider, usage_date, category, requests_used,
+                        requests_limit, recovery_reserve, last_requested_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, now())
+                    ON CONFLICT (provider, usage_date, category) DO UPDATE SET
+                        requests_used = provider_request_usage.requests_used + EXCLUDED.requests_used,
+                        requests_limit = EXCLUDED.requests_limit,
+                        recovery_reserve = EXCLUDED.recovery_reserve,
+                        last_requested_at = now()
+                    """,
+                    (
+                        provider,
+                        usage_date,
+                        category,
+                        requests,
+                        requests_limit,
+                        recovery_reserve,
+                    ),
+                )
+                total += requests
+                category_used += requests
+            return {
+                "allowed": allowed,
+                "provider": provider,
+                "category": category,
+                "requests_used": total,
+                "category_used": category_used,
+                "requests_limit": requests_limit,
+                "requests_remaining": max(0, requests_limit - total),
+                "recovery_reserve": recovery_reserve,
+            }
+
+    def fetch_provider_intake_summary(self, game_date: date) -> dict[str, Any]:
+        with self._connect() as conn:
+            observations = conn.execute(
+                """
+                SELECT provider, count(*)::int,
+                       count(*) FILTER (WHERE mapping_status = 'matched')::int,
+                       count(*) FILTER (WHERE jsonb_array_length(conflict_flags) > 0)::int,
+                       max(fetched_at)
+                FROM provider_game_observations
+                WHERE game_date = %s
+                GROUP BY provider
+                ORDER BY provider
+                """,
+                (game_date,),
+            ).fetchall()
+            signals = conn.execute(
+                """
+                SELECT count(*)::int,
+                       count(*) FILTER (WHERE scoring_eligible)::int,
+                       max(fetched_at)
+                FROM supplemental_context_signals
+                WHERE game_date = %s
+                """,
+                (game_date,),
+            ).fetchone()
+            usage = conn.execute(
+                """
+                SELECT provider, category, requests_used, requests_limit,
+                       recovery_reserve, last_requested_at
+                FROM provider_request_usage
+                WHERE usage_date = %s
+                ORDER BY provider, category
+                """,
+                (game_date,),
+            ).fetchall()
+        return {
+            "providers": [
+                {
+                    "provider": row[0],
+                    "observations": row[1],
+                    "matched": row[2],
+                    "conflicts": row[3],
+                    "fetched_at": row[4].isoformat() if row[4] else None,
+                }
+                for row in observations
+            ],
+            "signals": {
+                "total": int(signals[0] or 0),
+                "scoring_eligible": int(signals[1] or 0),
+                "fetched_at": signals[2].isoformat() if signals[2] else None,
+            },
+            "usage": [
+                {
+                    "provider": row[0],
+                    "category": row[1],
+                    "requests_used": row[2],
+                    "requests_limit": row[3],
+                    "recovery_reserve": row[4],
+                    "last_requested_at": row[5].isoformat() if row[5] else None,
+                }
+                for row in usage
+            ],
+        }
+
+    def latest_supplemental_content_hash(self, source_url: str) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT content_hash
+                FROM supplemental_context_signals
+                WHERE source_url = %s
+                ORDER BY fetched_at DESC
+                LIMIT 1
+                """,
+                (source_url,),
+            ).fetchone()
+        return str(row[0]) if row else None
+
     def insert_recommendation_card(self, card: dict[str, Any]) -> str:
         with self._connect() as conn:
             row = conn.execute(
@@ -1652,6 +1957,24 @@ class PostgresStore:
         import psycopg
 
         return psycopg.connect(self.database_url)
+
+
+def provider_request_allowed(
+    *,
+    total_used: int,
+    category_used: int,
+    requested: int,
+    requests_limit: int,
+    recovery_reserve: int,
+    category_limit: int,
+    recovery: bool = False,
+) -> bool:
+    usable_limit = requests_limit if recovery else requests_limit - recovery_reserve
+    return (
+        requested > 0
+        and total_used + requested <= usable_limit
+        and category_used + requested <= category_limit
+    )
 
 
 def _json(value: Any) -> str:

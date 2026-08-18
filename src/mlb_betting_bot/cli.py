@@ -84,12 +84,18 @@ from mlb_betting_bot.paper import (
 )
 from mlb_betting_bot.polymarket import attach_polymarket_references_to_card, ingest_polymarket_mlb
 from mlb_betting_bot.pregame_context import refresh_pregame_context
+from mlb_betting_bot.provider_intake import (
+    apply_provider_diagnostics_to_card,
+    capability_probe,
+    collect_provider_intake,
+)
 from mlb_betting_bot.runline import build_runline_backtest_diagnostics
 from mlb_betting_bot.scoring import score_daily_card_with_odds
 from mlb_betting_bot.slate_performance import build_slate_performance_report
 from mlb_betting_bot.storage import PostgresStore
 from mlb_betting_bot.statcast_features import materialize_statcast_cache
 from mlb_betting_bot.supabase_log import build_log_record
+from mlb_betting_bot.supplemental_context import collect_supplemental_context
 from mlb_betting_bot.telegram import format_card_for_telegram
 from mlb_betting_bot.telegram_delivery import deliver_telegram_message
 from mlb_betting_bot.tightening import (
@@ -1343,6 +1349,26 @@ def audit_source_health(
     typer.echo(json.dumps({"write": write, "inserted": inserted, "checks": checks}, indent=2, default=str))
 
 
+@app.command("probe-supplemental-providers")
+def probe_supplemental_providers(
+    record: bool = typer.Option(False, "--record/--read-only"),
+) -> None:
+    """Probe configured free-tier capabilities without exposing credentials."""
+    settings = load_settings()
+    store = _store()
+    result = capability_probe(settings, store=store)
+    if record:
+        for provider, payload in result.items():
+            store.insert_source_health_run(
+                source=provider,
+                category="capability_probe",
+                status=str(payload.get("status") or "unknown"),
+                metrics={key: value for key, value in payload.items() if key != "error"},
+                error=payload.get("error"),
+            )
+    typer.echo(json.dumps({"recorded": record, "providers": result}, indent=2, default=str))
+
+
 @app.command("run-daily")
 def run_daily(
     card_date: str = typer.Option(...),
@@ -1355,6 +1381,7 @@ def run_daily(
     use_polymarket: bool = typer.Option(True, "--use-polymarket/--no-polymarket"),
     refresh_context: bool = typer.Option(True, "--refresh-context/--no-refresh-context"),
     telegram_notification_key: str | None = typer.Option(None, hidden=True),
+    provider_stage: str = typer.Option("morning", hidden=True),
 ) -> None:
     """Run the local daily analysis pipeline and write the card to the dashboard database."""
     settings = load_settings()
@@ -1381,6 +1408,7 @@ def run_daily(
         "use_polymarket": use_polymarket,
         "refresh_context": refresh_context,
         "telegram_notification_key": telegram_notification_key,
+        "provider_stage": provider_stage,
     }
 
     result: dict[str, object] = {}
@@ -1396,6 +1424,26 @@ def run_daily(
             }
     if ingest_start and ingest_end:
         result["ingest"] = ingest_mlb_schedule(store, ingest_start, ingest_end)
+
+    canonical_games = store.fetch_games(card_day, card_day)
+    provider_intake = collect_provider_intake(
+        settings=settings,
+        store=store,
+        card_date=card_day,
+        canonical_games=canonical_games,
+        stage=provider_stage,
+        as_of=timestamp,
+    )
+    supplemental_context = collect_supplemental_context(
+        settings=settings,
+        store=store,
+        card_date=card_day,
+        as_of=timestamp,
+    )
+    provider_intake["canonical_refresh"] = result.get("pregame_refresh") or {}
+    provider_intake["supplemental_context"] = supplemental_context
+    result["provider_intake"] = provider_intake
+    result["supplemental_context"] = supplemental_context
 
     odds_events: list[dict] | None = None
     if use_odds:
@@ -1432,6 +1480,11 @@ def run_daily(
         }
     card = apply_paper_gate_to_card(card, policy=_active_ev_policy(store))
     card = _apply_model_tightening(card, store, card_day)
+    card = apply_provider_diagnostics_to_card(
+        card,
+        provider_intake,
+        shadow_mode=settings.supplemental_provider_shadow_mode,
+    )
     if refresh_failed:
         card = force_non_actionable_for_operational_failure(
             card,
@@ -1679,6 +1732,7 @@ class _CliSchedulerOperations:
             use_polymarket=True,
             refresh_context=True,
             telegram_notification_key=notification_key,
+            provider_stage=stage,
         )
         return {
             "stage": stage,
@@ -2507,6 +2561,13 @@ def _source_health_checks(store: PostgresStore, *, max_age_minutes: int) -> list
             UNION ALL
             SELECT 'polymarket_us', 'prediction_market', max(fetched_at), count(*)::int
             FROM polymarket_price_snapshots
+            UNION ALL
+            SELECT provider, 'supplemental_game_data', max(fetched_at), count(*)::int
+            FROM provider_game_observations
+            GROUP BY provider
+            UNION ALL
+            SELECT 'supplemental_crawlers', 'supplemental_context', max(fetched_at), count(*)::int
+            FROM supplemental_context_signals
             """
         ).fetchall()
     now = datetime.now().astimezone()

@@ -13,6 +13,115 @@ MODEL_VERSION = "0.1.0"
 
 
 @dataclass(frozen=True)
+class RunLineProjection:
+    """Coherent full-game standard-run-line probabilities.
+
+    The three probabilities describe mutually exclusive final-margin buckets.
+    Keeping that distribution intact prevents separately trained home and away
+    cover probabilities from disagreeing with one another.
+    """
+
+    away_2_plus_probability: float
+    one_run_probability: float
+    home_2_plus_probability: float
+    component_weights: dict[str, float]
+    calibration_method: str
+    model_version: str
+    as_of: str
+    base_away_2_plus_probability: float | None = None
+    base_one_run_probability: float | None = None
+    base_home_2_plus_probability: float | None = None
+
+    def __post_init__(self) -> None:
+        probabilities = self.probabilities
+        if any(not math.isfinite(value) or value < 0 or value > 1 for value in probabilities):
+            raise ValueError("Run-line probabilities must be finite and within [0, 1]")
+        if not math.isclose(sum(probabilities), 1.0, abs_tol=1e-6):
+            raise ValueError("Run-line probabilities must sum to one")
+        base_values = (
+            self.base_away_2_plus_probability,
+            self.base_one_run_probability,
+            self.base_home_2_plus_probability,
+        )
+        if any(value is not None for value in base_values):
+            if any(value is None for value in base_values):
+                raise ValueError("Run-line base probabilities must be supplied together")
+            base_probabilities = tuple(float(value) for value in base_values if value is not None)
+            if any(
+                not math.isfinite(value) or value < 0 or value > 1
+                for value in base_probabilities
+            ):
+                raise ValueError("Run-line base probabilities must be finite and within [0, 1]")
+            if not math.isclose(sum(base_probabilities), 1.0, abs_tol=1e-6):
+                raise ValueError("Run-line base probabilities must sum to one")
+        weights = list(self.component_weights.values())
+        if weights and (
+            any(not math.isfinite(value) or value < 0 or value > 1 for value in weights)
+            or not math.isclose(sum(weights), 1.0, abs_tol=1e-6)
+        ):
+            raise ValueError("Run-line component weights must be nonnegative and sum to one")
+
+    @property
+    def probabilities(self) -> tuple[float, float, float]:
+        return (
+            float(self.away_2_plus_probability),
+            float(self.one_run_probability),
+            float(self.home_2_plus_probability),
+        )
+
+    @property
+    def base_probabilities(self) -> tuple[float, float, float]:
+        """Return the pre-calibration distribution, or calibrated values for old payloads."""
+        if self.base_away_2_plus_probability is None:
+            return self.probabilities
+        return (
+            float(self.base_away_2_plus_probability),
+            float(self.base_one_run_probability),
+            float(self.base_home_2_plus_probability),
+        )
+
+    def cover_probability(self, *, side: str, line: float) -> float:
+        return self._cover_probability(self.probabilities, side=side, line=line)
+
+    def base_cover_probability(self, *, side: str, line: float) -> float:
+        return self._cover_probability(self.base_probabilities, side=side, line=line)
+
+    @staticmethod
+    def _cover_probability(
+        probabilities: tuple[float, float, float],
+        *,
+        side: str,
+        line: float,
+    ) -> float:
+        normalized_side = side.strip().lower()
+        if normalized_side not in {"home", "away"}:
+            raise ValueError("Run-line side must be 'home' or 'away'")
+        if not math.isclose(abs(float(line)), 1.5, abs_tol=1e-9):
+            raise ValueError("Only standard +/-1.5 full-game run lines are supported")
+        if normalized_side == "home" and line < 0:
+            return probabilities[2]
+        if normalized_side == "away" and line < 0:
+            return probabilities[0]
+        if normalized_side == "home":
+            return 1.0 - probabilities[0]
+        return 1.0 - probabilities[2]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "away_2_plus_probability": self.away_2_plus_probability,
+            "one_run_probability": self.one_run_probability,
+            "home_2_plus_probability": self.home_2_plus_probability,
+            "base_away_2_plus_probability": self.base_probabilities[0],
+            "base_one_run_probability": self.base_probabilities[1],
+            "base_home_2_plus_probability": self.base_probabilities[2],
+            "component_weights": dict(self.component_weights),
+            "calibration_method": self.calibration_method,
+            "model_version": self.model_version,
+            "as_of": self.as_of,
+        }
+
+
+@dataclass(frozen=True)
 class GamePrediction:
     mlb_game_pk: int
     home_team: str
@@ -23,9 +132,10 @@ class GamePrediction:
     total_lean: str
     as_of: str
     total_runs_dispersion: float = 0.13
+    runline_projection: RunLineProjection | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "mlb_game_pk": self.mlb_game_pk,
             "home_team": self.home_team,
             "away_team": self.away_team,
@@ -36,6 +146,9 @@ class GamePrediction:
             "as_of": self.as_of,
             "total_runs_dispersion": self.total_runs_dispersion,
         }
+        if self.runline_projection is not None:
+            payload["runline_projection"] = self.runline_projection.as_dict()
+        return payload
 
 
 class BaselineMoneylineTotalsModel:

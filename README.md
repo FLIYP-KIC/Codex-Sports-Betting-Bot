@@ -149,6 +149,7 @@ mlb-bot ingest-historical-range sbro_mlb_odds_archive \
   --record-db
 mlb-bot build-historical-odds --start-season 2016 --end-season 2025
 mlb-bot historical-odds-backtest
+mlb-bot train-runline-model
 ```
 
 `train-mart-model` writes `model.joblib`, `metrics.json`, and `predictions.csv`
@@ -159,12 +160,19 @@ artifact is available.
 
 `historical-odds-backtest` writes `mart_mlb_priced_backtest` in DuckDB and saves
 `summary.json` plus `priced_bets.csv` under
-`data/artifacts/backtests/historical_odds_closing_line/`. The latest
-free-source closing-price benchmark covered 2017-2021 with model `0.2.0`:
-18,220 simulated recommendations, 46.57% hit rate, -505.48 units, and -2.77%
-ROI at the default threshold. Retrospective sensitivity shows much stricter
-filters did better: EV >= 40% returned +2.27% ROI and EV >= 50% returned +9.47%
-ROI. Run-line odds are ingested but not simulated yet.
+`data/artifacts/backtests/historical_odds_closing_line/`. The identity-v2
+free-source closing-price benchmark covers 2016-2021. At the default 3% edge,
+the current moneyline/totals walk-forward produced 4,387 simulated selections,
+`+52.65` units, and `+1.20%` ROI. Treat threshold sensitivity as diagnostic,
+not a selection rule: the highest-EV buckets have small samples.
+
+Rebuild historical odds before training the separate full-game standard
+run-line artifact: training fails closed unless the persisted event mappings and
+audit are identity version 2. The current priced run-line shadow benchmark is
+negative (`-3.55%` ROI across 3,633 selected sides at the default edge, with a
+95% game-date bootstrap interval of `-6.82%` to `-0.38%`). It therefore remains
+watchlist-only with zero stakes despite passing predictive-quality checks. See
+[the full run-line model design](docs/full-game-runline-model.md).
 
 Tighten daily cards with the active paper-gate policy and source freshness
 snapshots:

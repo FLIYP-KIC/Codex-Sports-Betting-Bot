@@ -58,6 +58,7 @@ export type DashboardData = {
   telegramMessages: Array<Record<string, unknown>>;
   polymarket: PolymarketCoverage;
   closingLineCoverage: ClosingLineCoverage;
+  runlinePromotion: RunlinePromotionGate;
 };
 
 export type EvPolicyRow = {
@@ -285,6 +286,37 @@ export type ClosingLineCoverage = {
   actualWithClosing: number;
 };
 
+export type RunlinePromotionCheck = {
+  key: "slates" | "candidates" | "closing" | "identity" | "quota" | "calibration" | "clv";
+  label: string;
+  passed: boolean;
+  current: string;
+  required: string;
+  detail: string;
+};
+
+export type RunlinePromotionGate = {
+  evaluatedAt: string | null;
+  mode: "shadow_watchlist";
+  overallPassed: boolean;
+  completedShadowSlates: number;
+  pricedCandidates: number;
+  exactClosingCandidates: number;
+  exactClosingCoveragePct: number | null;
+  identityMappingFailures: number;
+  ambiguousMappingFailures: number;
+  doubleheaderMappingFailures: number;
+  quotaOverruns: number;
+  calibrationStable: boolean;
+  calibrationEvidenceSamples: number;
+  calibrationEvidenceAt: string | null;
+  calibrationEcePp: number | null;
+  calibrationMaxClassGapPp: number | null;
+  noVigClvSamples: number;
+  meanSelectedTeamNoVigClvPp: number | null;
+  checks: RunlinePromotionCheck[];
+};
+
 export type PolymarketLinkRow = {
   market_id: string;
   side_id: string;
@@ -356,7 +388,11 @@ export async function getDashboardData(windowKey: WindowKey = "3d"): Promise<Das
         count(*) FILTER (WHERE result = 'push')::int AS pushes,
         count(*) FILTER (WHERE result = 'void')::int AS voids,
         count(*) FILTER (
-          WHERE closing_odds IS NULL OR (market = 'total' AND closing_line IS NULL)
+          WHERE closing_odds IS NULL
+             OR (
+               lower(market) IN ('total', 'totals', 'runline', 'run_line', 'spread', 'spreads')
+               AND closing_line IS NULL
+             )
         )::int AS pending_closing_lines,
         COALESCE(sum(profit_units) FILTER (WHERE result IN ('win', 'loss', 'push')), 0)::float AS net_units,
         COALESCE(sum(stake_units) FILTER (WHERE result IN ('win', 'loss', 'push')), 0)::float AS staked_units,
@@ -383,7 +419,8 @@ export async function getDashboardData(windowKey: WindowKey = "3d"): Promise<Das
       polymarketCoverage,
       evPolicy,
       dataHealth,
-      closingLineCoverage
+      closingLineCoverage,
+      runlinePromotion
     ] = await Promise.all([
       db.query(
         "SELECT id, card_date, as_of, status, summary, card, created_at FROM recommendation_cards ORDER BY card_date DESC, as_of DESC LIMIT 1"
@@ -481,18 +518,31 @@ export async function getDashboardData(windowKey: WindowKey = "3d"): Promise<Das
         LIMIT 1
       `),
       db.query(`
-        SELECT source, category, status, freshness_minutes, metrics, error, checked_at
+        SELECT DISTINCT ON (source, category)
+               source, category, status, freshness_minutes, metrics, error, checked_at
         FROM source_health_runs
-        ORDER BY checked_at DESC
-        LIMIT 12
+        ORDER BY source, category, checked_at DESC
       `),
       db.query(`
         SELECT
           (SELECT count(*)::int FROM paper_bets) AS paper_total,
-          (SELECT count(*)::int FROM paper_bets WHERE closing_odds IS NOT NULL) AS paper_with_closing,
+          (SELECT count(*)::int
+             FROM paper_bets
+            WHERE closing_odds IS NOT NULL
+              AND (
+                lower(market) NOT IN ('total', 'totals', 'runline', 'run_line', 'spread', 'spreads')
+                OR closing_line IS NOT NULL
+              )) AS paper_with_closing,
           (SELECT count(*)::int FROM actual_bets) AS actual_total,
-          (SELECT count(*)::int FROM actual_bets WHERE closing_odds IS NOT NULL) AS actual_with_closing
-      `)
+          (SELECT count(*)::int
+             FROM actual_bets
+            WHERE closing_odds IS NOT NULL
+              AND (
+                lower(market) NOT IN ('total', 'totals', 'runline', 'run_line', 'spread', 'spreads')
+                OR closing_line IS NOT NULL
+              )) AS actual_with_closing
+      `),
+      db.query(RUNLINE_PROMOTION_SQL)
     ]);
 
     const counts = countResult.rows[0] ?? {};
@@ -531,7 +581,8 @@ export async function getDashboardData(windowKey: WindowKey = "3d"): Promise<Das
       automationRuns: automationRuns.rows,
       telegramMessages: telegramMessages.rows,
       polymarket: buildPolymarketCoverage(polymarketCoverage.rows),
-      closingLineCoverage: toClosingLineCoverage(closingLineCoverage.rows[0] ?? {})
+      closingLineCoverage: toClosingLineCoverage(closingLineCoverage.rows[0] ?? {}),
+      runlinePromotion: toRunlinePromotionGate(runlinePromotion.rows[0] ?? {})
     };
   } catch (error) {
     return emptyData("error", windowKey, formatDatabaseError(error));
@@ -820,6 +871,385 @@ const POLYMARKET_COVERAGE_FOR_DATE_SQL = `
   LIMIT 250
 `;
 
+const RUNLINE_PROMOTION_SQL = `
+  WITH latest_cards AS (
+    SELECT DISTINCT ON (card_date) card_date, card
+    FROM recommendation_cards
+    WHERE card_date >= DATE '2026-01-01'
+      AND card_date < DATE '2027-01-01'
+      AND card_date <= (timezone('America/Puerto_Rico', now()))::date
+    ORDER BY card_date, as_of DESC
+  ),
+  shadow_card_dates AS (
+    SELECT card_date
+    FROM latest_cards
+    WHERE lower(coalesce(card #>> '{runline_model,status}', '')) = 'active'
+      AND lower(coalesce(card #>> '{runline_model,model_enabled}', 'false')) = 'true'
+  ),
+  completed_game_dates AS (
+    SELECT game_date
+    FROM games
+    WHERE game_date >= DATE '2026-01-01'
+      AND game_date < DATE '2027-01-01'
+    GROUP BY game_date
+    HAVING count(*) > 0
+       AND bool_and(
+         lower(status) LIKE '%final%'
+         OR lower(status) LIKE '%game over%'
+         OR lower(status) LIKE '%completed early%'
+         OR lower(status) LIKE '%postpon%'
+         OR lower(status) LIKE '%cancel%'
+       )
+  ),
+  completed_shadow_slates AS (
+    SELECT count(*)::int AS completed_shadow_slates
+    FROM shadow_card_dates cards
+    JOIN completed_game_dates games ON games.game_date = cards.card_date
+  ),
+  runline_candidates AS (
+    SELECT
+      bets.*,
+      CASE
+        WHEN jsonb_typeof(recommendation->'selected_book_no_vig_probability') = 'number'
+          THEN (recommendation->>'selected_book_no_vig_probability')::double precision
+        ELSE NULL
+      END AS entry_no_vig_probability
+    FROM paper_bets bets
+    WHERE game_date >= DATE '2026-01-01'
+      AND game_date < DATE '2027-01-01'
+      AND lower(market) IN ('runline', 'run_line', 'spread', 'spreads')
+      AND line IS NOT NULL
+      AND abs(abs(line) - 1.5) < 0.000000001
+      AND lower(coalesce(recommendation->>'shadow_mode', 'false')) = 'true'
+  ),
+  candidate_summary AS (
+    SELECT
+      count(*)::int AS priced_candidates,
+      count(*) FILTER (
+        WHERE closing_odds IS NOT NULL
+          AND closing_line IS NOT NULL
+          AND abs(closing_line - line) < 0.000000001
+      )::int AS exact_closing_candidates
+    FROM runline_candidates
+  ),
+  doubleheader_matchups AS (
+    SELECT
+      game_date,
+      regexp_replace(lower(home_team_name), '[^a-z0-9]', '', 'g') AS home_key,
+      regexp_replace(lower(away_team_name), '[^a-z0-9]', '', 'g') AS away_key
+    FROM games
+    WHERE game_date >= DATE '2026-01-01'
+      AND game_date < DATE '2027-01-01'
+    GROUP BY game_date, home_key, away_key
+    HAVING count(DISTINCT mlb_game_pk) > 1
+  ),
+  latest_odds_events AS (
+    SELECT DISTINCT ON (snapshots.provider, snapshots.provider_event_id, snapshots.game_date)
+      snapshots.provider,
+      snapshots.provider_event_id,
+      snapshots.game_date,
+      snapshots.home_team,
+      snapshots.away_team,
+      lower(coalesce(snapshots.mapping_status, 'unmapped')) AS mapping_status
+    FROM odds_snapshots snapshots
+    JOIN shadow_card_dates cards ON cards.card_date = snapshots.game_date
+    WHERE lower(snapshots.market) IN ('runline', 'run_line', 'spread', 'spreads')
+    ORDER BY snapshots.provider, snapshots.provider_event_id, snapshots.game_date,
+             coalesce(snapshots.provider_snapshot_at, snapshots.fetched_at) DESC,
+             snapshots.id DESC
+  ),
+  latest_provider_events AS (
+    SELECT DISTINCT ON (observations.provider, observations.provider_game_id, observations.game_date)
+      observations.provider,
+      observations.provider_game_id AS provider_event_id,
+      observations.game_date,
+      observations.home_team_name AS home_team,
+      observations.away_team_name AS away_team,
+      lower(coalesce(observations.mapping_status, 'unmatched')) AS mapping_status
+    FROM provider_game_observations observations
+    JOIN shadow_card_dates cards ON cards.card_date = observations.game_date
+    ORDER BY observations.provider, observations.provider_game_id, observations.game_date,
+             observations.fetched_at DESC,
+             observations.id DESC
+  ),
+  observed_provider_events AS (
+    SELECT * FROM latest_odds_events
+    UNION ALL
+    SELECT * FROM latest_provider_events
+  ),
+  identity_failure_events AS (
+    SELECT
+      events.provider,
+      events.provider_event_id,
+      events.game_date,
+      bool_or(events.mapping_status = 'ambiguous') AS ambiguous,
+      bool_or(
+        events.mapping_status <> 'matched'
+        AND doubleheaders.game_date IS NOT NULL
+      ) AS doubleheader_failure
+    FROM observed_provider_events events
+    LEFT JOIN doubleheader_matchups doubleheaders
+      ON doubleheaders.game_date = events.game_date
+     AND doubleheaders.home_key = regexp_replace(lower(coalesce(events.home_team, '')), '[^a-z0-9]', '', 'g')
+     AND doubleheaders.away_key = regexp_replace(lower(coalesce(events.away_team, '')), '[^a-z0-9]', '', 'g')
+    WHERE events.mapping_status = 'ambiguous'
+       OR (events.mapping_status <> 'matched' AND doubleheaders.game_date IS NOT NULL)
+    GROUP BY events.provider, events.provider_event_id, events.game_date
+  ),
+  identity_summary AS (
+    SELECT
+      count(*)::int AS identity_mapping_failures,
+      count(*) FILTER (WHERE ambiguous)::int AS ambiguous_mapping_failures,
+      count(*) FILTER (WHERE doubleheader_failure)::int AS doubleheader_mapping_failures
+    FROM identity_failure_events
+  ),
+  provider_day_usage AS (
+    SELECT
+      usage.provider,
+      usage.usage_date,
+      sum(usage.requests_used)::int AS total_used,
+      sum(usage.requests_used) FILTER (WHERE lower(usage.category) <> 'recovery')::int AS non_recovery_used,
+      max(usage.requests_limit)::int AS requests_limit,
+      max(usage.recovery_reserve)::int AS recovery_reserve
+    FROM provider_request_usage usage
+    JOIN shadow_card_dates cards ON cards.card_date = usage.usage_date
+    GROUP BY usage.provider, usage.usage_date
+  ),
+  quota_summary AS (
+    SELECT count(*) FILTER (
+      WHERE total_used > requests_limit
+         OR coalesce(non_recovery_used, 0) > greatest(0, requests_limit - recovery_reserve)
+    )::int AS quota_overruns
+    FROM provider_day_usage
+  ),
+  closing_pair_candidates AS (
+    SELECT
+      candidates.id,
+      candidates.entry_no_vig_probability,
+      CASE
+        WHEN selected.odds < 0 THEN abs(selected.odds)::double precision / (abs(selected.odds) + 100.0)
+        ELSE 100.0 / (selected.odds + 100.0)
+      END AS selected_implied_probability,
+      CASE
+        WHEN counterpart.odds < 0 THEN abs(counterpart.odds)::double precision / (abs(counterpart.odds) + 100.0)
+        ELSE 100.0 / (counterpart.odds + 100.0)
+      END AS counterpart_implied_probability,
+      row_number() OVER (
+        PARTITION BY candidates.id
+        ORDER BY selected.fetched_at DESC, selected.id DESC, counterpart.id DESC
+      ) AS evidence_rank
+    FROM runline_candidates candidates
+    JOIN odds_snapshots selected
+      ON selected.mlb_game_pk = candidates.mlb_game_pk
+     AND lower(selected.market) IN ('runline', 'run_line', 'spread', 'spreads')
+     AND lower(coalesce(selected.mapping_status, '')) = 'matched'
+     AND lower(coalesce(selected.snapshot_role, '')) IN ('closing', 't_minus_5')
+     AND selected.line IS NOT NULL
+     AND abs(selected.line - candidates.line) < 0.000000001
+     AND selected.odds = candidates.closing_odds
+     AND regexp_replace(lower(selected.selection), '[^a-z0-9]', '', 'g') =
+         regexp_replace(lower(candidates.selection), '[^a-z0-9]', '', 'g')
+     AND candidates.closed_at IS NOT NULL
+     AND abs(extract(epoch FROM (selected.fetched_at - candidates.closed_at))) <= 5
+     AND candidates.closing_book IS NOT NULL
+     AND (
+       regexp_replace(lower(coalesce(selected.book, '')), '[^a-z0-9]', '', 'g') =
+         regexp_replace(lower(candidates.closing_book), '[^a-z0-9]', '', 'g')
+       OR regexp_replace(lower(coalesce(selected.book_key, '')), '[^a-z0-9]', '', 'g') =
+         regexp_replace(lower(candidates.closing_book), '[^a-z0-9]', '', 'g')
+     )
+    JOIN odds_snapshots counterpart
+      ON counterpart.provider = selected.provider
+     AND counterpart.provider_event_id = selected.provider_event_id
+     AND counterpart.mlb_game_pk = selected.mlb_game_pk
+     AND coalesce(counterpart.book_key, counterpart.book, '') = coalesce(selected.book_key, selected.book, '')
+     AND lower(counterpart.market) = lower(selected.market)
+     AND lower(coalesce(counterpart.mapping_status, '')) = 'matched'
+     AND lower(coalesce(counterpart.snapshot_role, '')) = lower(coalesce(selected.snapshot_role, ''))
+     AND counterpart.fetched_at = selected.fetched_at
+     AND counterpart.line IS NOT NULL
+     AND abs(counterpart.line + selected.line) < 0.000000001
+     AND regexp_replace(lower(counterpart.selection), '[^a-z0-9]', '', 'g') <>
+         regexp_replace(lower(selected.selection), '[^a-z0-9]', '', 'g')
+    WHERE candidates.closing_odds IS NOT NULL
+      AND candidates.closing_line IS NOT NULL
+      AND abs(candidates.closing_line - candidates.line) < 0.000000001
+      AND candidates.entry_no_vig_probability > 0
+      AND candidates.entry_no_vig_probability < 1
+      AND selected.odds <> 0
+      AND counterpart.odds <> 0
+  ),
+  no_vig_clv_summary AS (
+    SELECT
+      count(*)::int AS no_vig_clv_samples,
+      avg(
+        (
+          selected_implied_probability /
+          (selected_implied_probability + counterpart_implied_probability)
+          - entry_no_vig_probability
+        ) * 100.0
+      )::float AS mean_selected_team_no_vig_clv_pp
+    FROM closing_pair_candidates
+    WHERE evidence_rank = 1
+  ),
+  ranked_runline_predictions AS (
+    SELECT
+      predictions.mlb_game_pk,
+      predictions.selection,
+      predictions.probability,
+      predictions.as_of,
+      games.home_score,
+      games.away_score,
+      row_number() OVER (
+        PARTITION BY predictions.mlb_game_pk, predictions.selection
+        ORDER BY predictions.as_of DESC, predictions.id DESC
+      ) AS prediction_rank
+    FROM predictions
+    JOIN model_runs ON model_runs.id = predictions.model_run_id
+    JOIN games ON games.mlb_game_pk = predictions.mlb_game_pk
+    WHERE model_runs.target = 'full_game_runline_standard_1_5'
+      AND lower(predictions.market) = 'runline'
+      AND predictions.selection IN ('AWAY_2_PLUS', 'ONE_RUN_GAME', 'HOME_2_PLUS')
+      AND predictions.probability IS NOT NULL
+      AND predictions.probability >= 0
+      AND predictions.probability <= 1
+      AND games.game_date >= DATE '2026-01-01'
+      AND games.game_date < DATE '2027-01-01'
+      AND games.home_score IS NOT NULL
+      AND games.away_score IS NOT NULL
+      AND games.home_score <> games.away_score
+      AND (
+        games.start_time IS NULL
+        OR predictions.as_of < games.start_time
+      )
+  ),
+  prospective_prediction_games AS (
+    SELECT
+      mlb_game_pk,
+      max(home_score)::int AS home_score,
+      max(away_score)::int AS away_score,
+      max(as_of) AS evidence_at,
+      max(probability) FILTER (WHERE selection = 'AWAY_2_PLUS') AS away_2_plus_probability,
+      max(probability) FILTER (WHERE selection = 'ONE_RUN_GAME') AS one_run_probability,
+      max(probability) FILTER (WHERE selection = 'HOME_2_PLUS') AS home_2_plus_probability
+    FROM ranked_runline_predictions
+    WHERE prediction_rank = 1
+    GROUP BY mlb_game_pk
+    HAVING count(*) = 3
+       AND abs(sum(probability) - 1.0) < 0.000001
+  ),
+  prospective_calibration_long AS (
+    SELECT
+      mlb_game_pk,
+      'AWAY_2_PLUS'::text AS class_name,
+      away_2_plus_probability AS probability,
+      (away_score - home_score >= 2)::int AS outcome
+    FROM prospective_prediction_games
+    UNION ALL
+    SELECT
+      mlb_game_pk,
+      'ONE_RUN_GAME'::text,
+      one_run_probability,
+      (abs(home_score - away_score) = 1)::int
+    FROM prospective_prediction_games
+    UNION ALL
+    SELECT
+      mlb_game_pk,
+      'HOME_2_PLUS'::text,
+      home_2_plus_probability,
+      (home_score - away_score >= 2)::int
+    FROM prospective_prediction_games
+  ),
+  prospective_class_calibration_by_class AS (
+    SELECT class_name, abs(avg(probability) - avg(outcome)) AS class_gap
+    FROM prospective_calibration_long
+    GROUP BY class_name
+  ),
+  prospective_class_calibration AS (
+    SELECT max(class_gap) AS max_class_gap
+    FROM prospective_class_calibration_by_class
+  ),
+  prospective_confidence_rows AS (
+    SELECT
+      mlb_game_pk,
+      greatest(
+        away_2_plus_probability,
+        one_run_probability,
+        home_2_plus_probability
+      ) AS confidence,
+      CASE
+        WHEN away_2_plus_probability = greatest(
+          away_2_plus_probability,
+          one_run_probability,
+          home_2_plus_probability
+        ) THEN (away_score - home_score >= 2)::int
+        WHEN one_run_probability = greatest(
+          away_2_plus_probability,
+          one_run_probability,
+          home_2_plus_probability
+        ) THEN (abs(home_score - away_score) = 1)::int
+        ELSE (home_score - away_score >= 2)::int
+      END AS correct
+    FROM prospective_prediction_games
+  ),
+  prospective_confidence_bins AS (
+    SELECT
+      floor(least(confidence, 0.999999) * 10)::int AS confidence_bin,
+      count(*)::int AS samples,
+      avg(confidence) AS mean_confidence,
+      avg(correct) AS mean_accuracy
+    FROM prospective_confidence_rows
+    GROUP BY confidence_bin
+  ),
+  prospective_ece AS (
+    SELECT
+      CASE
+        WHEN sum(samples) > 0
+          THEN sum(samples * abs(mean_accuracy - mean_confidence)) / sum(samples)
+        ELSE NULL
+      END AS ece
+    FROM prospective_confidence_bins
+  ),
+  prospective_calibration_summary AS (
+    SELECT
+      count(*)::int AS evidence_samples,
+      max(evidence_at) AS evidence_at,
+      ece.ece,
+      class_calibration.max_class_gap,
+      (
+        count(*) >= 100
+        AND ece.ece <= 0.05
+        AND class_calibration.max_class_gap <= 0.05
+      ) AS stable
+    FROM prospective_prediction_games
+    CROSS JOIN prospective_ece ece
+    CROSS JOIN prospective_class_calibration class_calibration
+    GROUP BY ece.ece, class_calibration.max_class_gap
+  )
+  SELECT
+    now() AS evaluated_at,
+    coalesce(slates.completed_shadow_slates, 0)::int AS completed_shadow_slates,
+    coalesce(candidates.priced_candidates, 0)::int AS priced_candidates,
+    coalesce(candidates.exact_closing_candidates, 0)::int AS exact_closing_candidates,
+    coalesce(identity.identity_mapping_failures, 0)::int AS identity_mapping_failures,
+    coalesce(identity.ambiguous_mapping_failures, 0)::int AS ambiguous_mapping_failures,
+    coalesce(identity.doubleheader_mapping_failures, 0)::int AS doubleheader_mapping_failures,
+    coalesce(quota.quota_overruns, 0)::int AS quota_overruns,
+    coalesce(clv.no_vig_clv_samples, 0)::int AS no_vig_clv_samples,
+    clv.mean_selected_team_no_vig_clv_pp,
+    coalesce(calibration.stable, false) AS calibration_stable,
+    coalesce(calibration.evidence_samples, 0)::int AS calibration_evidence_samples,
+    calibration.evidence_at AS calibration_evidence_at,
+    calibration.ece AS calibration_ece,
+    calibration.max_class_gap AS calibration_max_class_gap
+  FROM completed_shadow_slates slates
+  CROSS JOIN candidate_summary candidates
+  CROSS JOIN identity_summary identity
+  CROSS JOIN quota_summary quota
+  CROSS JOIN no_vig_clv_summary clv
+  LEFT JOIN prospective_calibration_summary calibration ON true
+`;
+
 function buildWindowFilter(windowKey: WindowKey) {
   return buildDateWindowFilter(windowKey, "game_date");
 }
@@ -879,7 +1309,8 @@ function emptyData(
     automationRuns: [],
     telegramMessages: [],
     polymarket: emptyPolymarketCoverage(),
-    closingLineCoverage: emptyClosingLineCoverage()
+    closingLineCoverage: emptyClosingLineCoverage(),
+    runlinePromotion: emptyRunlinePromotionGate()
   };
 }
 
@@ -971,7 +1402,9 @@ function buildPerformanceData(
       losses,
       pushes,
       voids: rows.filter((row) => row.result === "void").length,
-      pendingClosingLines: rows.filter((row) => row.closing_odds === null || (row.market === "total" && row.closing_line === null)).length,
+      pendingClosingLines: rows.filter((row) =>
+        row.closing_odds === null || (marketRequiresClosingLine(row.market) && row.closing_line === null)
+      ).length,
       netUnits,
       stakedUnits,
       roiPct: stakedUnits ? (netUnits / stakedUnits) * 100 : 0,
@@ -1135,6 +1568,9 @@ function settleSlateCandidate(candidate: Record<string, unknown>, game: GameRow 
   if (market === "total") {
     return settleSlateTotal(candidate, game.home_score + game.away_score);
   }
+  if (["runline", "run_line", "spread", "spreads"].includes(market)) {
+    return settleSlateRunline(candidate, game);
+  }
   return "void";
 }
 
@@ -1168,6 +1604,33 @@ function settleSlateTotal(candidate: Record<string, unknown>, actualTotal: numbe
     return "push";
   }
   return "void";
+}
+
+function settleSlateRunline(candidate: Record<string, unknown>, game: GameRow) {
+  const line = nullableNumber(candidate.line);
+  if (line === null || Math.abs(line) !== 1.5) {
+    return "void";
+  }
+  const selected = normalizeTeam(String(candidate.selection ?? candidate.display_line ?? ""));
+  const rawSide = String(candidate.side ?? "").toLowerCase();
+  const home = normalizeTeam(game.home_team_name || String(candidate.home_team ?? ""));
+  const away = normalizeTeam(game.away_team_name || String(candidate.away_team ?? ""));
+  const side = rawSide === "home" || rawSide === "away"
+    ? rawSide
+    : selected === home
+      ? "home"
+      : selected === away
+        ? "away"
+        : null;
+  if (side === null) {
+    return "void";
+  }
+  const selectedScore = side === "home" ? Number(game.home_score) : Number(game.away_score);
+  const opponentScore = side === "home" ? Number(game.away_score) : Number(game.home_score);
+  const adjusted = selectedScore + line;
+  if (adjusted > opponentScore) return "win";
+  if (adjusted < opponentScore) return "loss";
+  return "push";
 }
 
 function slateSelectedState(
@@ -1455,6 +1918,117 @@ function emptyClosingLineCoverage(): ClosingLineCoverage {
   };
 }
 
+function toRunlinePromotionGate(row: Record<string, unknown>): RunlinePromotionGate {
+  const completedShadowSlates = numberOrZero(row.completed_shadow_slates);
+  const pricedCandidates = numberOrZero(row.priced_candidates);
+  const exactClosingCandidates = numberOrZero(row.exact_closing_candidates);
+  const identityMappingFailures = numberOrZero(row.identity_mapping_failures);
+  const ambiguousMappingFailures = numberOrZero(row.ambiguous_mapping_failures);
+  const doubleheaderMappingFailures = numberOrZero(row.doubleheader_mapping_failures);
+  const quotaOverruns = numberOrZero(row.quota_overruns);
+  const calibrationEvidenceSamples = numberOrZero(row.calibration_evidence_samples);
+  const calibrationEvidenceAt = nullableDateString(row.calibration_evidence_at);
+  const calibrationStable = row.calibration_stable === true;
+  const calibrationEce = nullableNumber(row.calibration_ece);
+  const calibrationMaxClassGap = nullableNumber(row.calibration_max_class_gap);
+  const calibrationEcePp = calibrationEce === null ? null : calibrationEce * 100;
+  const calibrationMaxClassGapPp = calibrationMaxClassGap === null
+    ? null
+    : calibrationMaxClassGap * 100;
+  const noVigClvSamples = numberOrZero(row.no_vig_clv_samples);
+  const meanSelectedTeamNoVigClvPp = nullableNumber(row.mean_selected_team_no_vig_clv_pp);
+  const exactClosingCoveragePct = pricedCandidates
+    ? (exactClosingCandidates / pricedCandidates) * 100
+    : null;
+
+  const checks: RunlinePromotionCheck[] = [
+    {
+      key: "slates",
+      label: "Completed shadow slates",
+      passed: completedShadowSlates >= 30,
+      current: completedShadowSlates.toLocaleString("en-US"),
+      required: ">= 30",
+      detail: "Latest run-line-enabled card per date, counted only after every canonical game is terminal."
+    },
+    {
+      key: "candidates",
+      label: "Priced standard run lines",
+      passed: pricedCandidates >= 100,
+      current: pricedCandidates.toLocaleString("en-US"),
+      required: ">= 100",
+      detail: "Zero-stake 2026 shadow paper rows with an exact standard ±1.5 entry line."
+    },
+    {
+      key: "closing",
+      label: "Exact closing-line coverage",
+      passed: exactClosingCoveragePct !== null && exactClosingCoveragePct >= 90,
+      current: exactClosingCoveragePct === null ? "No sample" : `${exactClosingCoveragePct.toFixed(1)}%`,
+      required: ">= 90%",
+      detail: `${exactClosingCandidates.toLocaleString("en-US")} of ${pricedCandidates.toLocaleString("en-US")} candidates have closing odds and the same signed line.`
+    },
+    {
+      key: "identity",
+      label: "Identity mapping failures",
+      passed: identityMappingFailures === 0,
+      current: identityMappingFailures.toLocaleString("en-US"),
+      required: "0",
+      detail: `${ambiguousMappingFailures.toLocaleString("en-US")} ambiguous; ${doubleheaderMappingFailures.toLocaleString("en-US")} unresolved doubleheader event(s).`
+    },
+    {
+      key: "quota",
+      label: "Provider quota overruns",
+      passed: quotaOverruns === 0,
+      current: quotaOverruns.toLocaleString("en-US"),
+      required: "0",
+      detail: "Provider-days exceeding the hard request limit or consuming the non-recovery reserve."
+    },
+    {
+      key: "calibration",
+      label: "Prospective calibration stable",
+      passed: calibrationStable,
+      current: calibrationStable ? "Evidenced" : "Not evidenced",
+      required: "Stable",
+      detail: calibrationEvidenceAt
+        ? `${calibrationEvidenceSamples.toLocaleString("en-US")} latest-pregame samples as of ${calibrationEvidenceAt}; confidence ECE ${calibrationEcePp?.toFixed(2) ?? "—"} pp; max class gap ${calibrationMaxClassGapPp?.toFixed(2) ?? "—"} pp.`
+        : "Requires at least 100 completed, finite pregame probability triplets with confidence ECE and every class gap at or below 5 pp."
+    },
+    {
+      key: "clv",
+      label: "Mean selected-team no-vig CLV",
+      passed: meanSelectedTeamNoVigClvPp !== null && meanSelectedTeamNoVigClvPp > 0,
+      current: meanSelectedTeamNoVigClvPp === null ? "No sample" : `${meanSelectedTeamNoVigClvPp >= 0 ? "+" : ""}${meanSelectedTeamNoVigClvPp.toFixed(2)} pp`,
+      required: "> 0 pp",
+      detail: `${noVigClvSamples.toLocaleString("en-US")} exact paired closing-market sample(s).`
+    }
+  ];
+
+  return {
+    evaluatedAt: nullableDateString(row.evaluated_at),
+    mode: "shadow_watchlist",
+    overallPassed: checks.every((check) => check.passed),
+    completedShadowSlates,
+    pricedCandidates,
+    exactClosingCandidates,
+    exactClosingCoveragePct,
+    identityMappingFailures,
+    ambiguousMappingFailures,
+    doubleheaderMappingFailures,
+    quotaOverruns,
+    calibrationStable,
+    calibrationEvidenceSamples,
+    calibrationEvidenceAt,
+    calibrationEcePp,
+    calibrationMaxClassGapPp,
+    noVigClvSamples,
+    meanSelectedTeamNoVigClvPp,
+    checks
+  };
+}
+
+function emptyRunlinePromotionGate(): RunlinePromotionGate {
+  return toRunlinePromotionGate({});
+}
+
 function toActualBetRow(row: Record<string, unknown>): ActualBetRow {
   return {
     id: String(row.id),
@@ -1585,6 +2159,12 @@ function latestTimestamp(values: Array<string | null>) {
 
 function numberOrZero(value: unknown) {
   return typeof value === "number" ? value : 0;
+}
+
+function marketRequiresClosingLine(market: string) {
+  return ["total", "totals", "runline", "run_line", "spread", "spreads"].includes(
+    market.toLowerCase()
+  );
 }
 
 function startingBankrollFromEnv() {

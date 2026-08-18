@@ -76,6 +76,7 @@ export default async function CardSlatePage({
                 const candidates = evaluatedByGame.get(gamePk) ?? [];
                 const top = candidates[0] ?? null;
                 const selectedPick = top ? selectedKeys.has(candidateKey(top)) : false;
+                const runline = isRecord(prediction.runline_projection) ? prediction.runline_projection : null;
                 return (
                   <tr key={`${gamePk}-${index}`}>
                     <td>
@@ -85,6 +86,7 @@ export default async function CardSlatePage({
                     <td>
                       Home {formatProbability(numberValue(prediction.home_win_probability))}
                       <small>Total {numberValue(prediction.expected_total_runs)?.toFixed(2) ?? "-"}</small>
+                      {runline ? <small>RL H−1.5 {formatProbability(numberValue(runline.home_2_plus_probability))} · 1 run {formatProbability(numberValue(runline.one_run_probability))} · A−1.5 {formatProbability(numberValue(runline.away_2_plus_probability))}</small> : null}
                     </td>
                     <td>
                       {top ? (
@@ -137,6 +139,7 @@ export default async function CardSlatePage({
               {evaluated.map((candidate, index) => {
                 const wasSelected = selectedKeys.has(candidateKey(candidate));
                 const logged = isLogged(candidate, actuals.bets);
+                const isRunlineShadow = String(candidate.market) === "runline" && Boolean(candidate.shadow_mode);
                 return (
                   <tr key={`${candidateKey(candidate)}-${index}`}>
                     <td>
@@ -147,8 +150,8 @@ export default async function CardSlatePage({
                     <td>{formatOdds(numberValue(candidate.odds))}</td>
                     <td>{formatPct(numberValue(candidate.display_ev_pct ?? candidate.ev_pct))}</td>
                     <td>
-                      <StatusBadge tone={wasSelected ? "positive" : "warning"}>
-                        {wasSelected ? "selected" : String(candidate.selection_cap_reason ?? "not selected")}
+                      <StatusBadge tone={isRunlineShadow ? "warning" : wasSelected ? "positive" : "warning"}>
+                        {isRunlineShadow ? "shadow" : wasSelected ? "selected" : String(candidate.selection_cap_reason ?? "not selected")}
                       </StatusBadge>
                     </td>
                     <td>
@@ -156,8 +159,8 @@ export default async function CardSlatePage({
                         <input type="hidden" name="card_id" value={cardRow.id} />
                         <input type="hidden" name="recommendation_source" value="evaluated_recommendations" />
                         <input type="hidden" name="recommendation_index" value={index} />
-                        <button className="cc-button primary" type="submit" disabled={logged || !candidate.odds}>
-                          <Check size={16} /> {logged ? "In Ledger" : "Confirm Bet"}
+                        <button className="cc-button primary" type="submit" disabled={logged || !candidate.odds || isRunlineShadow}>
+                          <Check size={16} /> {isRunlineShadow ? "Shadow Only" : logged ? "In Ledger" : "Confirm Bet"}
                         </button>
                       </form>
                     </td>

@@ -47,6 +47,10 @@ export default async function CardDatePage({
   const trackedCount = recommendations.filter((rec) => adjustedStatus(rec) === "tracked").length;
   const watchlistCount = recommendations.filter((rec) => adjustedStatus(rec) === "watchlist").length;
   const guardrailFlags = recommendations.reduce((total, rec) => total + reviewFlags(rec).length, 0);
+  const cardMetadata: unknown = cardRow.card;
+  const runlineModel = isRecord(cardMetadata) && isRecord(cardMetadata.runline_model)
+    ? cardMetadata.runline_model
+    : null;
 
   return (
     <AppShell>
@@ -90,6 +94,9 @@ export default async function CardDatePage({
             <span className="cc-filterSpacer" />
             <StatusBadge tone={trackedCount ? "positive" : "warning"}>Tracked {trackedCount}</StatusBadge>
             <StatusBadge tone={watchlistCount ? "warning" : "neutral"}>Watchlist {watchlistCount}</StatusBadge>
+            <StatusBadge tone={runlineModel?.status === "active" ? "warning" : "neutral"}>
+              RL model {String(runlineModel?.status ?? "unavailable")} · {String(runlineModel?.projected_games ?? 0)} projected
+            </StatusBadge>
             <StatusBadge tone="info">Polymarket {polymarket.pricedSides} priced</StatusBadge>
           </div>
 
@@ -102,13 +109,14 @@ export default async function CardDatePage({
               const statusTone = selectionStatus === "tracked" ? "positive" : selectionStatus === "watchlist" ? "warning" : "negative";
               const calibration = isRecord(rec.calibration) ? rec.calibration : null;
               const flags = reviewFlags(rec);
+              const isRunlineShadow = String(rec.market) === "runline" && Boolean(rec.shadow_mode);
               return (
                 <article className={`cc-recCard ${logged ? "logged" : ""}`} key={`${String(rec.mlb_game_pk)}-${index}`}>
                   <div className="cc-recAccent" />
                   <div className="cc-recEvent">
                     <span>
                       <b>MLB</b>
-                      <StatusBadge tone={String(rec.market) === "total" ? "candidate" : "info"}>
+                      <StatusBadge tone={isRunlineShadow ? "warning" : String(rec.market) === "total" ? "candidate" : "info"}>
                         {String(rec.market ?? "market")}
                       </StatusBadge>
                       <StatusBadge tone={statusTone}>{selectionStatus}</StatusBadge>
@@ -117,7 +125,10 @@ export default async function CardDatePage({
                     <h2>{String(rec.away_team ?? "Away")} @ {String(rec.home_team ?? "Home")}</h2>
                     <p>{String(rec.commence_time ? formatTime(rec.commence_time) : date)}</p>
                     <div className="cc-riskFlags">
-                      <span>Model {formatProbability(numberValue(rec.model_probability))}</span>
+                      <span>Decision {formatProbability(numberValue(rec.decision_probability ?? rec.model_probability))}</span>
+                      {numberValue(rec.base_model_probability) !== null ? <span>Base {formatProbability(numberValue(rec.base_model_probability))}</span> : null}
+                      {numberValue(rec.calibrated_model_probability) !== null ? <span>Calibrated {formatProbability(numberValue(rec.calibrated_model_probability))}</span> : null}
+                      {numberValue(rec.market_consensus_probability) !== null ? <span>LOO market {formatProbability(numberValue(rec.market_consensus_probability))}</span> : null}
                       <span>Market gap {formatPct(numberValue(rec.market_disagreement_pp), 1)}</span>
                       <span>Context {formatPct((numberValue(rec.context_confidence) ?? 0) * 100, 0)}</span>
                       <span>CLV {String(rec.clv_status ?? "no_data").replaceAll("_", " ")}</span>
@@ -130,7 +141,7 @@ export default async function CardDatePage({
 
                   <div className="cc-recPick">
                     <h3>{String(rec.display_line ?? rec.selection ?? "Recommendation")}</h3>
-                    <p>{String(rec.market) === "total" ? "Full Game Total" : "Moneyline"}</p>
+                    <p>{marketDescription(String(rec.market ?? ""))}</p>
                   </div>
 
                   <div className="cc-recMetrics">
@@ -163,8 +174,8 @@ export default async function CardDatePage({
                     <form action={confirmCardRecommendationAction}>
                       <input type="hidden" name="card_id" value={cardRow.id} />
                       <input type="hidden" name="recommendation_index" value={index} />
-                      <button className="cc-button primary" type="submit" disabled={logged || !rec.odds}>
-                        <Check size={16} /> {logged ? "In Ledger" : "Confirm Bet"}
+                      <button className="cc-button primary" type="submit" disabled={logged || !rec.odds || isRunlineShadow}>
+                        <Check size={16} /> {isRunlineShadow ? "Shadow Only" : logged ? "In Ledger" : "Confirm Bet"}
                       </button>
                     </form>
                     <button className="cc-button secondary" type="button">
@@ -244,12 +255,20 @@ function duplicateMarketCount(recommendations: Array<Record<string, unknown>>) {
   const seen = new Set<string>();
   let duplicates = 0;
   for (const rec of recommendations) {
-    const side = String(rec.selection ?? rec.display_line ?? "").toLowerCase().startsWith("under") ? "under" : String(rec.selection ?? rec.display_line ?? "").toLowerCase().startsWith("over") ? "over" : "moneyline";
-    const key = `${String(rec.mlb_game_pk)}:${String(rec.market)}:${side}`;
+    const market = String(rec.market ?? "");
+    const side = String(rec.selection ?? rec.display_line ?? "").toLowerCase().startsWith("under") ? "under" : String(rec.selection ?? rec.display_line ?? "").toLowerCase().startsWith("over") ? "over" : "side";
+    const marketFamily = market === "moneyline" || market === "runline" ? "side_family" : market;
+    const key = `${String(rec.mlb_game_pk)}:${marketFamily}:${side}`;
     if (seen.has(key)) duplicates += 1;
     seen.add(key);
   }
   return duplicates;
+}
+
+function marketDescription(market: string) {
+  if (market === "total") return "Full Game Total";
+  if (market === "runline") return "Full Game Run Line · Shadow";
+  return "Moneyline";
 }
 
 function adjustedStatus(rec: Record<string, unknown>) {

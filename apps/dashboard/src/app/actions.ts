@@ -136,6 +136,9 @@ export async function createActualBetAction(formData: FormData) {
   }
 
   const market = requiredString(formData, "market").toLowerCase();
+  if (isRunlineMarket(market)) {
+    throw new Error("Full-game run lines are shadow-only and cannot be recorded as actual bets.");
+  }
   const selection = requiredString(formData, "selection");
   const entryLine = optionalNumber(formData.get("entry_line"));
   const polymarket = polymarketMetadataFromForm(formData);
@@ -217,6 +220,9 @@ export async function confirmCardRecommendationAction(formData: FormData) {
   }
   const entryOdds = requiredNumberValue(recommendation.odds, "recommendation odds");
   const market = String(recommendation.market ?? "").toLowerCase();
+  if (isRunlineMarket(market) || recommendation.shadow_mode === true) {
+    throw new Error("Shadow recommendations cannot be confirmed as actual bets.");
+  }
   const selection = String(recommendation.selection ?? recommendation.display_line ?? "");
   const entryLine = optionalNumber(recommendation.line);
   const gameDate = dateOnly(row.card_date);
@@ -699,6 +705,8 @@ function settleBet(bet: Record<string, unknown>, game: MlbApiGame | undefined) {
     result = settleMoneyline(bet, game);
   } else if (market === "total") {
     result = settleTotal(bet, game.home_score + game.away_score);
+  } else if (isRunlineMarket(market)) {
+    result = settleRunline(bet, game);
   }
   return settlementPayload(bet, game, result === "void" ? "void" : "settled", result);
 }
@@ -753,6 +761,31 @@ function settleTotal(bet: Record<string, unknown>, actualTotal: number) {
     return "push";
   }
   return "void";
+}
+
+function settleRunline(bet: Record<string, unknown>, game: MlbApiGame) {
+  const line = optionalNumber(bet.entry_line);
+  if (line === null || Math.abs(line) !== 1.5) {
+    return "void";
+  }
+  const selected = normalizeTeam(String(bet.selection ?? bet.display_line ?? ""));
+  const rawSide = String(bet.side ?? "").toLowerCase();
+  const side = rawSide === "home" || rawSide === "away"
+    ? rawSide
+    : selected === normalizeTeam(game.home_team_name)
+      ? "home"
+      : selected === normalizeTeam(game.away_team_name)
+        ? "away"
+        : null;
+  if (side === null) {
+    return "void";
+  }
+  const selectedScore = side === "home" ? Number(game.home_score) : Number(game.away_score);
+  const opponentScore = side === "home" ? Number(game.away_score) : Number(game.home_score);
+  const adjusted = selectedScore + line;
+  if (adjusted > opponentScore) return "win";
+  if (adjusted < opponentScore) return "loss";
+  return "push";
 }
 
 function profitUnitsFor(americanOdds: number, result: string, stakeUnits: number) {
@@ -822,7 +855,13 @@ function directionalLineClv(
   entryLine: number | null,
   closingLine: number | null
 ) {
-  if (market !== "total" || entryLine === null || closingLine === null) {
+  if (entryLine === null || closingLine === null) {
+    return null;
+  }
+  if (isRunlineMarket(market)) {
+    return round(entryLine - closingLine, 4);
+  }
+  if (market !== "total") {
     return null;
   }
   const lowered = selection.toLowerCase();
@@ -942,7 +981,14 @@ function displayLine(market: string, selection: string, entryLine: number | null
   if (market === "total" && entryLine !== null) {
     return `${selection} ${formatLine(entryLine)} runs`;
   }
+  if (isRunlineMarket(market) && entryLine !== null) {
+    return `${selection} ${entryLine > 0 ? "+" : ""}${formatLine(entryLine)}`;
+  }
   return selection;
+}
+
+function isRunlineMarket(market: string) {
+  return ["runline", "run_line", "spread", "spreads"].includes(market.toLowerCase());
 }
 
 function formatLine(value: number) {
@@ -956,12 +1002,24 @@ function formatCardForTelegram(card: Record<string, unknown>) {
     `Status: ${String(card.status ?? "unknown")}`,
     String(card.summary ?? "")
   ];
+  const runlineModel = isRecord(card.runline_model) ? card.runline_model : null;
+  if (runlineModel) {
+    const modelStatus = String(runlineModel.status ?? "unavailable");
+    const projectedGames = typeof runlineModel.projected_games === "number" ? runlineModel.projected_games : 0;
+    if (modelStatus !== "unavailable" || projectedGames > 0) {
+      lines.push(`Run-line model: ${modelStatus} · ${projectedGames} projected · shadow`);
+    }
+  }
   const paperTracking = isRecord(card.paper_tracking) ? card.paper_tracking : null;
   if (paperTracking && typeof paperTracking.eligible_recommendations === "number") {
     const inserted = typeof paperTracking.inserted === "number" ? `${paperTracking.inserted} new tracked` : "preview/no writes";
     const unitText =
       typeof paperTracking.stake_units === "number" ? ` · ${paperTracking.stake_units.toString()}u each` : "";
     lines.push(`Paper tracking: ${paperTracking.eligible_recommendations} eligible · ${inserted}${unitText}`);
+  }
+  const runlineShadow = isRecord(card.runline_shadow) ? card.runline_shadow : null;
+  if (runlineShadow && typeof runlineShadow.candidates === "number" && runlineShadow.candidates > 0) {
+    lines.push(`Run line: SHADOW · ${runlineShadow.candidates} watchlist candidate(s) · 0u · no wager placement`);
   }
   const recommendations = Array.isArray(card.recommendations) ? card.recommendations : [];
   if (!recommendations.length) {
@@ -980,11 +1038,15 @@ function formatCardForTelegram(card: Record<string, unknown>) {
     const book = String(item.book ?? "-");
     const playTo = typeof item.play_to_odds === "number" ? formatAmericanOdds(item.play_to_odds) : "-";
     const stake = typeof item.stake === "number" ? `$${item.stake.toFixed(2)}` : "paper";
+    const status = String(item.adjusted_selection_status ?? item.selection_status ?? "candidate").toUpperCase();
     lines.push(
       matchup
-        ? `- ${matchup}: ${line} at ${price} (${book}) | EV ${ev} | play to ${playTo} | stake ${stake}`
-        : `- ${line} at ${price} (${book}) | EV ${ev} | play to ${playTo} | stake ${stake}`
+        ? `- [${status}] ${matchup}: ${line} at ${price} (${book}) | EV ${ev} | play to ${playTo} | stake ${stake}`
+        : `- [${status}] ${line} at ${price} (${book}) | EV ${ev} | play to ${playTo} | stake ${stake}`
     );
+    const probability = formatTelegramProbabilityContext(item);
+    if (probability) lines.push(`  ${probability}`);
+    if (item.shadow_mode) lines.push("  Mode: SHADOW ONLY · zero stake · promotion required");
     const polymarket = isRecord(item.polymarket_reference) ? item.polymarket_reference : null;
     if (polymarket) {
       const pmPrice = typeof polymarket.price === "number" ? `${(polymarket.price * 100).toFixed(1)}c` : "-";
@@ -1000,6 +1062,20 @@ function formatCardForTelegram(card: Record<string, unknown>) {
 
 function formatAmericanOdds(value: number) {
   return value > 0 ? `+${value}` : value.toString();
+}
+
+function formatTelegramProbabilityContext(item: Record<string, unknown>) {
+  const values = [
+    ["decision", item.decision_probability],
+    ["base", item.base_model_probability],
+    ["calibrated", item.calibrated_model_probability],
+    ["LOO market", item.market_consensus_probability]
+  ] as const;
+  const parts: string[] = [];
+  for (const [label, value] of values) {
+    if (typeof value === "number") parts.push(`${label} ${(value * 100).toFixed(1)}%`);
+  }
+  return parts.length ? `Probability: ${parts.join(" · ")}` : null;
 }
 
 function formatSignedPercent(value: number) {

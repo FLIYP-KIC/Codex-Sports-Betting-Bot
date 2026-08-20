@@ -6,8 +6,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 @dataclass(frozen=True)
@@ -18,6 +18,33 @@ class ProviderResponse:
 
 
 Transport = Callable[[Request, float], ProviderResponse]
+MAX_PROVIDER_RESPONSE_BYTES = 5 * 1024 * 1024
+
+
+class RejectRedirects(HTTPRedirectHandler):
+    """Prevent credential-bearing requests from being forwarded to another URL."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
+def open_without_redirects(request: Request, *, timeout: float):
+    """Open a request while refusing all redirects."""
+
+    return build_opener(RejectRedirects()).open(request, timeout=timeout)
+
+
+def read_limited_response(
+    response: Any,
+    *,
+    max_bytes: int = MAX_PROVIDER_RESPONSE_BYTES,
+) -> bytes:
+    """Read a bounded response body and fail before parsing oversized payloads."""
+
+    payload = response.read(max_bytes + 1)
+    if len(payload) > max_bytes:
+        raise ProviderHTTPError("provider", None, "response body exceeded the configured limit")
+    return payload
 
 
 class ProviderHTTPError(RuntimeError):
@@ -38,6 +65,7 @@ def request_json(
     retries: int = 2,
     transport: Transport | None = None,
 ) -> ProviderResponse:
+    require_https_base_url(provider, base_url)
     query = urlencode(
         [(key, item) for key, value in (params or {}).items() for item in _query_values(value)]
     )
@@ -75,14 +103,14 @@ def request_json(
 
 def _urllib_transport(request: Request, timeout: float) -> ProviderResponse:
     try:
-        with urlopen(request, timeout=timeout) as response:
+        with open_without_redirects(request, timeout=timeout) as response:
             return ProviderResponse(
-                payload=json.loads(response.read().decode("utf-8")),
+                payload=json.loads(read_limited_response(response).decode("utf-8")),
                 headers={key.lower(): value for key, value in response.headers.items()},
                 status=int(response.status),
             )
     except HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")[:300]
+        body = exc.read(301).decode("utf-8", errors="replace")[:300]
         raise ProviderHTTPError(
             "provider",
             exc.code,
@@ -94,6 +122,21 @@ def _query_values(value: Any) -> list[Any]:
     if isinstance(value, (list, tuple, set)):
         return list(value)
     return [value]
+
+
+def require_https_base_url(provider: str, base_url: str) -> None:
+    parsed = urlsplit(base_url)
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise ProviderHTTPError(
+            provider,
+            None,
+            "credentialed provider base URL must use HTTPS without embedded credentials",
+        )
 
 
 def _safe_message(value: Any, secrets: Any = ()) -> str:

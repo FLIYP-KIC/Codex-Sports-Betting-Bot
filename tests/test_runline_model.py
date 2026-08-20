@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from mlb_betting_bot.artifact_security import artifact_sha256
 from mlb_betting_bot.mart_model import MART_FEATURE_COLUMNS
 from mlb_betting_bot.modeling import GamePrediction
 from mlb_betting_bot.runline_backtest import (
@@ -96,7 +97,11 @@ def test_train_runline_model_writes_locked_shadow_artifact(tmp_path) -> None:
         _install_identity_v2_odds(conn, frame)
 
     result = train_runline_model(duckdb_path, artifact_root=tmp_path / "artifacts")
-    payload = load_runline_model_artifact(result.model_artifact)
+    trusted_digest = artifact_sha256(result.model_artifact)
+    payload = load_runline_model_artifact(
+        result.model_artifact,
+        expected_sha256=trusted_digest,
+    )
     metrics = json.loads(result.metrics_artifact.read_text())
     predictions = pd.read_csv(result.predictions_artifact)
     priced = pd.read_csv(result.priced_backtest_artifact)
@@ -113,7 +118,17 @@ def test_train_runline_model_writes_locked_shadow_artifact(tmp_path) -> None:
     assert metrics["windows"]["holdout_2025"]["games"] == 9
     assert metrics["historical_odds_identity"]["verified"] is True
     assert metrics["historical_odds_identity"]["identity_version"] == 2
+    assert metrics["artifact_security"]["model_sha256"] == trusted_digest
+    assert metrics["artifact_security"]["verified_before_deserialization"] is True
     assert metrics["promotion_gate"]["comparison_baseline"] == ("calibrated_multinomial_logistic")
+    assert metrics["promotion_gate"]["offline_checks"]["doubleheader_sample_minimum"] is False
+    assert metrics["promotion_gate"]["offline_passed"] is False
+    assert (
+        metrics["promotion_gate"]["prospective_requirements"][
+            "completed_doubleheader_games_min"
+        ]
+        == 25
+    )
     assert (
         metrics["component_windows"]["holdout_2025"]["calibrated_multinomial_logistic"]["games"]
         == 9
@@ -160,6 +175,7 @@ def test_train_runline_model_writes_locked_shadow_artifact(tmp_path) -> None:
         date(2026, 8, 18),
         result.model_artifact,
         as_of=datetime(2026, 8, 18, 12, tzinfo=timezone.utc),
+        expected_sha256=trusted_digest,
     )
 
     projection = attached[0].runline_projection

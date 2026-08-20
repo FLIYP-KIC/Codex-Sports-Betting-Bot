@@ -78,7 +78,7 @@ and the historical-odds identity version.
 
 ## Odds and decision probabilities
 
-The Odds API is the actionable primary feed. A book contributes only when it offers
+The Odds API is the primary live pricing feed. A book contributes only when it offers
 an exact complementary standard `-1.5/+1.5` pair for the same canonical event.
 Alternate, stale, mismatched, or single-sided markets are rejected. The selected
 book is left out of the median no-vig consensus benchmark.
@@ -108,7 +108,9 @@ On the locked 2025 confirmation window, the calibrated ensemble log loss was
 baseline and `1.095758` for the empirical prior. Brier score was `0.657862` and
 ECE was `0.019918`.
 
-Predictive improvement did not translate into historical betting profitability.
+The point-estimate predictive improvement did not translate into historical betting
+profitability; no uncertainty test establishes that the small log-loss difference is
+statistically meaningful.
 The model-only, identity-v2 priced shadow evaluation found 5,756 priced OOF games
 and selected 3,633 sides at the default 3% edge. It returned `-129.13` units
 (`-3.55%` ROI), with a game-date block-bootstrap 95% interval from `-6.82%` to
@@ -120,10 +122,18 @@ timestamp-matched market-blend evidence.
 
 Predictive evaluation reports multiclass log loss, Brier score, ranked probability
 score, classwise tail Brier, ECE, calibration slope/intercept, and subgroup
-stability. Priced shadow evaluation separately reports CLV, yield/ROI, drawdown,
-and game-date block-bootstrap intervals. The priced backtest uses the model-only
-probability; historical closing odds are an evaluation benchmark, not a training
-feature.
+stability. The historical priced diagnostic reports yield/ROI, drawdown, and
+game-date block-bootstrap intervals; it cannot report CLV because it has no
+timestamp-aligned entry prices. Prospective shadow tracking separately reports CLV.
+The priced diagnostic uses the model-only probability and archived closing prices,
+which are an evaluation benchmark rather than a deployment-realistic entry backtest
+or a training feature.
+
+The current offline gate also requires at least 100 locked-holdout doubleheader games
+and doubleheader ECE no more than 0.03 above overall ECE. The existing v0.1.0
+artifact predates that gate and fails both checks (56 games; 0.092838 subgroup ECE
+versus 0.019918 overall ECE), so it cannot be promoted without a new reviewed
+training run and adequate subgroup evidence.
 
 Promotion remains fail-closed and non-automatic. The dashboard requires at least:
 
@@ -131,6 +141,7 @@ Promotion remains fail-closed and non-automatic. The dashboard requires at least
 - 100 priced candidates;
 - 90% exact closing-line coverage;
 - zero doubleheader identity mismatches;
+- 25 completed prospective doubleheader games;
 - zero provider quota overruns;
 - stable prospective calibration;
 - positive mean selected-team no-vig CLV.

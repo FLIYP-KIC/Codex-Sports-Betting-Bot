@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "artifact_id": "mart-hybrid-ensemble/20260712T074356Z",
+  "audit_date": "2026-08-19",
+  "source_provenance": {
+    "exact_generation_commit": null,
+    "generated_from_committed_revision_verified": false
+  },
+  "model_name": "mart-hybrid-ensemble",
+  "model_version": "0.3.0",
+  "target": "moneyline_and_totals",
+  "training": {
+    "date_min": "2016-04-03",
+    "date_max": "2025-09-28",
+    "rows": 22764,
+    "feature_columns": 80
+  },
+  "locked_holdout": {
+    "games": 2430,
+    "moneyline_log_loss": 0.683,
+    "moneyline_brier": 0.245,
+    "moneyline_accuracy": 0.5547,
+    "totals_mae": 3.6012,
+    "totals_rmse": 4.5422
+  },
+  "files": {
+    "model.joblib": {
+      "bytes": 492547,
+      "sha256": "da4327930fe99eef4babae78567afcb3acfb5ba067c4ae31d8787a07575c7bea",
+      "committed": false,
+      "trusted_local_artifact_only": true
+    },
+    "metrics.json": {
+      "sha256": "f877c1c06aa45ebe3a1858c27b463299337570a11804744f56c57965b8c3adfb",
+      "committed": false
+    },
+    "predictions.csv": {
+      "sha256": "9754cd7d90222bba6cdca2f6a680bb5d02e065b02631cf4e1deac01e1804f772",
+      "committed": false
+    }
+  },
+  "activation_env": "MLB_BOT_MART_MODEL_SHA256",
+  "limitations": [
+    "The exact generation commit is unknown.",
+    "The serialized artifact remains local and must not be accepted from an untrusted source.",
+    "Predictive holdout metrics do not establish historical betting profitability."
+  ]
+}

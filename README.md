@@ -10,9 +10,10 @@ model-backed edge exists).
 ## Current Scope
 
 - Sport: MLB
-- Initial markets: moneyline, run line, full-game totals, first-five sides/totals
-- Later markets: pitcher props, batter props, team totals, NRFI/YRFI, carefully
-  capped correlated SGPs
+- Implemented decision markets: full-game moneyline and totals; standard full-game
+  `+/-1.5` run lines remain forced zero-stake shadow/watchlist entries.
+- Disabled/not built: first-three, first-five, alternate run lines, props, team totals,
+  NRFI/YRFI, and SGPs.
 - Role: bet selection and research automation, not automatic wager placement
 
 ## Key Documents
@@ -34,10 +35,18 @@ model-backed edge exists).
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-cp .env.example .env
+python3 scripts/local_secrets.py init
 ```
 
-Fill `.env` with only the providers you plan to use. Do not commit real keys.
+The initializer creates a mode-`0600` `.env`, generates independent database and
+worker credentials, and keeps `POSTGRES_PASSWORD` synchronized with the host
+`DATABASE_URL` without printing either secret. Fill the remaining `.env` slots with
+only the providers you plan to use. Do not commit real keys.
+
+Before enabling a serialized trained model, copy its reviewed SHA-256 from the
+sanitized file under `docs/model-artifacts/` into `MLB_BOT_MART_MODEL_SHA256` or
+`MLB_BOT_RUNLINE_MODEL_SHA256`. The loader verifies the exact bytes before
+deserialization and fails closed when the trusted digest is absent or mismatched.
 
 The permanent-free supplemental providers run in shadow mode by default. Add
 `BALLDONTLIE_API_KEY` and `API_SPORTS_API_KEY` to `.env`, then inspect the
@@ -53,12 +62,17 @@ features, predictions, recommendations, or dashboard performance totals.
 
 ## Local Services
 
-Start local Postgres:
+Start local Postgres after initializing `.env`:
 
 ```bash
 docker compose --env-file .env -f infra/docker-compose.yml up -d postgres
 mlb-bot migrate
 ```
+
+For an initialized database volume, rotate both local credentials with
+`python3 scripts/local_secrets.py rotate`, then recreate `worker` and `scheduler`.
+The rotation command executes `ALTER ROLE` before replacing `.env`; merely changing
+`POSTGRES_PASSWORD` does not update an existing Postgres role.
 
 If that command says Docker is not running, open Docker Desktop first, wait for
 it to report that the engine is running, then run the two commands again. Check
@@ -71,12 +85,13 @@ docker ps --filter name=mlb-betting-postgres
 The dashboard will persist cards once Postgres is running and migrations have
 created the local tables.
 
-Prepare self-hosted Firecrawl:
-
-```bash
-chmod +x scripts/setup_firecrawl.sh
-scripts/setup_firecrawl.sh
-```
+Connect an existing, secured Firecrawl instance only after it is version-pinned,
+authenticated, and published on loopback or an internal network. Set
+`FIRECRAWL_API_URL` and `FIRECRAWL_API_KEY`; unauthenticated instances are skipped.
+This repository intentionally does not clone or launch upstream Firecrawl because
+its default self-host Compose file publishes an unauthenticated API. Do not expose a
+local crawler through Cloudflare Tunnel or another public route. See
+[the Firecrawl security notes](infra/firecrawl/README.md).
 
 Run a local daily analysis and write the card to the dashboard database:
 

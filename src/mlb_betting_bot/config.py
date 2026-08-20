@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -36,32 +36,32 @@ class Settings:
     bankroll: float
     data_dir: Path
     duckdb_path: Path
-    database_url: str | None
-    local_worker_secret: str | None
-    telegram_bot_token: str | None
-    telegram_chat_id: str | None
+    database_url: str | None = field(repr=False)
+    local_worker_secret: str | None = field(repr=False)
+    telegram_bot_token: str | None = field(repr=False)
+    telegram_chat_id: str | None = field(repr=False)
     firecrawl_api_url: str
     firecrawl_api_version: str
-    firecrawl_api_key: str | None
+    firecrawl_api_key: str | None = field(repr=False)
     supabase_url: str | None
-    supabase_key: str | None
+    supabase_key: str | None = field(repr=False)
     supabase_log_table: str
     supabase_sync_enabled: bool
-    the_odds_api_key: str | None
-    sportsdataio_api_key: str | None
-    odds_api_io_key: str | None
-    sharpapi_key: str | None
+    the_odds_api_key: str | None = field(repr=False)
+    sportsdataio_api_key: str | None = field(repr=False)
+    odds_api_io_key: str | None = field(repr=False)
+    sharpapi_key: str | None = field(repr=False)
     kaggle_username: str | None
-    kaggle_key: str | None
-    visual_crossing_api_key: str | None
-    openweather_api_key: str | None
+    kaggle_key: str | None = field(repr=False)
+    visual_crossing_api_key: str | None = field(repr=False)
+    openweather_api_key: str | None = field(repr=False)
     polymarket_enabled: bool
     polymarket_us_gateway_url: str
-    balldontlie_api_key: str | None = None
+    balldontlie_api_key: str | None = field(default=None, repr=False)
     balldontlie_api_url: str = "https://api.balldontlie.io/mlb/v1"
     balldontlie_enabled: bool = True
     balldontlie_daily_budget: int = 20
-    api_sports_api_key: str | None = None
+    api_sports_api_key: str | None = field(default=None, repr=False)
     api_sports_api_url: str = "https://v1.baseball.api-sports.io"
     api_sports_enabled: bool = True
     api_sports_daily_budget: int = 100
@@ -71,7 +71,7 @@ class Settings:
     sportsdataio_contract_test_enabled: bool = True
     sportsdataio_daily_budget: int = 2
     crawl4ai_api_url: str = "http://crawl4ai:11235"
-    crawl4ai_api_token: str | None = None
+    crawl4ai_api_token: str | None = field(default=None, repr=False)
     crawl4ai_enabled: bool = False
     mlb_context_source_urls: tuple[str, ...] = ()
     supplemental_provider_shadow_mode: bool = True
@@ -169,9 +169,9 @@ class Settings:
             providers.append("Supabase")
         if self.local_worker_secret:
             providers.append("Local Worker")
-        if self.firecrawl_api_url:
+        if self.firecrawl_api_url and self.firecrawl_api_key:
             providers.append("Firecrawl")
-        if self.crawl4ai_enabled and self.crawl4ai_api_url:
+        if self.crawl4ai_enabled and self.crawl4ai_api_url and self.crawl4ai_api_token:
             providers.append("Crawl4AI")
         if self.polymarket_enabled:
             providers.append("Polymarket US")

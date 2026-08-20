@@ -1,10 +1,17 @@
 from __future__ import annotations
 
 import json
+from http.client import HTTPException
 from typing import Any
-from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+from urllib.request import Request
 
+from mlb_betting_bot.clients.provider_http import open_without_redirects, read_limited_response
 from mlb_betting_bot.pricing import format_american_odds
+
+
+class TelegramRequestError(RuntimeError):
+    """A Telegram request failure that never includes the bot-token URL."""
 
 
 def format_card_for_telegram(card: dict[str, Any]) -> str:
@@ -130,8 +137,15 @@ def send_telegram_message(bot_token: str, chat_id: str, text: str) -> dict[str, 
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urlopen(request, timeout=30) as response:
-        return json.loads(response.read().decode("utf-8"))
+    try:
+        with open_without_redirects(request, timeout=30) as response:
+            return json.loads(read_limited_response(response).decode("utf-8"))
+    except HTTPError as error:
+        raise TelegramRequestError(
+            f"Telegram request failed with HTTP status {error.code}"
+        ) from None
+    except (URLError, HTTPException, TimeoutError, OSError):
+        raise TelegramRequestError("Telegram network request failed") from None
 
 
 def _format_pct(value: Any) -> str:

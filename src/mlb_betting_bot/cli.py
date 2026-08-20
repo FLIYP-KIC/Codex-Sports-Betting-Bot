@@ -97,6 +97,7 @@ from mlb_betting_bot.runline_model import (
     train_runline_model,
 )
 from mlb_betting_bot.scoring import score_daily_card_with_odds
+from mlb_betting_bot.security import validate_worker_secret
 from mlb_betting_bot.slate_performance import build_slate_performance_report
 from mlb_betting_bot.storage import PostgresStore
 from mlb_betting_bot.statcast_features import materialize_statcast_cache
@@ -1802,6 +1803,10 @@ def serve(
     reload: bool = typer.Option(False, "--reload/--no-reload"),
 ) -> None:
     """Run the local signed worker API."""
+    try:
+        validate_worker_secret(load_settings().local_worker_secret)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="LOCAL_WORKER_SECRET") from exc
     uvicorn.run("mlb_betting_bot.worker:app", host=host, port=port, reload=reload)
 
 

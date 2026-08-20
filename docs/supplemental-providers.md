@@ -66,17 +66,29 @@ single media report is diagnostic only. An official source or two independent
 media URLs is required before a signal is marked scoring-eligible. In shadow mode
 even eligible signals remain diagnostic.
 
-Firecrawl is attempted first. Enable Crawl4AI only when required:
+Authenticated Firecrawl is attempted first. If it is unavailable, enable the
+authenticated Crawl4AI service by setting these values in `.env` (shell-only exports
+do not configure the worker container):
+
+```dotenv
+CRAWL4AI_ENABLED=true
+CRAWL4AI_API_TOKEN=<long random token>
+```
+
+Then start the separately guarded Compose profile:
 
 ```bash
-export CRAWL4AI_API_TOKEN='replace-with-a-long-random-token'
 docker compose --env-file .env -f infra/docker-compose.yml \
+  -f infra/docker-compose.crawl4ai.yml \
   --profile supplemental-crawler up -d crawl4ai
 ```
 
-The service uses a pinned image, loopback host port, dropped Linux capabilities,
-a read-only filesystem, bounded processes and memory, private temporary storage,
-and a health check. Firecrawl requests its one-hour URL cache and complete crawler
+The service uses a pinned image, loopback host port, a dedicated network shared only
+with the worker, dropped Linux capabilities, a read-only filesystem, bounded
+processes and memory, private temporary storage, and a health check. Keep the profile
+disabled until Chromium user-namespace/seccomp behavior is reviewed for the host;
+these controls do not make the embedded browser fully sandboxed. Firecrawl requests
+its one-hour URL cache and complete crawler
 responses are retained with URL/content hashes; unchanged content is not
 re-extracted or duplicated in normalized signals.
 

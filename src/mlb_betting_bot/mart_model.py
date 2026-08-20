@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from io import BytesIO
 from dataclasses import dataclass
 from datetime import date, datetime, time, timezone
 from pathlib import Path
@@ -11,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from mlb_betting_bot.backtesting import DEFAULT_SPLIT
+from mlb_betting_bot.artifact_security import artifact_sha256, read_verified_model_artifact
 from mlb_betting_bot.ballparks import BALLPARKS
 from mlb_betting_bot.metrics import brier_score, log_loss, mean_absolute_error
 from mlb_betting_bot.modeling import GamePrediction
@@ -228,6 +230,11 @@ def train_mart_baseline_model(
         "trained_at": timestamp,
     }
     joblib.dump(model_payload, model_artifact)
+    metrics["artifact_security"] = {
+        "model_bytes": model_artifact.stat().st_size,
+        "model_sha256": artifact_sha256(model_artifact),
+        "verified_before_deserialization": True,
+    }
     metrics_artifact.write_text(json.dumps(metrics, indent=2, sort_keys=True))
     predictions.to_csv(predictions_artifact, index=False)
 
@@ -256,10 +263,17 @@ def build_model_run_payload(result: MartTrainingResult) -> dict[str, Any]:
     }
 
 
-def load_mart_model_artifact(model_artifact: Path) -> dict[str, Any]:
-    if not model_artifact.exists():
-        raise FileNotFoundError(f"Model artifact does not exist: {model_artifact}")
-    payload = joblib.load(model_artifact)
+def load_mart_model_artifact(
+    model_artifact: Path,
+    *,
+    expected_sha256: str | None = None,
+) -> dict[str, Any]:
+    verified, _ = read_verified_model_artifact(
+        model_artifact,
+        digest_env="MLB_BOT_MART_MODEL_SHA256",
+        expected_sha256=expected_sha256,
+    )
+    payload = joblib.load(BytesIO(verified))
     missing = {"moneyline_model", "totals_model", "feature_columns"} - set(payload)
     if missing:
         raise ValueError("Model artifact is missing keys: " + ", ".join(sorted(missing)))
@@ -275,6 +289,7 @@ def predict_live_games_with_artifact(
     *,
     as_of: datetime | None = None,
     weather_by_game: dict[int, dict[str, Any]] | None = None,
+    expected_sha256: str | None = None,
 ) -> list[GamePrediction]:
     rows = build_live_mart_feature_rows(
         games,
@@ -285,7 +300,10 @@ def predict_live_games_with_artifact(
     if not rows:
         return []
 
-    payload = load_mart_model_artifact(model_artifact)
+    payload = load_mart_model_artifact(
+        model_artifact,
+        expected_sha256=expected_sha256,
+    )
     frame = pd.DataFrame([row.features for row in rows])
     features = frame[MART_FEATURE_COLUMNS]
     probabilities = payload["moneyline_model"].predict_proba(features)[:, 1]

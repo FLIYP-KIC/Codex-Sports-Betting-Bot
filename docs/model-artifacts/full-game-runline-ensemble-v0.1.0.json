@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "artifact_id": "full-game-runline-ensemble/20260818T180727Z",
+  "audit_date": "2026-08-19",
+  "source_provenance": {
+    "exact_generation_commit": null,
+    "generated_from_uncommitted_worktree": true,
+    "reproducible_source_commit": "25235b9a1069265a9bdfd675859a6dce3525560c",
+    "reproducible_source_uv_lock_sha256": "7b28f3ed2032b70cc8f748402826ddb0a25be86663de13ed66a6b4895f2879fa"
+  },
+  "model_name": "full-game-runline-ensemble",
+  "model_version": "0.1.0",
+  "target": "full_game_runline_standard_1_5",
+  "class_order": [
+    "AWAY_2_PLUS",
+    "ONE_RUN_GAME",
+    "HOME_2_PLUS"
+  ],
+  "recommendation_mode": "shadow_watchlist",
+  "stakes_enabled": false,
+  "training": {
+    "date_min": "2016-04-03",
+    "date_max": "2025-09-28",
+    "source_games": 22764,
+    "eligible_games": 22763,
+    "excluded_ties": 1,
+    "deployment_weights": {
+      "hist_gradient_boosting": 0.5,
+      "multinomial_logistic": 0.42,
+      "negative_binomial_score": 0.08
+    },
+    "calibration": "temperature"
+  },
+  "input_snapshot": {
+    "kind": "private DuckDB containing the mart and identity-v2 tables",
+    "bytes": 117190656,
+    "modified_at": "2026-08-18T11:06:17-07:00",
+    "sha256": "c5ecdb2fed438822133b3d07cfc1b70ff5c892130cb9b63a53bdcd814eb170b7",
+    "committed": false
+  },
+  "historical_identity_v2": {
+    "source_events": 26313,
+    "matched_events": 26081,
+    "unmatched_quarantined_events": 232,
+    "ambiguous_events": 0,
+    "invalid_source_events": 0,
+    "duplicate_conflicts": 0,
+    "source_event_fanout": 0,
+    "eligible_staged_rows": 182519,
+    "eligible_runline_rows": 52160,
+    "collided_kaggle_matchup_keys": 225,
+    "separate_canonical_games_from_collisions": 450
+  },
+  "locked_2025_confirmation": {
+    "games": 2430,
+    "ensemble_log_loss": 1.085585,
+    "calibrated_logistic_log_loss": 1.087862,
+    "empirical_prior_log_loss": 1.095758,
+    "ensemble_brier": 0.657862,
+    "ensemble_ece": 0.019918,
+    "doubleheader_games": 56,
+    "doubleheader_ece": 0.092838
+  },
+  "priced_shadow_backtest": {
+    "priced_data_years": "2019-2021 only",
+    "priced_games": 5756,
+    "exact_complementary_pairs": 11491,
+    "selected_sides_at_three_percent_edge": 3633,
+    "profit_units": -129.1303,
+    "roi_pct": -3.5544,
+    "roi_pct_95_interval": [-6.8238, -0.375],
+    "timestamp_aligned_rows": 0,
+    "market_blend_enabled": false,
+    "verdict": "negative retrospective 2019-2021 closing-price diagnostic; not a timestamp-aligned deployment backtest; promotion blocked"
+  },
+  "prospective_evidence_at_audit": {
+    "completed_shadow_slates": 1,
+    "zero_stake_candidates": 7,
+    "exact_closing_lines": 0,
+    "completed_calibration_games": 15
+  },
+  "files": {
+    "metrics.json": {
+      "bytes": 52769,
+      "sha256": "abb06c897ea953c4076b5c573af257bb0ad572f96e92b42d0de8b3e390731a8c"
+    },
+    "model-card.json": {
+      "bytes": 9568,
+      "sha256": "f382d74e4abc2f8500dcaa13a3cce7e3e78ee87c134e182ad9803dc9e890a3c4"
+    },
+    "model.joblib": {
+      "bytes": 335188,
+      "sha256": "3d86670173291d1e7920efd886717eaa88b58b91862a9532f677ad249af63f20",
+      "committed": false,
+      "trusted_local_artifact_only": true
+    },
+    "predictions.csv": {
+      "bytes": 5865896,
+      "sha256": "10db838f19796e10428a5dcc9582392e43e462ef7bf51827f0d513d410a6402f",
+      "committed": false
+    },
+    "priced-runline-shadow.csv": {
+      "bytes": 1624294,
+      "sha256": "6e957976dcec58558e60957ea2f3efad338e6b585759728acfd99be2b77e916f",
+      "committed": false
+    }
+  },
+  "training_command": "uv run mlb-bot train-runline-model --no-record-db",
+  "reproduction_requirements": "Use the reproducible source commit and lock plus a trusted private DuckDB whose digest matches input_snapshot.sha256; the command alone is insufficient.",
+  "promotion_blockers": [
+    "negative priced historical ROI",
+    "no timestamp-aligned historical odds or CLV",
+    "zero exact prospective closing lines at audit",
+    "prospective slate and candidate minimums not met",
+    "artifact predates the current offline subgroup gate; its 56 locked-holdout doubleheader games are below the current 100-game minimum",
+    "locked-holdout doubleheader ECE of 0.092838 exceeds overall ECE plus the current 0.03 tolerance"
+  ]
+}

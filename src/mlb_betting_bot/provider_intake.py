@@ -347,20 +347,20 @@ def capability_probe(
     else:
         result["api_sports"] = {"status": "missing_key"}
     if settings.sharpapi_enabled and settings.sharpapi_key:
+        client = sharpapi_client or SharpAPIClient(
+            settings.sharpapi_key,
+            settings.sharpapi_api_url,
+        )
         quota = _probe_quota(
             store,
             provider="sharpapi",
             usage_date=probe_date,
-            requests=1,
+            requests=int(getattr(client, "retries", 0)) + 1,
             requests_limit=settings.sharpapi_daily_budget,
         )
         if quota is not None and not quota["allowed"]:
             result["sharpapi"] = {"status": "skipped_quota", "quota": quota}
         else:
-            client = sharpapi_client or SharpAPIClient(
-                settings.sharpapi_key,
-                settings.sharpapi_api_url,
-            )
             endpoints = {
                 "run_line_odds": _probe_endpoint(
                     client.fetch_mlb_run_lines,

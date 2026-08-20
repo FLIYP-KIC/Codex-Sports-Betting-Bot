@@ -106,6 +106,28 @@ def test_scheduled_delivery_error_is_not_automatically_retried() -> None:
     assert "uncertain Telegram response" in store.finishes[0]["error"]
 
 
+def test_scheduled_delivery_never_persists_bot_token_from_error() -> None:
+    store = FakeStore()
+    token = "sensitive-telegram-bot-token"
+
+    def sender(bot_token, chat_id, text):
+        raise RuntimeError(f"failed URL https://api.telegram.org/bot{bot_token}/sendMessage")
+
+    with pytest.raises(RuntimeError):
+        deliver_telegram_message(
+            store=store,
+            bot_token=token,
+            chat_id="chat",
+            message_type="daily_card",
+            text="card",
+            notification_key="2026-07-12:redaction",
+            sender=sender,
+        )
+
+    assert token not in store.finishes[0]["error"]
+    assert "[REDACTED]" in store.finishes[0]["error"]
+
+
 def test_manual_delivery_keeps_existing_non_deduplicated_behavior() -> None:
     store = FakeStore()
     calls = 0

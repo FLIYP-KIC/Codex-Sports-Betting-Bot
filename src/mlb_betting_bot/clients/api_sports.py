@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
@@ -9,11 +9,11 @@ from mlb_betting_bot.clients.provider_http import ProviderResponse, Transport, r
 
 @dataclass(frozen=True)
 class APISportsClient:
-    api_key: str
-    base_url: str = "https://v1.baseball.api-sports.io"
+    api_key: str = field(repr=False)
+    base_url: str = field(default="https://v1.baseball.api-sports.io", repr=False)
     timeout: float = 20
     retries: int = 1
-    transport: Transport | None = None
+    transport: Transport | None = field(default=None, repr=False)
 
     def fetch_leagues(self, search: str = "MLB") -> ProviderResponse:
         return self._get("leagues", {"search": search})

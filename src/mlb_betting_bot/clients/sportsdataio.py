@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from mlb_betting_bot.clients.provider_http import Transport, request_json
@@ -8,10 +8,10 @@ from mlb_betting_bot.clients.provider_http import Transport, request_json
 
 @dataclass(frozen=True)
 class SportsDataIOTrialClient:
-    api_key: str
-    base_url: str = "https://api.sportsdata.io/v3/mlb"
+    api_key: str = field(repr=False)
+    base_url: str = field(default="https://api.sportsdata.io/v3/mlb", repr=False)
     timeout: float = 20
-    transport: Transport | None = None
+    transport: Transport | None = field(default=None, repr=False)
 
     def probe_contract(self) -> dict[str, Any]:
         response = request_json(

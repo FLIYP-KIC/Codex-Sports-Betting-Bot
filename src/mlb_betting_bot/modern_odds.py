@@ -6,13 +6,21 @@ import os
 import re
 import tempfile
 import time as time_module
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any, Callable, Iterable
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import urlopen
 from zoneinfo import ZoneInfo
+
+from mlb_betting_bot.clients.provider_http import read_limited_response
+from mlb_betting_bot.odds import (
+    _open_without_redirects,
+    _raise_safe_request_error,
+    _validate_odds_base_url,
+)
 
 
 HISTORICAL_ODDS_CREDITS_PER_REGION_MARKET = 10
@@ -112,9 +120,9 @@ class ModernOddsRecord:
 
 @dataclass(frozen=True)
 class TheOddsAPIHistoricalClient:
-    api_key: str
-    base_url: str = "https://api.the-odds-api.com/v4"
-    opener: Callable[..., Any] = urlopen
+    api_key: str = field(repr=False)
+    base_url: str = field(default="https://api.the-odds-api.com/v4", repr=False)
+    opener: Callable[..., Any] = field(default=_open_without_redirects, repr=False)
 
     def fetch_mlb_snapshot(
         self,
@@ -125,6 +133,7 @@ class TheOddsAPIHistoricalClient:
         bookmakers: tuple[str, ...] | None = None,
     ) -> HistoricalOddsSnapshot:
         requested_at = _ensure_aware(requested_at)
+        _validate_odds_base_url(self.base_url)
         params = {
             "apiKey": self.api_key,
             "regions": ",".join(regions),
@@ -135,8 +144,11 @@ class TheOddsAPIHistoricalClient:
         if bookmakers:
             params["bookmakers"] = ",".join(bookmakers)
         url = f"{self.base_url}/historical/sports/baseball_mlb/odds?{urlencode(params)}"
-        with self.opener(url, timeout=30) as response:
-            payload = json.loads(response.read().decode("utf-8"))
+        try:
+            with self.opener(url, timeout=30) as response:
+                payload = json.loads(read_limited_response(response).decode("utf-8"))
+        except (HTTPError, URLError, HTTPException, TimeoutError, OSError) as error:
+            _raise_safe_request_error(error)
         if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
             raise ValueError("Expected The Odds API historical response wrapper")
         snapshot_at = _parse_datetime(payload.get("timestamp"))

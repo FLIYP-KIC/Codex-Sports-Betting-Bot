@@ -46,14 +46,24 @@ def collect_supplemental_context(
     }
     if not urls:
         return {**result, "status": "skipped_no_sources"}
-    firecrawl = firecrawl_client or FirecrawlClient(
-        settings.firecrawl_api_url,
-        settings.firecrawl_api_version,
-        settings.firecrawl_api_key,
-    )
+    firecrawl = firecrawl_client
+    firecrawl_api_key = getattr(settings, "firecrawl_api_key", None)
+    if firecrawl is None and firecrawl_api_key:
+        firecrawl = FirecrawlClient(
+            settings.firecrawl_api_url,
+            settings.firecrawl_api_version,
+            firecrawl_api_key,
+        )
     crawl4ai = crawl4ai_client
-    if crawl4ai is None and settings.crawl4ai_enabled:
-        crawl4ai = Crawl4AIClient(settings.crawl4ai_api_url, settings.crawl4ai_api_token)
+    crawl4ai_api_token = getattr(settings, "crawl4ai_api_token", None)
+    if (
+        crawl4ai is None
+        and getattr(settings, "crawl4ai_enabled", False)
+        and crawl4ai_api_token
+    ):
+        crawl4ai = Crawl4AIClient(settings.crawl4ai_api_url, crawl4ai_api_token)
+    if firecrawl is None and crawl4ai is None:
+        return {**result, "status": "skipped_crawler_auth_required"}
     extracted: list[dict[str, Any]] = []
     for url in urls:
         rejection = validate_source_url(url)
@@ -61,19 +71,7 @@ def collect_supplemental_context(
             result["rejected"].append({"url": url, "reason": rejection})
             continue
         result["attempted"] += 1
-        provider = "firecrawl_context"
-        try:
-            payload = firecrawl.scrape(url)
-            markdown = _markdown(payload)
-            if not markdown:
-                raise ValueError("Firecrawl returned no markdown")
-            result["firecrawl_success"] += 1
-        except Exception as firecrawl_error:  # noqa: BLE001 - crawler boundary
-            if not crawl4ai:
-                result["errors"].append(
-                    {"url": url, "provider": provider, "error": _error(firecrawl_error)}
-                )
-                continue
+        if firecrawl is None:
             provider = "crawl4ai_context"
             try:
                 payload = crawl4ai.crawl(url)
@@ -86,12 +84,53 @@ def collect_supplemental_context(
                     {"url": url, "provider": provider, "error": _error(crawl_error)}
                 )
                 continue
+        else:
+            provider = "firecrawl_context"
+            try:
+                payload = firecrawl.scrape(url)
+                markdown = _markdown(payload)
+                if not markdown:
+                    raise ValueError("Firecrawl returned no markdown")
+                result["firecrawl_success"] += 1
+            except Exception as firecrawl_error:  # noqa: BLE001 - crawler boundary
+                if not crawl4ai:
+                    result["errors"].append(
+                        {"url": url, "provider": provider, "error": _error(firecrawl_error)}
+                    )
+                    continue
+                provider = "crawl4ai_context"
+                try:
+                    payload = crawl4ai.crawl(url)
+                    markdown = _markdown(payload)
+                    if not markdown:
+                        raise ValueError("Crawl4AI returned no markdown")
+                    result["crawl4ai_fallback"] += 1
+                except Exception as crawl_error:  # noqa: BLE001 - crawler boundary
+                    result["errors"].append(
+                        {"url": url, "provider": provider, "error": _error(crawl_error)}
+                    )
+                    continue
+        resolved_url = _resolved_source_url(payload)
+        redirect_rejection = validate_resolved_source_url(url, resolved_url)
+        if redirect_rejection:
+            result["rejected"].append(
+                {
+                    "url": url,
+                    "resolved_url": resolved_url,
+                    "reason": redirect_rejection,
+                }
+            )
+            continue
         content_hash = hashlib.sha256(markdown.encode("utf-8")).hexdigest()
         if hasattr(store, "save_raw_payload"):
             store.save_raw_payload(
                 provider,
                 "/v2/scrape" if provider == "firecrawl_context" else "/crawl",
-                {"url": url, "content_hash": content_hash},
+                {
+                    "url": url,
+                    "resolved_url": resolved_url,
+                    "content_hash": content_hash,
+                },
                 payload,
             )
         if store.latest_supplemental_content_hash(url) == content_hash:
@@ -100,7 +139,7 @@ def collect_supplemental_context(
         extracted.extend(
             extract_context_signals(
                 markdown,
-                source_url=url,
+                source_url=str(resolved_url),
                 provider=provider,
                 card_date=card_date,
                 content_hash=content_hash,
@@ -139,6 +178,19 @@ def validate_source_url(url: str) -> str | None:
         return "sportsbook and odds pages are not allowed"
     if parsed.username or parsed.password:
         return "authenticated URLs are not allowed"
+    return None
+
+
+def validate_resolved_source_url(requested_url: str, resolved_url: str | None) -> str | None:
+    if not resolved_url:
+        return "crawler did not report the final source URL"
+    rejection = validate_source_url(resolved_url)
+    if rejection:
+        return f"resolved source rejected: {rejection}"
+    requested_host = _normalized_host(requested_url)
+    resolved_host = _normalized_host(resolved_url)
+    if requested_host != resolved_host:
+        return "crawler final host differs from the reviewed requested host"
     return None
 
 
@@ -196,10 +248,15 @@ def extract_context_signals(
 
 def corroborate_signals(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     sources = Counter(
-        (row["signal_type"], row["subject"].lower(), row["source_url"]) for row in records
+        (
+            row["signal_type"],
+            row["subject"].lower(),
+            _normalized_host(row["source_url"]),
+        )
+        for row in records
     )
     corroboration = Counter()
-    for signal_type, subject, source_url in sources:
+    for signal_type, subject, _source_host in sources:
         corroboration[(signal_type, subject)] += 1
     result = []
     for row in records:
@@ -225,6 +282,34 @@ def _markdown(payload: Any) -> str:
         value = results[0].get("markdown") or results[0].get("cleaned_html")
         return value if isinstance(value, str) else ""
     return ""
+
+
+def _resolved_source_url(payload: Any) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    candidates: list[Any] = [payload.get("redirected_url"), payload.get("url")]
+    data = payload.get("data")
+    if isinstance(data, dict):
+        candidates.extend((data.get("redirected_url"), data.get("url")))
+        metadata = data.get("metadata")
+        if isinstance(metadata, dict):
+            candidates.extend(
+                (
+                    metadata.get("redirected_url"),
+                    metadata.get("url"),
+                    metadata.get("sourceURL"),
+                    metadata.get("sourceUrl"),
+                )
+            )
+    results = payload.get("results")
+    if isinstance(results, list) and results and isinstance(results[0], dict):
+        candidates.extend((results[0].get("redirected_url"), results[0].get("url")))
+    return next((value for value in candidates if isinstance(value, str) and value), None)
+
+
+def _normalized_host(url: str) -> str:
+    host = (urlparse(url).hostname or "").lower()
+    return host.removeprefix("www.")
 
 
 def _aware(value: datetime) -> datetime:

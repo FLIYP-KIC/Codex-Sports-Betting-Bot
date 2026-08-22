@@ -1092,18 +1092,26 @@ const RUNLINE_PROMOTION_SQL = `
     FROM closing_pair_candidates
     WHERE evidence_rank = 1
   ),
-  ranked_runline_predictions AS (
+  ranked_runline_prediction_sets AS (
     SELECT
       predictions.mlb_game_pk,
-      predictions.selection,
-      predictions.probability,
+      predictions.model_run_id,
       predictions.as_of,
-      games.home_score,
-      games.away_score,
+      max(games.home_score)::int AS home_score,
+      max(games.away_score)::int AS away_score,
+      max(predictions.probability) FILTER (
+        WHERE predictions.selection = 'AWAY_2_PLUS'
+      ) AS away_2_plus_probability,
+      max(predictions.probability) FILTER (
+        WHERE predictions.selection = 'ONE_RUN_GAME'
+      ) AS one_run_probability,
+      max(predictions.probability) FILTER (
+        WHERE predictions.selection = 'HOME_2_PLUS'
+      ) AS home_2_plus_probability,
       row_number() OVER (
-        PARTITION BY predictions.mlb_game_pk, predictions.selection
-        ORDER BY predictions.as_of DESC, predictions.id DESC
-      ) AS prediction_rank
+        PARTITION BY predictions.mlb_game_pk
+        ORDER BY predictions.as_of DESC, max(predictions.id) DESC
+      ) AS prediction_set_rank
     FROM predictions
     JOIN model_runs ON model_runs.id = predictions.model_run_id
     JOIN games ON games.mlb_game_pk = predictions.mlb_game_pk
@@ -1122,21 +1130,22 @@ const RUNLINE_PROMOTION_SQL = `
         games.start_time IS NULL
         OR predictions.as_of < games.start_time
       )
+    GROUP BY predictions.mlb_game_pk, predictions.model_run_id, predictions.as_of
+    HAVING count(*) = 3
+       AND count(DISTINCT predictions.selection) = 3
+       AND abs(sum(predictions.probability) - 1.0) < 0.000001
   ),
   prospective_prediction_games AS (
     SELECT
       mlb_game_pk,
-      max(home_score)::int AS home_score,
-      max(away_score)::int AS away_score,
-      max(as_of) AS evidence_at,
-      max(probability) FILTER (WHERE selection = 'AWAY_2_PLUS') AS away_2_plus_probability,
-      max(probability) FILTER (WHERE selection = 'ONE_RUN_GAME') AS one_run_probability,
-      max(probability) FILTER (WHERE selection = 'HOME_2_PLUS') AS home_2_plus_probability
-    FROM ranked_runline_predictions
-    WHERE prediction_rank = 1
-    GROUP BY mlb_game_pk
-    HAVING count(*) = 3
-       AND abs(sum(probability) - 1.0) < 0.000001
+      home_score,
+      away_score,
+      as_of AS evidence_at,
+      away_2_plus_probability,
+      one_run_probability,
+      home_2_plus_probability
+    FROM ranked_runline_prediction_sets
+    WHERE prediction_set_rank = 1
   ),
   prospective_calibration_long AS (
     SELECT

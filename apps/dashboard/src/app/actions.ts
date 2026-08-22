@@ -88,6 +88,8 @@ export async function generateDailyPicksAction(formData: FormData) {
     ...process.env,
     PYTHONPATH: path.join(repoRoot, "src"),
   };
+  const oddsFlag =
+    process.env.DASHBOARD_ALLOW_ODDS_FETCH === "true" ? "--use-odds" : "--no-use-odds";
   await execFileAsync(
     "python3",
     [
@@ -101,7 +103,7 @@ export async function generateDailyPicksAction(formData: FormData) {
       "--ingest-end-date",
       cardDate,
       "--no-send-telegram",
-      "--use-odds",
+      oddsFlag,
       "--use-trained-model",
       "--use-polymarket",
     ],

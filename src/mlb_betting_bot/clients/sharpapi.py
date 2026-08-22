@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from mlb_betting_bot.clients.provider_http import ProviderResponse, Transport, request_json
@@ -10,11 +10,11 @@ from mlb_betting_bot.clients.provider_http import ProviderResponse, Transport, r
 class SharpAPIClient:
     """Bounded free-tier client for delayed auxiliary MLB run-line quotes."""
 
-    api_key: str
-    base_url: str = "https://api.sharpapi.io"
+    api_key: str = field(repr=False)
+    base_url: str = field(default="https://api.sharpapi.io", repr=False)
     timeout: float = 20
     retries: int = 1
-    transport: Transport | None = None
+    transport: Transport | None = field(default=None, repr=False)
 
     def fetch_mlb_run_lines(self, *, cursor: str | None = None) -> ProviderResponse:
         params: dict[str, Any] = {

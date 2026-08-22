@@ -44,7 +44,8 @@ MLB betting bot plan.
   GitHub sources, Kaggle datasets, and pybaseball Statcast ranges.
 - Local Next.js dashboard under `apps/dashboard`.
 - Supabase env/config support for a shared cloud data log used by multiple bots.
-- Firecrawl self-host bootstrap script using the official upstream repository.
+- Authenticated Firecrawl client support for a separately managed, version-pinned
+  loopback/internal deployment; unsafe upstream bootstrapping is intentionally absent.
 
 ## Supabase Shared Log
 
@@ -71,7 +72,7 @@ MLB betting bot plan.
 ## Recommended First Run
 
 ```bash
-cp .env.example .env
+python3 scripts/local_secrets.py init
 docker compose --env-file .env -f infra/docker-compose.yml up -d postgres
 python3 -m venv .venv
 source .venv/bin/activate

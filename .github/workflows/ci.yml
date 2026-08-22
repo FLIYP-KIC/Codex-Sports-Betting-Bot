@@ -1,0 +1,189 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MLB_BOT_TEST_BLOCK_EXTERNAL_NETWORK: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: 0.11.6
+          enable-cache: true
+      - name: Install Python
+        run: uv python install 3.12
+      - name: Sync locked dependencies
+        run: uv sync --frozen --extra dev --python 3.12
+      - name: Lint
+        run: uv run ruff check .
+      - name: Test
+        run: uv run pytest -q
+      - name: Audit production dependencies
+        run: >-
+          uv export --frozen --no-dev --no-emit-project --format requirements-txt |
+          uv run pip-audit --no-deps --disable-pip -r /dev/stdin
+
+  workflow-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: 0.11.6
+          enable-cache: false
+      - name: Validate workflow syntax
+        run: |
+          curl --fail --location --silent --show-error \
+            --output /tmp/actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz" | sha256sum --check --strict
+          tar --extract --gzip --file /tmp/actionlint.tar.gz --directory /tmp actionlint
+          /tmp/actionlint .github/workflows/ci.yml
+      - name: Audit workflow security
+        run: uvx --from zizmor==1.29.0 zizmor .github/workflows/ci.yml
+
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+      - name: Enable pnpm
+        run: corepack enable
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Audit production dependencies
+        run: pnpm audit --prod --audit-level=high
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Build dashboard
+        run: pnpm dashboard:build
+      - name: Smoke-test secure Sharp override
+        run: >-
+          pnpm --dir apps/dashboard exec node -e
+          "const s=require('next/dist/server/image-optimizer').getSharp();
+          if(s.versions.sharp!=='0.35.3')process.exit(1);
+          s({create:{width:2,height:2,channels:4,background:'red'}}).png().toBuffer().then(b=>{if(!b.length)process.exit(1)})"
+
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:16bc17c64a573ef34162af9298258d1aec548232985b33ed7b1eac33ba35c229
+        env:
+          POSTGRES_DB: mlb_betting
+          POSTGRES_USER: mlb_bot
+          POSTGRES_PASSWORD: integration-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mlb_bot -d mlb_betting"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://mlb_bot:integration-only-password@127.0.0.1:5432/mlb_betting
+      RUN_POSTGRES_INTEGRATION: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: 0.11.6
+          enable-cache: true
+      - name: Install Python
+        run: uv python install 3.12
+      - name: Sync locked dependencies
+        run: uv sync --frozen --extra dev --python 3.12
+      - name: Verify idempotent migrations
+        run: uv run mlb-bot migrate && uv run mlb-bot migrate
+      - name: Run bounded Postgres release tests
+        run: uv run pytest -q tests/test_scheduler_release_integration.py
+
+  runtime-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      POSTGRES_PASSWORD: compose-validation-only
+      LOCAL_WORKER_SECRET: compose-${{ github.run_id }}-${{ github.run_attempt }}-validation-only
+      CRAWL4AI_API_TOKEN: crawler-${{ github.run_id }}-${{ github.run_attempt }}-validation-only
+      LOCAL_UID: "1000"
+      LOCAL_GID: "1000"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate Compose security without logging expanded secrets
+        run: >-
+          docker compose
+          -f infra/docker-compose.yml
+          -f infra/docker-compose.crawl4ai.yml
+          --profile supplemental-crawler
+          config --format json |
+          python scripts/validate_compose_security.py
+      - name: Build locked runtime image
+        run: docker build --file infra/Dockerfile --tag mlb-betting-bot:ci .
+      - name: Smoke-test runtime image
+        run: >-
+          docker run --rm --entrypoint python mlb-betting-bot:ci -c
+          "import cryptography, PIL, mlb_betting_bot; assert cryptography.__version__ == '50.0.0'; assert PIL.__version__ == '12.3.0'"
+      - name: Scan runtime image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: mlb-betting-bot:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan for secrets
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"

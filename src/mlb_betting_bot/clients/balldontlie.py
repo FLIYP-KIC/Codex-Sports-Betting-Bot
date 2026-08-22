@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
@@ -9,11 +9,11 @@ from mlb_betting_bot.clients.provider_http import ProviderResponse, Transport, r
 
 @dataclass(frozen=True)
 class BallDontLieClient:
-    api_key: str
-    base_url: str = "https://api.balldontlie.io/mlb/v1"
+    api_key: str = field(repr=False)
+    base_url: str = field(default="https://api.balldontlie.io/mlb/v1", repr=False)
     timeout: float = 20
     retries: int = 0
-    transport: Transport | None = None
+    transport: Transport | None = field(default=None, repr=False)
 
     def fetch_teams(self) -> ProviderResponse:
         return self._get("teams")

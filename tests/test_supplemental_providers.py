@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from types import SimpleNamespace
 from urllib.error import URLError
 
 import pytest
@@ -16,12 +17,49 @@ from mlb_betting_bot.clients.sharpapi import SharpAPIClient
 from mlb_betting_bot.clients.sportsdataio import SportsDataIOTrialClient
 from mlb_betting_bot.provider_intake import (
     apply_provider_diagnostics_to_card,
+    capability_probe,
     normalize_api_sports_odds,
     normalize_sharpapi_runlines,
     reconcile_game_observations,
     resolve_api_sports_league,
 )
 from mlb_betting_bot.storage import provider_request_allowed
+
+
+def test_sharpapi_probe_reserves_retry_budget_before_network_call() -> None:
+    claims: list[dict] = []
+
+    class QuotaStore:
+        def claim_provider_requests(self, **kwargs):
+            claims.append(kwargs)
+            return {"allowed": False}
+
+    network_called = False
+
+    def transport(request, timeout):
+        nonlocal network_called
+        network_called = True
+        raise AssertionError("quota rejection must happen before network access")
+
+    settings = SimpleNamespace(
+        balldontlie_api_key=None,
+        api_sports_api_key=None,
+        sharpapi_enabled=True,
+        sharpapi_key="secret",
+        sharpapi_api_url="https://api.sharpapi.io",
+        sharpapi_daily_budget=24,
+        sportsdataio_api_key=None,
+        sportsdataio_contract_test_enabled=True,
+    )
+    result = capability_probe(
+        settings,
+        store=QuotaStore(),
+        sharpapi_client=SharpAPIClient("secret", retries=1, transport=transport),
+    )
+
+    assert claims[0]["requests"] == 2
+    assert result["sharpapi"]["status"] == "skipped_quota"
+    assert network_called is False
 
 
 def test_balldontlie_uses_authorization_header_and_free_games_endpoint() -> None:

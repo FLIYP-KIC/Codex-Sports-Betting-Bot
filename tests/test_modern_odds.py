@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 from datetime import date, datetime, timezone
+from urllib.error import HTTPError, URLError
 
 import duckdb
 import pytest
 
+from mlb_betting_bot.clients.provider_http import ProviderHTTPError
 from mlb_betting_bot.modern_odds import (
     HistoricalOddsSnapshot,
     TheOddsAPIHistoricalClient,
@@ -17,6 +19,7 @@ from mlb_betting_bot.modern_odds import (
     match_event_to_mlb_game,
     run_historical_backfill,
 )
+from mlb_betting_bot.odds import TheOddsAPIRequestError
 
 
 def _games() -> list[dict]:
@@ -106,7 +109,7 @@ class _Response:
     def __exit__(self, *args):
         return None
 
-    def read(self) -> bytes:
+    def read(self, _size=-1) -> bytes:
         return json.dumps(self.payload).encode()
 
 
@@ -129,6 +132,51 @@ def test_historical_client_parses_provider_snapshot_wrapper() -> None:
     assert response.snapshot_at == requested
     assert response.previous_snapshot_at.isoformat() == "2025-07-01T22:00:00+00:00"
     assert len(response.events) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        HTTPError(
+            "https://api.the-odds-api.com/v4/historical?apiKey=secret",
+            403,
+            "apiKey=secret",
+            {},
+            None,
+        ),
+        URLError("https://collector.invalid/?apiKey=secret"),
+    ],
+)
+def test_historical_client_redacts_provider_request_errors(error) -> None:
+    def opener(*_args, **_kwargs):
+        raise error
+
+    client = TheOddsAPIHistoricalClient("secret", opener=opener)
+
+    with pytest.raises(TheOddsAPIRequestError) as raised:
+        client.fetch_mlb_snapshot(datetime(2025, 7, 1, 22, 5, tzinfo=timezone.utc))
+
+    assert "secret" not in str(raised.value)
+    assert "https://" not in str(raised.value)
+    assert raised.value.__suppress_context__ is True
+
+
+def test_historical_client_repr_does_not_expose_api_key() -> None:
+    assert "secret" not in repr(TheOddsAPIHistoricalClient("secret"))
+
+
+def test_historical_client_rejects_oversized_response() -> None:
+    class OversizedResponse(_Response):
+        def read(self, size=-1):
+            return b"x" * size
+
+    client = TheOddsAPIHistoricalClient(
+        "secret",
+        opener=lambda *_args, **_kwargs: OversizedResponse({}),
+    )
+
+    with pytest.raises(ProviderHTTPError, match="exceeded"):
+        client.fetch_mlb_snapshot(datetime(2025, 7, 1, 22, 5, tzinfo=timezone.utc))
 
 
 def test_backfill_plan_deduplicates_times_and_calculates_credit_ceiling() -> None:

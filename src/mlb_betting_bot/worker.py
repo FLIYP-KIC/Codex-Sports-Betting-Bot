@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncIterator
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Request
@@ -28,7 +29,12 @@ from mlb_betting_bot.provider_intake import (
     collect_provider_intake,
 )
 from mlb_betting_bot.scoring import score_daily_card_with_odds
-from mlb_betting_bot.security import verify_signature
+from mlb_betting_bot.security import (
+    WORKER_SIGNATURE_TOLERANCE_SECONDS,
+    NonceReplayGuard,
+    validate_worker_secret,
+    verify_signature,
+)
 from mlb_betting_bot.storage import PostgresStore
 from mlb_betting_bot.supplemental_context import collect_supplemental_context
 from mlb_betting_bot.telegram import format_card_for_telegram, send_telegram_message
@@ -39,7 +45,23 @@ from mlb_betting_bot.tightening import (
 )
 
 
-app = FastAPI(title="MLB Betting Bot Local Worker")
+MAX_SIGNED_REQUEST_BYTES = 1_048_576
+_nonce_guard = NonceReplayGuard()
+
+
+@asynccontextmanager
+async def _worker_lifespan(_: FastAPI) -> AsyncIterator[None]:
+    validate_worker_secret(_settings().local_worker_secret)
+    yield
+
+
+app = FastAPI(
+    title="MLB Betting Bot Local Worker",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+    lifespan=_worker_lifespan,
+)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -58,6 +80,13 @@ async def health() -> dict[str, str]:
 @app.get("/ready")
 async def ready() -> dict[str, str]:
     settings = _settings()
+    try:
+        validate_worker_secret(settings.local_worker_secret)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Worker authentication is unavailable",
+        ) from exc
     store = _store(settings)
     try:
         store.fetch_games(_today(settings), _today(settings))
@@ -66,7 +95,7 @@ async def ready() -> dict[str, str]:
     _, model_artifact = _resolve_trained_model(store)
     if model_artifact is None:
         raise HTTPException(status_code=503, detail="A trained model artifact is unavailable")
-    return {"status": "ready", "model_artifact": str(model_artifact)}
+    return {"status": "ready"}
 
 
 @app.post("/jobs/ingest/mlb")
@@ -311,15 +340,53 @@ async def _signed_payload(request: Request) -> dict[str, Any]:
 
 
 async def _verify_request(request: Request) -> bytes:
-    body = await request.body()
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            declared_bytes = int(content_length)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header") from exc
+        if declared_bytes < 0:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header")
+        if declared_bytes > MAX_SIGNED_REQUEST_BYTES:
+            raise HTTPException(status_code=413, detail="Request body is too large")
+    body = await _read_limited_body(request)
     settings = _settings()
-    if not settings.local_worker_secret:
-        raise HTTPException(status_code=500, detail="LOCAL_WORKER_SECRET is not configured")
+    try:
+        secret = validate_worker_secret(settings.local_worker_secret)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Worker authentication is unavailable",
+        ) from exc
     timestamp = request.headers.get("X-Worker-Timestamp")
+    nonce = request.headers.get("X-Worker-Nonce")
     signature = request.headers.get("X-Worker-Signature")
-    if not verify_signature(settings.local_worker_secret, body, timestamp, signature):
+    if not verify_signature(
+        secret,
+        body,
+        timestamp,
+        signature,
+        nonce=nonce,
+        method=request.method,
+        path=request.url.path,
+    ):
+        raise HTTPException(status_code=401, detail="Invalid request signature")
+    if not _nonce_guard.consume(
+        nonce,
+        expires_at=int(str(timestamp)) + WORKER_SIGNATURE_TOLERANCE_SECONDS,
+    ):
         raise HTTPException(status_code=401, detail="Invalid request signature")
     return body
+
+
+async def _read_limited_body(request: Request) -> bytes:
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_SIGNED_REQUEST_BYTES:
+            raise HTTPException(status_code=413, detail="Request body is too large")
+        body.extend(chunk)
+    return bytes(body)
 
 
 def _settings() -> Settings:

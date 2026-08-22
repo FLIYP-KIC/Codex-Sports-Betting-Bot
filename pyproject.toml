@@ -29,6 +29,7 @@ mlb-bot = "mlb_betting_bot.cli:app"
 
 [project.optional-dependencies]
 dev = [
+  "pip-audit==2.10.1",
   "pytest>=8.0",
   "ruff>=0.5",
 ]

@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from mlb_betting_bot.backtesting import DEFAULT_SPLIT
+from mlb_betting_bot.artifact_security import artifact_sha256, read_verified_model_artifact
 from mlb_betting_bot.mart_model import MART_FEATURE_COLUMNS, build_live_mart_feature_rows
 from mlb_betting_bot.modeling import GamePrediction, RunLineProjection
 from mlb_betting_bot.runline_backtest import evaluate_priced_runline_shadow
@@ -245,10 +247,13 @@ def train_runline_model(
         holdout["label_runline_class"].to_numpy(dtype=int),
         holdout_prior,
     )
+    validation_subgroup_metrics = _subgroup_metrics(validation, validation_calibrated)
+    holdout_subgroup_metrics = _subgroup_metrics(holdout, holdout_calibrated)
     promotion_gate = _promotion_gate(
         champion=holdout_metrics,
         logistic=holdout_component_metrics["calibrated_multinomial_logistic"],
         prior=holdout_prior_metrics,
+        subgroups=holdout_subgroup_metrics,
     )
 
     oof_components = {
@@ -350,8 +355,8 @@ def train_runline_model(
         },
         "baselines": {"holdout_empirical_prior": holdout_prior_metrics},
         "subgroups": {
-            "validation_2024": _subgroup_metrics(validation, validation_calibrated),
-            "holdout_2025": _subgroup_metrics(holdout, holdout_calibrated),
+            "validation_2024": validation_subgroup_metrics,
+            "holdout_2025": holdout_subgroup_metrics,
         },
         "priced_runline_backtest": priced_backtest.metrics,
         "promotion_gate": promotion_gate,
@@ -397,6 +402,11 @@ def train_runline_model(
         "promotion_gate": promotion_gate,
     }
     joblib.dump(payload, model_artifact)
+    metrics["artifact_security"] = {
+        "model_bytes": model_artifact.stat().st_size,
+        "model_sha256": artifact_sha256(model_artifact),
+        "verified_before_deserialization": True,
+    }
     metrics_artifact.write_text(json.dumps(metrics, indent=2, sort_keys=True))
     prediction_rows.to_csv(predictions_artifact, index=False)
     priced_backtest.evaluated.to_csv(priced_backtest_artifact, index=False)
@@ -621,10 +631,17 @@ def multiclass_log_loss(labels: np.ndarray, probabilities: np.ndarray) -> float:
     return float(-np.mean(np.log(np.clip(selected, _EPSILON, 1.0))))
 
 
-def load_runline_model_artifact(model_artifact: Path) -> dict[str, Any]:
-    if not model_artifact.exists():
-        raise FileNotFoundError(f"Run-line model artifact does not exist: {model_artifact}")
-    payload = joblib.load(model_artifact)
+def load_runline_model_artifact(
+    model_artifact: Path,
+    *,
+    expected_sha256: str | None = None,
+) -> dict[str, Any]:
+    verified, _ = read_verified_model_artifact(
+        model_artifact,
+        digest_env="MLB_BOT_RUNLINE_MODEL_SHA256",
+        expected_sha256=expected_sha256,
+    )
+    payload = joblib.load(BytesIO(verified))
     required = {
         "model_name",
         "model_version",
@@ -706,8 +723,12 @@ def predict_live_runline_projections(
     *,
     as_of: datetime | None = None,
     weather_by_game: dict[int, dict[str, Any]] | None = None,
+    expected_sha256: str | None = None,
 ) -> dict[int, RunLineProjection]:
-    payload = load_runline_model_artifact(model_artifact)
+    payload = load_runline_model_artifact(
+        model_artifact,
+        expected_sha256=expected_sha256,
+    )
     live_rows = build_live_mart_feature_rows(
         games,
         card_date,
@@ -762,6 +783,7 @@ def attach_runline_projections(
     *,
     as_of: datetime | None = None,
     weather_by_game: dict[int, dict[str, Any]] | None = None,
+    expected_sha256: str | None = None,
 ) -> list[GamePrediction]:
     projections = predict_live_runline_projections(
         games,
@@ -769,6 +791,7 @@ def attach_runline_projections(
         model_artifact,
         as_of=as_of,
         weather_by_game=weather_by_game,
+        expected_sha256=expected_sha256,
     )
     return [
         replace(prediction, runline_projection=projections.get(prediction.mlb_game_pk))
@@ -1283,8 +1306,11 @@ def _promotion_gate(
     champion: dict[str, Any],
     logistic: dict[str, Any],
     prior: dict[str, Any],
+    subgroups: dict[str, Any],
 ) -> dict[str, Any]:
     champion_loss = float(champion["log_loss"])
+    doubleheader = subgroups.get("doubleheader") or {"games": 0}
+    doubleheader_games = int(doubleheader.get("games") or 0)
     checks = {
         "beats_empirical_prior_log_loss": champion_loss < float(prior["log_loss"]),
         "beats_logistic_log_loss": champion_loss < float(logistic["log_loss"]),
@@ -1295,6 +1321,12 @@ def _promotion_gate(
             float(champion["ece"]) <= float(logistic["ece"]) + 0.01
         ),
         "finite_calibration": math.isfinite(float(champion["ece"])),
+        "doubleheader_sample_minimum": doubleheader_games >= 100,
+        "doubleheader_ece_not_materially_worse": (
+            doubleheader_games >= 100
+            and math.isfinite(float(doubleheader.get("ece", math.inf)))
+            and float(doubleheader["ece"]) <= float(champion["ece"]) + 0.03
+        ),
     }
     return {
         "comparison_baseline": "calibrated_multinomial_logistic",
@@ -1305,6 +1337,7 @@ def _promotion_gate(
             "priced_candidates": 100,
             "closing_line_coverage_min": 0.9,
             "doubleheader_mismatches_max": 0,
+            "completed_doubleheader_games_min": 25,
             "quota_overruns_max": 0,
             "positive_mean_no_vig_clv": True,
         },

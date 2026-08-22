@@ -67,6 +67,13 @@ def deliver_telegram_message(
             store.finish_telegram_notification(
                 notification_id,
                 status="error",
-                error=f"{type(exc).__name__}: {exc}",
+                error=_safe_delivery_error(exc, bot_token),
             )
         raise
+
+
+def _safe_delivery_error(error: BaseException, bot_token: str) -> str:
+    message = str(error).replace("\n", " ").replace("\r", " ")
+    if bot_token:
+        message = message.replace(bot_token, "[REDACTED]")
+    return f"{type(error).__name__}: {message[:300]}"

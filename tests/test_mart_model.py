@@ -4,6 +4,7 @@ from datetime import date, datetime, timezone
 
 import duckdb
 
+from mlb_betting_bot.artifact_security import artifact_sha256
 from mlb_betting_bot.historical_transform import (
     build_mlb_game_backtest_mart,
     stage_retrosheet_game_logs,
@@ -59,12 +60,31 @@ def test_predict_live_games_with_artifact_uses_saved_model(tmp_path) -> None:
         date(2026, 4, 2),
         result.model_artifact,
         as_of=datetime(2026, 4, 2, 12, tzinfo=timezone.utc),
+        expected_sha256=artifact_sha256(result.model_artifact),
     )
 
     assert len(predictions) == 1
     assert predictions[0].mlb_game_pk == 2
     assert 0 < predictions[0].home_win_probability < 1
     assert predictions[0].expected_total_runs > 0
+
+
+def test_mart_artifact_is_verified_before_deserialization(tmp_path) -> None:
+    result = _build_training_fixture(tmp_path)
+    trusted_digest = artifact_sha256(result.model_artifact)
+    result.model_artifact.write_bytes(result.model_artifact.read_bytes() + b"tampered")
+
+    try:
+        predict_live_games_with_artifact(
+            [_live_game(2, "2026-04-02", "2026-04-02T23:00:00Z", None, None)],
+            date(2026, 4, 2),
+            result.model_artifact,
+            expected_sha256=trusted_digest,
+        )
+    except ValueError as exc:
+        assert "SHA-256" in str(exc)
+    else:
+        raise AssertionError("tampered model artifact must be rejected")
 
 
 def test_live_mart_feature_rows_use_fresh_weather_snapshot() -> None:

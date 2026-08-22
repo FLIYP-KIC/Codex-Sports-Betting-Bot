@@ -30,13 +30,24 @@ def dedupe_correlated_recommendations(
     selected: list[dict[str, Any]] = [*passthrough]
     dropped = 0
     duplicate_groups = 0
+    shadow_candidates_dropped = 0
     for key, group in grouped.items():
-        ordered = sorted(group, key=lambda row: float(row.get("ev_pct") or 0), reverse=True)
+        ordered = sorted(
+            group,
+            key=lambda row: (
+                not bool(row.get("shadow_mode")),
+                float(row.get("ev_pct") or 0),
+            ),
+            reverse=True,
+        )
         winner = dict(ordered[0])
         alternates = len(ordered) - 1
         if alternates:
             duplicate_groups += 1
             dropped += alternates
+            shadow_candidates_dropped += sum(
+                1 for alternate in ordered[1:] if alternate.get("shadow_mode")
+            )
             winner["correlated_alternates_count"] = alternates
         else:
             winner["correlated_alternates_count"] = 0
@@ -49,6 +60,7 @@ def dedupe_correlated_recommendations(
         "output_recommendations": len(selected),
         "dropped_correlated_alternates": dropped,
         "duplicate_correlation_groups": duplicate_groups,
+        "shadow_candidates_dropped": shadow_candidates_dropped,
     }
 
 
@@ -85,6 +97,12 @@ def apply_tightening_to_card(
         for rec in evaluated_source
     ]
     counts = _adjusted_counts(recommendations)
+    runline_shadow_count = sum(
+        1
+        for recommendation in recommendations
+        if str(recommendation.get("market") or "").lower() == "runline"
+        and recommendation.get("shadow_mode")
+    )
     updated = dict(card)
     updated["recommendations"] = recommendations
     if "evaluated_recommendations" in card:
@@ -99,7 +117,21 @@ def apply_tightening_to_card(
         "dedupe": summary,
         "adjusted_selection_counts": counts,
         "evaluated_adjusted_selection_counts": _adjusted_counts(evaluated_recommendations),
+        "runline_shadow": {
+            "enabled": True,
+            "candidates": runline_shadow_count,
+            "actionable_candidates": 0,
+            "stake_units": 0.0,
+            "promotion_required": True,
+        },
     }
+    updated["runline_shadow"] = updated["tightening"]["runline_shadow"]
+    if runline_shadow_count and runline_shadow_count == len(recommendations):
+        updated["status"] = "WATCHLIST"
+        updated["summary"] = (
+            f"{runline_shadow_count} full-game run-line shadow candidate(s); "
+            "zero stake and no wager placement."
+        )
     return updated
 
 
@@ -147,7 +179,9 @@ def enrich_recommendation(
     if raw_ev is None:
         raw_ev = _optional_float(updated.get("ev_pct"))
     model_probability = _optional_float(updated.get("model_probability"))
-    implied_probability = _optional_float(updated.get("implied_probability"))
+    implied_probability = _optional_float(updated.get("market_consensus_probability"))
+    if implied_probability is None:
+        implied_probability = _optional_float(updated.get("implied_probability"))
     disagreement_pp = (
         abs(model_probability - implied_probability) * 100
         if model_probability is not None and implied_probability is not None
@@ -176,6 +210,19 @@ def enrich_recommendation(
         flags.append("correlated_alternate_market")
 
     base_status = str(updated.get("selection_status") or "watchlist")
+    is_runline_shadow = (
+        str(updated.get("market") or "").lower() == "runline"
+        and bool(updated.get("shadow_mode", True))
+    )
+    if is_runline_shadow:
+        flags.extend(["market_blend_not_promoted", "runline_shadow_mode"])
+        if base_status != "do-not-bet":
+            base_status = "watchlist"
+            updated["selection_status"] = "watchlist"
+        updated["stake"] = 0.0
+        updated["stake_units"] = 0.0
+        updated["actionable"] = False
+        updated["shadow_mode"] = True
     adjusted_status = base_status
     blocking_flags = [flag for flag in flags if flag not in NON_BLOCKING_REVIEW_FLAGS]
     if base_status == "tracked" and blocking_flags:
@@ -189,6 +236,13 @@ def enrich_recommendation(
         round(disagreement_pp, 2) if disagreement_pp is not None else None
     )
     updated["context_confidence"] = context_confidence
+    updated["context_status"] = {
+        "fetched_at": (context or {}).get("fetched_at"),
+        "pitcher_confirmed": (context or {}).get("pitcher_confirmed"),
+        "lineup_confirmed": (context or {}).get("lineup_confirmed"),
+        "injury_fresh": (context or {}).get("injury_fresh"),
+        "weather_fresh": (context or {}).get("weather_fresh"),
+    }
     updated["clv_status"] = clv_status
     updated["clv_trend"] = clv_trend
     updated["review_flags"] = sorted(set(flags))
@@ -205,14 +259,19 @@ def correlation_group(rec: dict[str, Any]) -> str | None:
     if market == "total":
         side = _total_side(rec)
         return f"{game_pk}:total:{side}" if side else f"{game_pk}:total"
-    if market == "moneyline":
-        return f"{game_pk}:moneyline"
+    if market in {"moneyline", "runline"}:
+        return f"{game_pk}:side_family"
     return None
 
 
 def _trend_key(rec: dict[str, Any]) -> str:
     market = str(rec.get("market") or "").lower()
-    side = _total_side(rec) if market == "total" else "moneyline"
+    if market == "total":
+        side = _total_side(rec)
+    elif market == "runline":
+        side = str(rec.get("side") or "runline").lower()
+    else:
+        side = "moneyline"
     return f"{market}:{side}"
 
 
@@ -235,6 +294,8 @@ def _tightening_rationale(rec: dict[str, Any]) -> str:
     flags = rec.get("review_flags") or []
     if not flags and rec.get("adjusted_selection_status") == "tracked":
         return "Passes EV, freshness, context, duplicate, and CLV guardrails."
+    if "runline_shadow_mode" in flags:
+        return "Full-game run line is shadow-only with zero stake until promotion gates pass."
     if "clv_no_data" in flags:
         return "Watchlist until closing-line trend is available and positive."
     if "high_disagreement_review" in flags:

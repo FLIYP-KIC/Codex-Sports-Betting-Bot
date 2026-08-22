@@ -57,6 +57,34 @@ def test_settle_paper_bets_handles_push_void_and_unfinished_games() -> None:
     assert open_result is None
 
 
+def test_settle_paper_bet_resolves_standard_runline_for_selected_team() -> None:
+    final_game = _game(status="Final", home_score=5, away_score=3)
+
+    home_favorite = settle_paper_bet(
+        {
+            **_bet("runline", "Home Club", odds=145, line=-1.5),
+            "side": "home",
+            "stake_units": 1.0,
+        },
+        final_game,
+    )
+    away_underdog = settle_paper_bet(
+        {
+            **_bet("runline", "Away Club", odds=-165, line=1.5),
+            "side": "away",
+            "stake_units": 1.0,
+        },
+        final_game,
+    )
+
+    assert home_favorite is not None
+    assert home_favorite["result"] == WIN_RESULT
+    assert home_favorite["profit_units"] == 1.45
+    assert away_underdog is not None
+    assert away_underdog["result"] == LOSS_RESULT
+    assert away_underdog["profit_units"] == -1.0
+
+
 def test_summarize_paper_bets_calculates_record_and_roi() -> None:
     summary = summarize_paper_bets(
         [
@@ -132,6 +160,42 @@ def test_attach_paper_tracking_adds_card_metadata() -> None:
         "inserted": 1,
         "stake_units": 1.0,
     }
+
+
+def test_runline_shadow_is_tracked_as_zero_stake_paper_bet() -> None:
+    card = deepcopy(_card())
+    card["recommendations"] = [
+        {
+            **card["recommendations"][0],
+            "market": "runline",
+            "selection": "Home Club",
+            "display_line": "Home Club -1.5",
+            "side": "home",
+            "line": -1.5,
+            "selection_status": "tracked",
+            "shadow_mode": True,
+            "stake": 0.0,
+            "stake_units": 0.0,
+            "selected_book_no_vig_probability": 0.48,
+        }
+    ]
+
+    tracked = attach_paper_tracking(card)
+
+    records = build_paper_bet_records(
+        recommendation_card_id="card-a",
+        model_run_id="model-a",
+        runline_model_run_id="runline-model-a",
+        card=card,
+    )
+    assert len(records) == 1
+    assert records[0]["model_run_id"] == "runline-model-a"
+    assert records[0]["stake"] == 0.0
+    assert records[0]["stake_units"] == 0.0
+    assert records[0]["implied_probability"] == 0.48
+    assert tracked["paper_tracking"]["eligible_recommendations"] == 1
+    assert tracked["paper_tracking"]["runline_shadow_recommendations"] == 1
+    assert tracked["paper_tracking"]["runline_shadow_stake_units"] == 0
 
 
 class FakePaperBetStore(PostgresStore):

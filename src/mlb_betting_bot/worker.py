@@ -15,6 +15,7 @@ from mlb_betting_bot.calibration import (
     ev_policy_from_store_row,
 )
 from mlb_betting_bot.config import Settings, load_settings
+from mlb_betting_bot.daily import resolve_runline_model, runline_model_echo
 from mlb_betting_bot.ingestion import ingest_mlb_schedule
 from mlb_betting_bot.mart_model import MART_TARGET
 from mlb_betting_bot.market_snapshots import build_odds_snapshot_records, summarize_odds_snapshots
@@ -22,9 +23,14 @@ from mlb_betting_bot.odds import TheOddsAPIClient
 from mlb_betting_bot.paper import attach_paper_tracking
 from mlb_betting_bot.polymarket import attach_polymarket_references_to_card, ingest_polymarket_mlb
 from mlb_betting_bot.pregame_context import refresh_pregame_context
+from mlb_betting_bot.provider_intake import (
+    apply_provider_diagnostics_to_card,
+    collect_provider_intake,
+)
 from mlb_betting_bot.scoring import score_daily_card_with_odds
 from mlb_betting_bot.security import verify_signature
 from mlb_betting_bot.storage import PostgresStore
+from mlb_betting_bot.supplemental_context import collect_supplemental_context
 from mlb_betting_bot.telegram import format_card_for_telegram, send_telegram_message
 from mlb_betting_bot.telegram_delivery import deliver_telegram_message
 from mlb_betting_bot.tightening import (
@@ -117,24 +123,50 @@ async def score_daily(request: Request) -> dict[str, Any]:
                 "status": "failed",
                 "error": f"{type(exc).__name__}: {exc}",
             }
+    canonical_games = store.fetch_games(card_date, card_date)
+    provider_intake = collect_provider_intake(
+        settings=settings,
+        store=store,
+        card_date=card_date,
+        canonical_games=canonical_games,
+        stage=str(payload.get("stage") or "morning"),
+        as_of=timestamp,
+    )
+    supplemental_context = collect_supplemental_context(
+        settings=settings,
+        store=store,
+        card_date=card_date,
+        as_of=timestamp,
+    )
+    provider_intake["canonical_refresh"] = pregame_refresh or {}
+    provider_intake["supplemental_context"] = supplemental_context
     odds_events = None
     odds_usage = None
+    snapshot_role = str(payload.get("stage") or "morning")
     if payload.get("use_odds", True) and settings.the_odds_api_key:
         odds_response = TheOddsAPIClient(settings.the_odds_api_key).fetch_mlb_odds_with_usage(
-            markets=("h2h", "totals"),
+            markets=("h2h", "spreads", "totals"),
         )
         odds_events = odds_response.events
         odds_usage = odds_response.usage
         raw_payload_id = store.save_raw_payload(
             provider="the_odds_api",
             endpoint="/v4/sports/baseball_mlb/odds",
-            params={"regions": "us", "markets": "h2h,totals", "odds_format": "american"},
+            params={
+                "regions": "us",
+                "markets": "h2h,spreads,totals",
+                "odds_format": "american",
+                "snapshot_role": snapshot_role,
+            },
             payload={"events": odds_events, "usage": odds_usage},
         )
         records = build_odds_snapshot_records(
             odds_events,
             provider="the_odds_api",
             raw_payload_id=raw_payload_id,
+            canonical_games=canonical_games,
+            snapshot_role=snapshot_role,
+            fetched_at=timestamp,
         )
         store.insert_odds_snapshots(records)
         store.insert_source_health_run(
@@ -144,6 +176,7 @@ async def score_daily(request: Request) -> dict[str, Any]:
             metrics={"summary": summarize_odds_snapshots(records), "usage": odds_usage},
         )
     model_run_id, model_artifact = _resolve_trained_model(store)
+    runline_model_run_id, runline_model_artifact = resolve_runline_model(store, enabled=True)
     games = store.fetch_games(None, card_date)
     weather_by_game = store.fetch_latest_weather(card_date)
     card = score_daily_card_with_odds(
@@ -152,6 +185,7 @@ async def score_daily(request: Request) -> dict[str, Any]:
         odds_events=odds_events,
         bankroll=settings.bankroll,
         model_artifact=model_artifact,
+        runline_model_artifact=runline_model_artifact,
         weather_by_game=weather_by_game,
         as_of=timestamp,
     )
@@ -166,6 +200,11 @@ async def score_daily(request: Request) -> dict[str, Any]:
         card = attach_polymarket_references_to_card(card, polymarket_result)
     card = apply_paper_gate_to_card(card, policy=_active_ev_policy(store))
     card = _apply_model_tightening(card, store, card_date)
+    card = apply_provider_diagnostics_to_card(
+        card,
+        provider_intake,
+        shadow_mode=settings.supplemental_provider_shadow_mode,
+    )
     if (pregame_refresh or {}).get("status") == "failed":
         card = force_non_actionable_for_operational_failure(
             card,
@@ -173,16 +212,32 @@ async def score_daily(request: Request) -> dict[str, Any]:
         )
     card = attach_paper_tracking(card)
     card_id = store.insert_recommendation_card(card)
-    store.insert_predictions(model_run_id, card["predictions"], datetime.fromisoformat(card["as_of"]))
-    paper_bets_inserted = store.insert_paper_bets_from_card(card_id, model_run_id, card)
+    store.insert_predictions(
+        model_run_id,
+        card["predictions"],
+        datetime.fromisoformat(card["as_of"]),
+        runline_model_run_id=runline_model_run_id,
+    )
+    paper_bets_inserted = store.insert_paper_bets_from_card(
+        card_id,
+        model_run_id,
+        card,
+        runline_model_run_id=runline_model_run_id,
+    )
     card = attach_paper_tracking(card, inserted=paper_bets_inserted)
     store.update_recommendation_card(card_id, card)
     result = {
         "card": card,
         "odds_usage": odds_usage,
         "model": _model_echo(model_run_id, model_artifact),
+        "runline_model": runline_model_echo(
+            runline_model_run_id,
+            runline_model_artifact,
+        ),
         "paper_bets": {"inserted": paper_bets_inserted},
         "pregame_refresh": pregame_refresh,
+        "provider_intake": provider_intake,
+        "supplemental_context": supplemental_context,
         "polymarket": {
             "coverage": polymarket_result.get("coverage") if polymarket_result else None,
             "writes": polymarket_result.get("writes") if polymarket_result else False,

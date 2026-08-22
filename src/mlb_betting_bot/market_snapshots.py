@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Iterable
+
+from mlb_betting_bot.modern_odds import match_event_to_mlb_game
 
 
 def build_odds_snapshot_records(
@@ -10,12 +14,24 @@ def build_odds_snapshot_records(
     provider: str = "the_odds_api",
     fetched_at: datetime | None = None,
     raw_payload_id: int | None = None,
+    canonical_games: Iterable[dict[str, Any]] | None = None,
+    snapshot_role: str | None = None,
 ) -> list[dict[str, Any]]:
     timestamp = _ensure_aware(fetched_at or datetime.now(timezone.utc))
+    game_rows = list(canonical_games or [])
     rows: list[dict[str, Any]] = []
     for event in odds_events:
         commence_time = _parse_datetime(event.get("commence_time"))
         game_date = commence_time.date() if commence_time else None
+        mapping = (
+            match_event_to_mlb_game(event, game_rows)
+            if game_rows
+            else {
+                "mlb_game_pk": None,
+                "status": "unmapped",
+                "reason": "canonical_games_not_supplied",
+            }
+        )
         for bookmaker in event.get("bookmakers") or []:
             for market in bookmaker.get("markets") or []:
                 last_update = _parse_datetime(
@@ -24,6 +40,18 @@ def build_odds_snapshot_records(
                 for outcome in market.get("outcomes") or []:
                     if outcome.get("price") is None:
                         continue
+                    observation_time = last_update or timestamp
+                    fingerprint = _snapshot_fingerprint(
+                        provider=provider,
+                        provider_event_id=str(event.get("id") or ""),
+                        book_key=str(bookmaker.get("key") or ""),
+                        market=str(market.get("key") or ""),
+                        selection=str(outcome.get("name") or ""),
+                        line=_optional_float(outcome.get("point")),
+                        odds=int(outcome["price"]),
+                        observed_at=observation_time,
+                        snapshot_role=snapshot_role,
+                    )
                     rows.append(
                         {
                             "provider": provider,
@@ -40,6 +68,13 @@ def build_odds_snapshot_records(
                             "odds": int(outcome["price"]),
                             "last_update": last_update,
                             "fetched_at": timestamp,
+                            "mlb_game_pk": mapping["mlb_game_pk"],
+                            "mapping_status": mapping["status"],
+                            "mapping_reason": mapping["reason"],
+                            "requested_snapshot_at": timestamp,
+                            "provider_snapshot_at": observation_time,
+                            "snapshot_role": snapshot_role,
+                            "record_fingerprint": fingerprint,
                             "raw_payload_id": raw_payload_id,
                             "raw": {
                                 "event": {
@@ -55,6 +90,34 @@ def build_odds_snapshot_records(
                         }
                     )
     return rows
+
+
+def _snapshot_fingerprint(
+    *,
+    provider: str,
+    provider_event_id: str,
+    book_key: str,
+    market: str,
+    selection: str,
+    line: float | None,
+    odds: int,
+    observed_at: datetime,
+    snapshot_role: str | None,
+) -> str:
+    identity = (
+        provider,
+        provider_event_id,
+        book_key,
+        market,
+        selection,
+        line,
+        odds,
+        _ensure_aware(observed_at).isoformat(),
+        snapshot_role,
+    )
+    return hashlib.sha256(
+        json.dumps(identity, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
 
 def summarize_odds_snapshots(records: list[dict[str, Any]]) -> dict[str, Any]:

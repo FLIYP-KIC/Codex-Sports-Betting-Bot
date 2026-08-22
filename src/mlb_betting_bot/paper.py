@@ -4,6 +4,8 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from mlb_betting_bot.runline import settle_runline
+
 
 OPEN_STATUS = "open"
 SETTLED_STATUS = "settled"
@@ -14,7 +16,7 @@ LOSS_RESULT = "loss"
 PUSH_RESULT = "push"
 VOID_RESULT = "void"
 
-PAPER_MARKETS = {"moneyline", "total"}
+PAPER_MARKETS = {"moneyline", "runline", "total"}
 
 
 def attach_paper_tracking(
@@ -30,12 +32,26 @@ def attach_paper_tracking(
             card=card,
         )
     )
-    tracked["paper_tracking"] = {
+    runline_shadow_recommendations = sum(
+        1
+        for recommendation in card.get("recommendations") or []
+        if str(recommendation.get("market") or "").lower() == "runline"
+        and recommendation.get("shadow_mode")
+    )
+    paper_tracking = {
         "mode": "paper",
         "eligible_recommendations": eligible,
         "inserted": inserted,
         "stake_units": 1.0,
     }
+    if runline_shadow_recommendations:
+        paper_tracking.update(
+            {
+                "runline_shadow_recommendations": runline_shadow_recommendations,
+                "runline_shadow_stake_units": 0.0,
+            }
+        )
+    tracked["paper_tracking"] = paper_tracking
     return tracked
 
 
@@ -43,16 +59,25 @@ def build_paper_bet_records(
     *,
     recommendation_card_id: str,
     model_run_id: str | None,
+    runline_model_run_id: str | None = None,
     card: dict[str, Any],
 ) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for recommendation in card.get("recommendations") or []:
+        market = str(recommendation.get("market", "")).lower()
+        is_runline_shadow = market == "runline" and bool(
+            recommendation.get("shadow_mode", True)
+        )
         if not recommendation.get("passes_threshold"):
             continue
         selection_status = recommendation.get("selection_status")
-        if selection_status is not None and selection_status != "tracked":
+        if (
+            selection_status is not None
+            and selection_status != "tracked"
+            and not is_runline_shadow
+        ):
             continue
-        if str(recommendation.get("market", "")).lower() not in PAPER_MARKETS:
+        if market not in PAPER_MARKETS:
             continue
         odds = _optional_int(recommendation.get("odds"))
         if odds is None:
@@ -62,13 +87,13 @@ def build_paper_bet_records(
         record = {
             "dedupe_key": paper_bet_dedupe_key(game_date, recommendation),
             "recommendation_card_id": recommendation_card_id,
-            "model_run_id": model_run_id,
+            "model_run_id": runline_model_run_id if is_runline_shadow else model_run_id,
             "game_date": game_date,
             "mlb_game_pk": int(recommendation["mlb_game_pk"]),
             "commence_time": recommendation.get("commence_time"),
             "home_team": str(recommendation.get("home_team", "")),
             "away_team": str(recommendation.get("away_team", "")),
-            "market": str(recommendation.get("market", "")).lower(),
+            "market": market,
             "selection": str(recommendation.get("selection", "")),
             "display_line": str(
                 recommendation.get("display_line") or recommendation.get("selection") or ""
@@ -79,13 +104,21 @@ def build_paper_bet_records(
             "odds": odds,
             "line": _optional_float(recommendation.get("line")),
             "model_probability": _optional_float(recommendation.get("model_probability")),
-            "implied_probability": _optional_float(recommendation.get("implied_probability")),
+            "implied_probability": _optional_float(
+                recommendation.get("selected_book_no_vig_probability")
+                if is_runline_shadow
+                else recommendation.get("implied_probability")
+            ),
             "fair_line": _optional_int(recommendation.get("fair_line")),
             "play_to_odds": _optional_int(recommendation.get("play_to_odds")),
             "ev_pct": _optional_float(recommendation.get("ev_pct")),
             "threshold_pct": _optional_float(recommendation.get("threshold_pct")),
-            "stake": float(recommendation.get("stake") or 0),
-            "stake_units": 1.0,
+            "stake": 0.0 if is_runline_shadow else float(recommendation.get("stake") or 0),
+            "stake_units": (
+                0.0
+                if is_runline_shadow
+                else float(recommendation.get("stake_units", 1.0))
+            ),
             "recommendation": recommendation,
         }
         records.append(record)
@@ -142,11 +175,17 @@ def settle_paper_bet(
         result = _settle_moneyline(bet, game, home_score, away_score)
     elif market == "total":
         result = _settle_total(bet, home_score + away_score)
+    elif market == "runline":
+        result = _settle_runline(bet, game, home_score, away_score)
     else:
         result = VOID_RESULT
 
     status_value = VOID_STATUS if result == VOID_RESULT else SETTLED_STATUS
-    profit = profit_units(int(bet["odds"]), result)
+    profit = profit_units(
+        int(bet["odds"]),
+        result,
+        stake_units=float(bet.get("stake_units", 1.0)),
+    )
     return _settlement(bet, status_value, result, game, profit, settled_at)
 
 
@@ -176,13 +215,13 @@ def summarize_paper_bets(bets: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def profit_units(american_odds: int, result: str) -> float:
+def profit_units(american_odds: int, result: str, stake_units: float = 1.0) -> float:
     if result == WIN_RESULT:
         if american_odds > 0:
-            return round(american_odds / 100, 4)
-        return round(100 / abs(american_odds), 4)
+            return round(stake_units * american_odds / 100, 4)
+        return round(stake_units * 100 / abs(american_odds), 4)
     if result == LOSS_RESULT:
-        return -1.0
+        return round(-stake_units, 4)
     return 0.0
 
 
@@ -224,6 +263,40 @@ def _settle_total(bet: dict[str, Any], actual_total: int) -> str:
     return VOID_RESULT
 
 
+def _settle_runline(
+    bet: dict[str, Any],
+    game: dict[str, Any],
+    home_score: int,
+    away_score: int,
+) -> str:
+    line = _optional_float(bet.get("line") or bet.get("entry_line"))
+    if line is None or abs(line) != 1.5:
+        return VOID_RESULT
+    side = str(bet.get("side") or "").lower()
+    if side not in {"home", "away"}:
+        selection = _normalize_team_selection(
+            str(bet.get("selection") or bet.get("display_line") or "")
+        )
+        home_team = _normalize_team_selection(
+            str(game.get("home_team_name") or bet.get("home_team") or "")
+        )
+        away_team = _normalize_team_selection(
+            str(game.get("away_team_name") or bet.get("away_team") or "")
+        )
+        if selection == home_team:
+            side = "home"
+        elif selection == away_team:
+            side = "away"
+        else:
+            return VOID_RESULT
+    return settle_runline(
+        side=side,
+        line=line,
+        home_score=home_score,
+        away_score=away_score,
+    )
+
+
 def _settlement(
     bet: dict[str, Any],
     status: str,
@@ -258,6 +331,15 @@ def _side_from_recommendation(recommendation: dict[str, Any]) -> str | None:
         if lowered.startswith("under"):
             return "under"
     if market == "moneyline":
+        selected = _normalize_team_selection(selection)
+        if selected == _normalize_team_selection(str(recommendation.get("home_team") or "")):
+            return "home"
+        if selected == _normalize_team_selection(str(recommendation.get("away_team") or "")):
+            return "away"
+    if market == "runline":
+        explicit_side = str(recommendation.get("side") or "").lower()
+        if explicit_side in {"home", "away"}:
+            return explicit_side
         selected = _normalize_team_selection(selection)
         if selected == _normalize_team_selection(str(recommendation.get("home_team") or "")):
             return "home"

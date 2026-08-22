@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import re
 import tempfile
@@ -122,7 +121,7 @@ class TheOddsAPIHistoricalClient:
         requested_at: datetime,
         *,
         regions: tuple[str, ...] = ("us",),
-        markets: tuple[str, ...] = ("h2h", "totals"),
+        markets: tuple[str, ...] = ("h2h", "spreads", "totals"),
         bookmakers: tuple[str, ...] | None = None,
     ) -> HistoricalOddsSnapshot:
         requested_at = _ensure_aware(requested_at)
@@ -158,7 +157,7 @@ def build_backfill_plan(
     start_date: date,
     end_date: date,
     roles: tuple[str, ...] = DEFAULT_SNAPSHOT_ROLES,
-    markets: tuple[str, ...] = ("h2h", "totals"),
+    markets: tuple[str, ...] = ("h2h", "spreads", "totals"),
     regions: tuple[str, ...] = ("us",),
     local_timezone: str = "America/Phoenix",
 ) -> BackfillPlan:
@@ -317,7 +316,7 @@ def match_event_to_mlb_game(
     event: dict[str, Any],
     games: Iterable[dict[str, Any]],
     *,
-    tolerance_minutes: int = 20,
+    tolerance_minutes: int = 90,
 ) -> dict[str, Any]:
     event_time = _parse_datetime(event.get("commence_time"))
     event_home = _normalize_team(event.get("home_team"))
@@ -340,8 +339,12 @@ def match_event_to_mlb_game(
     candidates.sort()
     if not candidates:
         return {"mlb_game_pk": None, "status": "unmatched", "reason": "no_team_time_match"}
-    if len(candidates) > 1 and math.isclose(candidates[0][0], candidates[1][0]):
-        return {"mlb_game_pk": None, "status": "ambiguous", "reason": "equal_time_candidates"}
+    if len(candidates) > 1:
+        return {
+            "mlb_game_pk": None,
+            "status": "ambiguous",
+            "reason": "multiple_team_time_candidates",
+        }
     return {"mlb_game_pk": candidates[0][1], "status": "matched", "reason": None}
 
 
@@ -576,21 +579,26 @@ def build_modern_decision_price_mart(
                         WHEN odds > 0 THEN 100.0 / (odds + 100.0)
                         WHEN odds < 0 THEN (-odds) / ((-odds) + 100.0)
                         ELSE NULL
-                    END AS implied_probability
+                    END AS implied_probability,
+                    CASE
+                        WHEN market = 'spreads' THEN abs(line)
+                        ELSE coalesce(line, -9999.0)
+                    END AS market_line_key
                 FROM "{source_table}"
                 WHERE mapping_status = 'matched'
                   AND mlb_game_pk IS NOT NULL
                   AND provider_snapshot_at < commence_time
                   AND coalesce(last_update, provider_snapshot_at) <= commence_time
                   AND abs(odds) BETWEEN 100 AND 1000
-                  AND market IN ('h2h', 'totals')
+                  AND market IN ('h2h', 'spreads', 'totals')
+                  AND (market <> 'spreads' OR abs(line) = 1.5)
             ),
             latest AS (
                 SELECT * EXCLUDE (row_number_latest)
                 FROM (
                     SELECT *, row_number() OVER (
                         PARTITION BY mlb_game_pk, snapshot_role, book_key, market,
-                                     selection, coalesce(line, -9999.0)
+                                     selection, market_line_key
                         ORDER BY provider_snapshot_at DESC,
                                  coalesce(last_update, provider_snapshot_at) DESC
                     ) AS row_number_latest
@@ -602,18 +610,88 @@ def build_modern_decision_price_mart(
                 SELECT *,
                     count(DISTINCT selection) OVER (
                         PARTITION BY mlb_game_pk, snapshot_role, book_key, market,
-                                     coalesce(line, -9999.0)
+                                     market_line_key
                     ) AS outcome_count,
+                    count(DISTINCT line) OVER (
+                        PARTITION BY mlb_game_pk, snapshot_role, book_key, market,
+                                     market_line_key
+                    ) AS line_count,
+                    min(line) OVER (
+                        PARTITION BY mlb_game_pk, snapshot_role, book_key, market,
+                                     market_line_key
+                    ) AS minimum_line,
+                    max(line) OVER (
+                        PARTITION BY mlb_game_pk, snapshot_role, book_key, market,
+                                     market_line_key
+                    ) AS maximum_line,
                     sum(implied_probability) OVER (
                         PARTITION BY mlb_game_pk, snapshot_role, book_key, market,
-                                     coalesce(line, -9999.0)
+                                     market_line_key
                     ) AS market_probability_sum
                 FROM latest
             ),
             valid_books AS (
                 SELECT *, implied_probability / market_probability_sum AS no_vig_probability
                 FROM book_markets
-                WHERE outcome_count = 2 AND market_probability_sum > 0
+                WHERE outcome_count = 2
+                  AND market_probability_sum > 0
+                  AND (
+                    market <> 'spreads'
+                    OR (
+                        line_count = 2
+                        AND minimum_line = -1.5
+                        AND maximum_line = 1.5
+                    )
+                  )
+            ),
+            best_prices AS (
+                SELECT
+                    mlb_game_pk,
+                    snapshot_role,
+                    market,
+                    selection,
+                    line,
+                    max(odds) AS best_odds,
+                    arg_max(book_key, odds) AS best_book_key,
+                    count(DISTINCT book_key) AS book_count,
+                    max(provider_snapshot_at) AS provider_snapshot_at
+                FROM valid_books
+                GROUP BY mlb_game_pk, snapshot_role, market, selection, line
+            ),
+            leave_one_out AS (
+                SELECT
+                    prices.mlb_game_pk,
+                    prices.snapshot_role,
+                    prices.market,
+                    prices.selection,
+                    prices.line,
+                    prices.best_odds,
+                    prices.best_book_key,
+                    median(book.no_vig_probability) FILTER (
+                        WHERE book.book_key <> prices.best_book_key
+                    ) AS consensus_no_vig_probability,
+                    stddev_pop(book.no_vig_probability) FILTER (
+                        WHERE book.book_key <> prices.best_book_key
+                    ) AS consensus_dispersion,
+                    prices.book_count,
+                    prices.provider_snapshot_at
+                FROM best_prices prices
+                JOIN valid_books book
+                  ON book.mlb_game_pk = prices.mlb_game_pk
+                 AND book.snapshot_role = prices.snapshot_role
+                 AND book.market = prices.market
+                 AND book.selection = prices.selection
+                 AND coalesce(book.line, -9999.0) = coalesce(prices.line, -9999.0)
+                GROUP BY
+                    prices.mlb_game_pk,
+                    prices.snapshot_role,
+                    prices.market,
+                    prices.selection,
+                    prices.line,
+                    prices.best_odds,
+                    prices.best_book_key,
+                    prices.book_count,
+                    prices.provider_snapshot_at
             )
             SELECT
                 mlb_game_pk,
@@ -621,16 +699,17 @@ def build_modern_decision_price_mart(
                 market,
                 selection,
                 line,
-                max(odds) AS best_odds,
-                arg_max(book_key, odds) AS best_book_key,
-                median(no_vig_probability) AS consensus_no_vig_probability,
-                stddev_pop(no_vig_probability) AS consensus_dispersion,
-                count(DISTINCT book_key) AS book_count,
-                max(provider_snapshot_at) AS provider_snapshot_at,
-                CASE WHEN count(DISTINCT book_key) >= {int(minimum_books)}
+                best_odds,
+                best_book_key,
+                consensus_no_vig_probability,
+                consensus_dispersion,
+                book_count,
+                provider_snapshot_at,
+                'leave_one_best_book_out' AS consensus_method,
+                CASE WHEN book_count >= {int(minimum_books)}
+                          AND consensus_no_vig_probability IS NOT NULL
                     THEN 'valid' ELSE 'insufficient_books' END AS quality_status
-            FROM valid_books
-            GROUP BY mlb_game_pk, snapshot_role, market, selection, line
+            FROM leave_one_out
             """
         )
         return int(conn.execute(f'SELECT count(*) FROM "{output_table}"').fetchone()[0])

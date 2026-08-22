@@ -93,6 +93,64 @@ def test_refresh_failure_forces_diagnostic_only_card() -> None:
     assert "pregame_refresh_failed" in rec["review_flags"]
 
 
+def test_runline_is_forced_to_watchlist_zero_stake() -> None:
+    card = {
+        "status": "PRICED_EV",
+        "as_of": "2026-06-09T12:00:00+00:00",
+        "recommendations": [
+            {
+                **_rec(selection_status="tracked"),
+                "market": "runline",
+                "selection": "Home Club",
+                "display_line": "Home Club -1.5",
+                "line": -1.5,
+                "side": "home",
+                "stake": 25.0,
+                "stake_units": 1.0,
+                "shadow_mode": True,
+            }
+        ],
+    }
+
+    tightened = apply_tightening_to_card(
+        card,
+        context_by_game={123: {"context_confidence": 0.9}},
+        clv_trends={"runline:home": {"samples": 7, "avg_clv_implied_delta_pct": 0.2}},
+    )
+    rec = tightened["recommendations"][0]
+
+    assert tightened["status"] == "WATCHLIST"
+    assert tightened["runline_shadow"]["actionable_candidates"] == 0
+    assert rec["selection_status"] == "watchlist"
+    assert rec["adjusted_selection_status"] == "watchlist"
+    assert rec["stake"] == 0
+    assert rec["stake_units"] == 0
+    assert rec["actionable"] is False
+    assert "runline_shadow_mode" in rec["review_flags"]
+
+
+def test_side_family_dedupe_prefers_production_moneyline_over_shadow_runline() -> None:
+    moneyline = {
+        **_rec(ev_pct=5),
+        "market": "moneyline",
+        "selection": "Home Club",
+        "display_line": "Home Club ML",
+    }
+    runline = {
+        **_rec(ev_pct=20),
+        "market": "runline",
+        "selection": "Home Club",
+        "display_line": "Home Club -1.5",
+        "line": -1.5,
+        "shadow_mode": True,
+    }
+
+    deduped, summary = dedupe_correlated_recommendations([runline, moneyline])
+
+    assert [rec["market"] for rec in deduped] == ["moneyline"]
+    assert summary["shadow_candidates_dropped"] == 1
+
+
 def _rec(
     *,
     selection: str = "Under 12.5",

@@ -305,6 +305,8 @@ class PostgresStore:
         model_run_id: str | None,
         predictions: Iterable[dict[str, Any]],
         as_of: datetime,
+        *,
+        runline_model_run_id: str | None = None,
     ) -> int:
         count = 0
         with self._connect() as conn:
@@ -329,6 +331,44 @@ class PostgresStore:
                     ),
                 )
                 count += 1
+                projection = prediction.get("runline_projection")
+                if not isinstance(projection, dict) or runline_model_run_id is None:
+                    continue
+                runline_classes = (
+                    ("AWAY_2_PLUS", "away_2_plus_probability"),
+                    ("ONE_RUN_GAME", "one_run_probability"),
+                    ("HOME_2_PLUS", "home_2_plus_probability"),
+                )
+                for selection, probability_key in runline_classes:
+                    probability = projection.get(probability_key)
+                    if probability is None:
+                        continue
+                    conn.execute(
+                        """
+                        INSERT INTO predictions (
+                            model_run_id, mlb_game_pk, market, selection, probability,
+                            expected_total, prediction, as_of
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                        """,
+                        (
+                            runline_model_run_id,
+                            prediction["mlb_game_pk"],
+                            "runline",
+                            selection,
+                            float(probability),
+                            None,
+                            _json(
+                                {
+                                    "target": "full_game_runline_standard_1_5",
+                                    "class": selection,
+                                    "projection": projection,
+                                }
+                            ),
+                            as_of,
+                        ),
+                    )
+                    count += 1
         return count
 
     def insert_odds_snapshots(self, records: Iterable[dict[str, Any]]) -> int:
@@ -856,10 +896,13 @@ class PostgresStore:
         recommendation_card_id: str,
         model_run_id: str | None,
         card: dict[str, Any],
+        *,
+        runline_model_run_id: str | None = None,
     ) -> int:
         records = build_paper_bet_records(
             recommendation_card_id=recommendation_card_id,
             model_run_id=model_run_id,
+            runline_model_run_id=runline_model_run_id,
             card=card,
         )
         return self.insert_paper_bets(records)
@@ -1282,14 +1325,20 @@ class PostgresStore:
                 """
                 WITH clv AS (
                     SELECT market,
-                           CASE WHEN market = 'total' THEN COALESCE(side, '') ELSE 'moneyline' END AS side,
+                           CASE
+                               WHEN market IN ('total', 'runline') THEN COALESCE(side, '')
+                               ELSE 'moneyline'
+                           END AS side,
                            clv_implied_delta_pct
                     FROM actual_bets
                     WHERE clv_implied_delta_pct IS NOT NULL
                       AND game_date >= ((timezone('America/Phoenix', now()))::date - %s::int)
                     UNION ALL
                     SELECT market,
-                           CASE WHEN market = 'total' THEN COALESCE(side, '') ELSE 'moneyline' END AS side,
+                           CASE
+                               WHEN market IN ('total', 'runline') THEN COALESCE(side, '')
+                               ELSE 'moneyline'
+                           END AS side,
                            clv_implied_delta_pct
                     FROM paper_bets
                     WHERE clv_implied_delta_pct IS NOT NULL
@@ -1320,7 +1369,9 @@ class PostgresStore:
                 """
                 SELECT id, provider, provider_event_id, game_date, commence_time,
                        home_team, away_team, book, book_key, market, selection,
-                       line, odds, last_update, fetched_at
+                       line, odds, last_update, fetched_at, mlb_game_pk,
+                       snapshot_role, mapping_status, mapping_reason,
+                       provider_snapshot_at
                 FROM odds_snapshots
                 WHERE game_date = %s
                 ORDER BY fetched_at DESC, last_update DESC NULLS LAST
@@ -1344,6 +1395,13 @@ class PostgresStore:
                 "odds": row[12],
                 "last_update": row[13].isoformat() if hasattr(row[13], "isoformat") else row[13],
                 "fetched_at": row[14].isoformat() if hasattr(row[14], "isoformat") else row[14],
+                "mlb_game_pk": row[15],
+                "snapshot_role": row[16],
+                "mapping_status": row[17],
+                "mapping_reason": row[18],
+                "provider_snapshot_at": (
+                    row[19].isoformat() if hasattr(row[19], "isoformat") else row[19]
+                ),
             }
             for row in rows
         ]

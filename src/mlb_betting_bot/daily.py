@@ -15,6 +15,7 @@ from mlb_betting_bot.mart_model import MART_TARGET
 from mlb_betting_bot.odds import TheOddsAPIClient
 from mlb_betting_bot.paper import attach_paper_tracking
 from mlb_betting_bot.polymarket import attach_polymarket_references_to_card, ingest_polymarket_mlb
+from mlb_betting_bot.runline_model import RUNLINE_TARGET
 from mlb_betting_bot.scoring import score_daily_card_with_odds
 from mlb_betting_bot.tightening import apply_tightening_to_card
 
@@ -47,12 +48,16 @@ def build_daily_preview(
     odds_usage: dict[str, int | None] | None = None
     if use_odds and (odds_client or settings.the_odds_api_key):
         response = (odds_client or TheOddsAPIClient(str(settings.the_odds_api_key))).fetch_mlb_odds_with_usage(
-            markets=("h2h", "totals"),
+            markets=("h2h", "spreads", "totals"),
         )
         odds_events = response.events
         odds_usage = response.usage
 
     model_run_id, model_artifact = resolve_trained_model(store, enabled=use_trained_model)
+    runline_model_run_id, runline_model_artifact = resolve_runline_model(
+        store,
+        enabled=use_trained_model,
+    )
     weather_by_game = (
         store.fetch_latest_weather(card_date, as_of=timestamp)
         if hasattr(store, "fetch_latest_weather")
@@ -64,6 +69,7 @@ def build_daily_preview(
         odds_events=odds_events,
         bankroll=settings.bankroll,
         model_artifact=model_artifact,
+        runline_model_artifact=runline_model_artifact,
         weather_by_game=weather_by_game,
         as_of=timestamp,
     )
@@ -100,6 +106,7 @@ def build_daily_preview(
         if use_odds
         else None,
         "model": model_echo(model_run_id, model_artifact),
+        "runline_model": runline_model_echo(runline_model_run_id, runline_model_artifact),
         "polymarket": {
             "enabled": bool(use_polymarket and settings.polymarket_enabled),
             "coverage": polymarket_result.get("coverage") if polymarket_result else None,
@@ -163,6 +170,10 @@ def build_daily_preview_comparison(
             "stored": (stored_card or {}).get("model"),
             "preview": preview.get("model"),
         },
+        "runline_model": {
+            "stored": (stored_card or {}).get("runline_model"),
+            "preview": preview.get("runline_model"),
+        },
         "polymarket": preview.get("polymarket"),
     }
 
@@ -213,9 +224,34 @@ def resolve_trained_model(store, *, enabled: bool) -> tuple[str | None, Path | N
     return str(model_run["id"]), model_artifact
 
 
+def resolve_runline_model(store, *, enabled: bool) -> tuple[str | None, Path | None]:
+    if not enabled:
+        return None, None
+    model_run = store.latest_model_run(RUNLINE_TARGET)
+    if not model_run or not model_run.get("artifact_uri"):
+        return None, None
+    artifact_uri = Path(str(model_run["artifact_uri"]))
+    model_artifact = artifact_uri if artifact_uri.is_file() else artifact_uri / "model.joblib"
+    if not model_artifact.exists():
+        return None, None
+    return str(model_run["id"]), model_artifact
+
+
 def model_echo(model_run_id: str | None, model_artifact: Path | None) -> dict[str, str | None]:
     return {
         "mode": "trained_mart" if model_artifact else "baseline",
+        "model_run_id": model_run_id,
+        "artifact": str(model_artifact) if model_artifact else None,
+    }
+
+
+def runline_model_echo(
+    model_run_id: str | None,
+    model_artifact: Path | None,
+) -> dict[str, str | None]:
+    return {
+        "mode": "shadow_watchlist" if model_artifact else "unavailable",
+        "target": RUNLINE_TARGET,
         "model_run_id": model_run_id,
         "artifact": str(model_artifact) if model_artifact else None,
     }

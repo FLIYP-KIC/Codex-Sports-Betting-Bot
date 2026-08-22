@@ -30,6 +30,9 @@ FRACTIONAL_KELLY = 0.25
 MONEYLINE_PRICE_LIMIT = 500
 MIN_TOTAL_LINE = 5.0
 MAX_TOTAL_LINE = 13.5
+STANDARD_RUNLINE_POINT = 1.5
+RUNLINE_CONSENSUS_METHOD = "median_leave_one_book_out_no_vig"
+LIVE_EVENT_MATCH_TOLERANCE_SECONDS = 90 * 60
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,14 @@ class PricedOutcome:
     last_update: str | None
 
 
+@dataclass(frozen=True)
+class RunlineBookPair:
+    home: PricedOutcome
+    away: PricedOutcome
+    home_no_vig_probability: float
+    away_no_vig_probability: float
+
+
 def build_priced_recommendations(
     predictions: list[GamePrediction],
     odds_events: list[dict[str, Any]],
@@ -59,6 +70,19 @@ def build_priced_recommendations(
     matched_events = 0
     skipped_started_events = 0
     candidates: list[dict[str, Any]] = []
+    runline_summary: dict[str, Any] = {
+        "mode": "shadow",
+        "standard_point": STANDARD_RUNLINE_POINT,
+        "market_blend_enabled": False,
+        "consensus_method": RUNLINE_CONSENSUS_METHOD,
+        "projections_available": 0,
+        "valid_book_pairs": 0,
+        "rejected_books": 0,
+        "non_standard_outcomes": 0,
+        "invalid_price_outcomes": 0,
+        "priced_candidates": 0,
+        "actionable_candidates": 0,
+    }
     as_of_timestamp = _ensure_aware(as_of) if as_of else None
 
     for prediction in predictions:
@@ -72,6 +96,22 @@ def build_priced_recommendations(
         outcomes = flatten_event_outcomes(event)
         candidates.extend(_moneyline_candidates(prediction, outcomes, bankroll, limits_policy))
         candidates.extend(_total_candidates(prediction, outcomes, bankroll, limits_policy))
+        runline_candidates, runline_diagnostics = _runline_candidates(
+            prediction,
+            outcomes,
+            bankroll,
+            limits_policy,
+        )
+        candidates.extend(runline_candidates)
+        for key in (
+            "projections_available",
+            "valid_book_pairs",
+            "rejected_books",
+            "non_standard_outcomes",
+            "invalid_price_outcomes",
+            "priced_candidates",
+        ):
+            runline_summary[key] += int(runline_diagnostics.get(key) or 0)
 
     deduped_candidates, dedupe_summary = dedupe_correlated_recommendations(candidates)
     selected, evaluated, selection_policy = _apply_exposure_caps(
@@ -90,6 +130,7 @@ def build_priced_recommendations(
         "evaluated_candidates": len(evaluated),
         "skipped_by_exposure_cap": selection_policy["skipped_by_exposure_cap"],
         "dedupe": dedupe_summary,
+        "runline": runline_summary,
         "selection_policy": selection_policy,
         "evaluated_recommendations": evaluated,
     }
@@ -104,25 +145,33 @@ def match_odds_event(
     home = _normalize_team_name(prediction.home_team)
     away = _normalize_team_name(prediction.away_team)
     matches: list[tuple[float, dict[str, Any]]] = []
+    canonical_matches: list[dict[str, Any]] = []
 
     for event in odds_events:
         if _normalize_team_name(str(event.get("home_team", ""))) != home:
             continue
         if _normalize_team_name(str(event.get("away_team", ""))) != away:
             continue
+        event_game_pk = _optional_int(event.get("mlb_game_pk"))
+        if event_game_pk is not None:
+            if event_game_pk == prediction.mlb_game_pk:
+                canonical_matches.append(event)
+            continue
         event_time = _parse_datetime(str(event.get("commence_time", "")))
         if prediction_date and event_time and event_time.date() != prediction_date:
             continue
-        delta = (
-            abs((event_time - prediction_time).total_seconds())
-            if event_time and prediction_time
-            else 0
-        )
+        if event_time is None or prediction_time is None:
+            continue
+        delta = abs((event_time - prediction_time).total_seconds())
+        if delta > LIVE_EVENT_MATCH_TOLERANCE_SECONDS:
+            continue
         matches.append((delta, event))
 
-    if not matches:
+    if len(canonical_matches) == 1:
+        return canonical_matches[0]
+    if len(canonical_matches) > 1 or len(matches) != 1:
         return None
-    return sorted(matches, key=lambda item: item[0])[0][1]
+    return matches[0][1]
 
 
 def flatten_event_outcomes(event: dict[str, Any]) -> list[PricedOutcome]:
@@ -266,6 +315,199 @@ def _total_candidates(
     return candidates
 
 
+def _runline_candidates(
+    prediction: GamePrediction,
+    outcomes: list[PricedOutcome],
+    bankroll: float,
+    policy: BankrollPolicy,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    pairs, diagnostics = _standard_runline_book_pairs(
+        outcomes,
+        prediction.home_team,
+        prediction.away_team,
+    )
+    projection = getattr(prediction, "runline_projection", None)
+    if projection is None:
+        return [], diagnostics
+
+    diagnostics["projections_available"] = 1
+    candidates: list[dict[str, Any]] = []
+    for side, team_name in (
+        ("home", prediction.home_team),
+        ("away", prediction.away_team),
+    ):
+        pairs_by_signed_line: dict[float, dict[str, RunlineBookPair]] = defaultdict(dict)
+        for book_key, pair in pairs.items():
+            outcome = pair.home if side == "home" else pair.away
+            if outcome.point is not None:
+                pairs_by_signed_line[float(outcome.point)][book_key] = pair
+
+        for signed_line, comparable_pairs in pairs_by_signed_line.items():
+            side_outcomes = [
+                pair.home if side == "home" else pair.away
+                for pair in comparable_pairs.values()
+            ]
+            best = _best_outcome(side_outcomes)
+            if best is None:
+                continue
+
+            selected_book_key = _book_pair_key(best)
+            selected_pair = comparable_pairs[selected_book_key]
+            selected_book_probability = (
+                selected_pair.home_no_vig_probability
+                if side == "home"
+                else selected_pair.away_no_vig_probability
+            )
+            consensus_probabilities = [
+                pair.home_no_vig_probability
+                if side == "home"
+                else pair.away_no_vig_probability
+                for book_key, pair in comparable_pairs.items()
+                if book_key != selected_book_key
+            ]
+            market_probability = (
+                float(median(consensus_probabilities))
+                if consensus_probabilities
+                else None
+            )
+            calibrated_probability = float(
+                projection.cover_probability(side=side, line=signed_line)
+            )
+            base_probability = float(
+                projection.base_cover_probability(side=side, line=signed_line)
+            )
+            display_line = f"{team_name} {signed_line:+g}"
+            candidate = _candidate_dict(
+                prediction=prediction,
+                outcome=best,
+                model_probability=calibrated_probability,
+                raw_model_probability=base_probability,
+                market_consensus_probability=market_probability,
+                push_probability=0.0,
+                market_type=MarketType.RUNLINE,
+                market_name="runline",
+                selection=team_name,
+                display_line=display_line,
+                bankroll=bankroll,
+                policy=policy,
+            )
+            candidate.update(
+                {
+                    "side": side,
+                    "base_model_probability": round(base_probability, 4),
+                    "calibrated_model_probability": round(calibrated_probability, 4),
+                    "decision_probability": round(calibrated_probability, 4),
+                    "model_probability": round(calibrated_probability, 4),
+                    "raw_model_probability": round(base_probability, 4),
+                    "selected_book_no_vig_probability": round(
+                        selected_book_probability, 4
+                    ),
+                    "market_consensus_probability": (
+                        round(market_probability, 4)
+                        if market_probability is not None
+                        else None
+                    ),
+                    "market_consensus_books": len(consensus_probabilities),
+                    "market_consensus_method": RUNLINE_CONSENSUS_METHOD,
+                    "probability_source": "calibrated_runline_model_shadow",
+                    "model_weight": 1.0,
+                    "market_blend_enabled": False,
+                    "shadow_mode": True,
+                    "actionable": False,
+                    "shadow_reason": "runline_shadow_mode",
+                    "stake": 0.0,
+                    "stake_pct": 0.0,
+                    "stake_units": 0.0,
+                    "kelly_fraction": 0.0,
+                    "diagnostic_kelly_fraction": candidate["kelly_fraction"],
+                    "review_flags": [
+                        "market_blend_not_promoted",
+                        "runline_shadow_mode",
+                    ],
+                    "runline_projection": projection.as_dict(),
+                    "rationale": (
+                        "Standard ±1.5 run-line model edge is shown in shadow mode. "
+                        "It cannot become actionable or displace a real wager."
+                    ),
+                }
+            )
+            if candidate["passes_threshold"]:
+                candidates.append(candidate)
+
+    diagnostics["priced_candidates"] = len(candidates)
+    return candidates, diagnostics
+
+
+def _standard_runline_book_pairs(
+    outcomes: list[PricedOutcome],
+    home_team: str,
+    away_team: str,
+) -> tuple[dict[str, RunlineBookPair], dict[str, int]]:
+    diagnostics = {
+        "projections_available": 0,
+        "valid_book_pairs": 0,
+        "rejected_books": 0,
+        "non_standard_outcomes": 0,
+        "invalid_price_outcomes": 0,
+        "priced_candidates": 0,
+    }
+    home_key = _normalize_team_name(home_team)
+    away_key = _normalize_team_name(away_team)
+    books_seen: set[str] = set()
+    grouped: dict[str, dict[str, list[PricedOutcome]]] = defaultdict(
+        lambda: {"home": [], "away": []}
+    )
+
+    for outcome in outcomes:
+        if outcome.market != "spreads":
+            continue
+        book_key = _book_pair_key(outcome)
+        books_seen.add(book_key)
+        if not _is_plausible_american_odds(outcome.price):
+            diagnostics["invalid_price_outcomes"] += 1
+            continue
+        if outcome.point is None or not math.isclose(
+            abs(outcome.point),
+            STANDARD_RUNLINE_POINT,
+            abs_tol=1e-9,
+        ):
+            diagnostics["non_standard_outcomes"] += 1
+            continue
+        selection_key = _normalize_team_name(outcome.selection)
+        if selection_key == home_key:
+            grouped[book_key]["home"].append(outcome)
+        elif selection_key == away_key:
+            grouped[book_key]["away"].append(outcome)
+
+    pairs: dict[str, RunlineBookPair] = {}
+    for book_key, sides in grouped.items():
+        if len(sides["home"]) != 1 or len(sides["away"]) != 1:
+            continue
+        home = sides["home"][0]
+        away = sides["away"][0]
+        if home.point is None or away.point is None or not math.isclose(
+            home.point,
+            -away.point,
+            abs_tol=1e-9,
+        ):
+            continue
+        home_probability, away_probability = no_vig_probabilities((home.price, away.price))
+        pairs[book_key] = RunlineBookPair(
+            home=home,
+            away=away,
+            home_no_vig_probability=home_probability,
+            away_no_vig_probability=away_probability,
+        )
+
+    diagnostics["valid_book_pairs"] = len(pairs)
+    diagnostics["rejected_books"] = len(books_seen - set(pairs))
+    return pairs, diagnostics
+
+
+def _book_pair_key(outcome: PricedOutcome) -> str:
+    return outcome.bookmaker_key or outcome.bookmaker_title
+
+
 def total_over_probability(
     expected_total_runs: float,
     line: float,
@@ -370,6 +612,9 @@ def _candidate_dict(
         "current_price": outcome.price,
         "line": outcome.point,
         "model_probability": round(probability, 4),
+        "base_model_probability": round(float(raw_model_probability), 4),
+        "calibrated_model_probability": round(float(raw_model_probability), 4),
+        "decision_probability": round(probability, 4),
         "raw_model_probability": round(float(raw_model_probability), 4),
         "market_consensus_probability": (
             round(float(market_consensus_probability), 4)
@@ -383,7 +628,11 @@ def _candidate_dict(
             else "standalone_model_fallback"
         ),
         "model_weight": (
-            MONEYLINE_MODEL_WEIGHT if market_type == MarketType.SIDE else TOTALS_MODEL_WEIGHT
+            MONEYLINE_MODEL_WEIGHT
+            if market_type == MarketType.SIDE
+            else TOTALS_MODEL_WEIGHT
+            if market_type == MarketType.TOTAL
+            else 1.0
         )
         if market_consensus_probability is not None
         else 1.0,
@@ -591,6 +840,15 @@ def _optional_float(value: Any) -> float | None:
     if value in (None, ""):
         return None
     return float(value)
+
+
+def _optional_int(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def format_american_odds(odds: int | None) -> str:

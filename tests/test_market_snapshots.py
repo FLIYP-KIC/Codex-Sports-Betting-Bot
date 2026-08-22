@@ -50,3 +50,51 @@ def test_freshness_status_marks_stale() -> None:
 
     assert status["status"] == "stale"
     assert status["age_minutes"] == 180
+
+
+def test_snapshot_records_map_only_one_doubleheader_start_time() -> None:
+    records = build_odds_snapshot_records(
+        [
+            {
+                "id": "evt-game-two",
+                "commence_time": "2026-06-09T23:05:00Z",
+                "home_team": "New York Mets",
+                "away_team": "Pittsburgh Pirates",
+                "bookmakers": [
+                    {
+                        "key": "draftkings",
+                        "markets": [
+                            {
+                                "key": "spreads",
+                                "outcomes": [
+                                    {"name": "New York Mets", "price": 145, "point": -1.5},
+                                    {"name": "Pittsburgh Pirates", "price": -165, "point": 1.5},
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+        canonical_games=[
+            {
+                "mlb_game_pk": 11,
+                "start_time": "2026-06-09T17:05:00Z",
+                "home_team_name": "New York Mets",
+                "away_team_name": "Pittsburgh Pirates",
+            },
+            {
+                "mlb_game_pk": 12,
+                "start_time": "2026-06-09T23:05:00Z",
+                "home_team_name": "New York Mets",
+                "away_team_name": "Pittsburgh Pirates",
+            },
+        ],
+        snapshot_role="closing",
+        fetched_at=datetime(2026, 6, 9, 23, tzinfo=timezone.utc),
+    )
+
+    assert {record["mlb_game_pk"] for record in records} == {12}
+    assert {record["mapping_status"] for record in records} == {"matched"}
+    assert {record["snapshot_role"] for record in records} == {"closing"}
+    assert all(record["record_fingerprint"] for record in records)

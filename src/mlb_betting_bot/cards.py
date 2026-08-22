@@ -17,6 +17,8 @@ class RecommendationCard:
     predictions: list[dict[str, Any]]
     recommendations: list[dict[str, Any]]
     odds_summary: dict[str, Any] | None = None
+    evaluated_recommendations: list[dict[str, Any]] | None = None
+    selection_policy: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -26,6 +28,8 @@ class RecommendationCard:
             "summary": self.summary,
             "predictions": self.predictions,
             "recommendations": self.recommendations,
+            "evaluated_recommendations": self.evaluated_recommendations or [],
+            "selection_policy": self.selection_policy,
             "odds_summary": self.odds_summary,
         }
 
@@ -45,6 +49,8 @@ def build_recommendation_card(
             bankroll=bankroll,
             as_of=timestamp,
         )
+        evaluated_recs = list(odds_summary.pop("evaluated_recommendations", []))
+        selection_policy = odds_summary.get("selection_policy")
         status = "PASS" if not priced_recs else "PRICED_EV"
         summary = (
             "PASS: odds were available, but no priced candidate cleared the EV threshold."
@@ -61,6 +67,8 @@ def build_recommendation_card(
             summary=summary,
             predictions=[prediction.as_dict() for prediction in predictions],
             recommendations=priced_recs,
+            evaluated_recommendations=evaluated_recs,
+            selection_policy=selection_policy,
             odds_summary=odds_summary,
         )
 

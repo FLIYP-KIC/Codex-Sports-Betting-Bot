@@ -21,6 +21,37 @@ class MLBStatsClient:
         with urlopen(url, timeout=30) as response:
             return json.loads(response.read().decode("utf-8"))
 
+    def fetch_game_live(self, game_pk: int) -> dict[str, Any]:
+        url = f"{self.base_url}/game/{int(game_pk)}/feed/live"
+        with urlopen(url, timeout=30) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    def fetch_game_boxscore(self, game_pk: int) -> dict[str, Any]:
+        url = f"{self.base_url}/game/{int(game_pk)}/boxscore"
+        with urlopen(url, timeout=30) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    def fetch_game_linescore(self, game_pk: int) -> dict[str, Any]:
+        url = f"{self.base_url}/game/{int(game_pk)}/linescore"
+        with urlopen(url, timeout=30) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    def fetch_transactions(
+        self,
+        start_date: date,
+        end_date: date,
+        *,
+        sport_id: int = 1,
+    ) -> dict[str, Any]:
+        params = {
+            "sportId": str(sport_id),
+            "startDate": start_date.isoformat(),
+            "endDate": end_date.isoformat(),
+        }
+        url = f"{self.base_url}/transactions?{urlencode(params)}"
+        with urlopen(url, timeout=30) as response:
+            return json.loads(response.read().decode("utf-8"))
+
 
 def normalize_schedule_games(payload: dict[str, Any]) -> list[dict[str, Any]]:
     games: list[dict[str, Any]] = []
@@ -52,4 +83,3 @@ def normalize_schedule_games(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 }
             )
     return [game for game in games if game["mlb_game_pk"] is not None]
-

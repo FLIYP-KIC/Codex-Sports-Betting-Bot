@@ -11,13 +11,17 @@ import numpy as np
 import pandas as pd
 
 from mlb_betting_bot.backtesting import DEFAULT_SPLIT
+from mlb_betting_bot.ballparks import BALLPARKS
 from mlb_betting_bot.metrics import brier_score, log_loss, mean_absolute_error
 from mlb_betting_bot.modeling import GamePrediction
 
 
-MART_MODEL_NAME = "mart-logistic-ridge"
-MART_MODEL_VERSION = "0.2.0"
+MART_MODEL_NAME = "mart-hybrid-ensemble"
+MART_MODEL_VERSION = "0.3.0"
 MART_TARGET = "moneyline_and_totals"
+DEFAULT_TOTAL_RUNS_DISPERSION = 0.13
+MONEYLINE_LOGISTIC_WEIGHT = 0.30
+TOTALS_RIDGE_WEIGHT = 0.45
 
 MART_FEATURE_COLUMNS = [
     "is_day_game",
@@ -83,9 +87,6 @@ MART_FEATURE_COLUMNS = [
     "sp_run_support_pg_diff",
     "sp_total_runs_pg_diff",
     "sp_rest_days_diff",
-    "home_lineup_same_starters_prev",
-    "away_lineup_same_starters_prev",
-    "lineup_same_starters_prev_diff",
     "park_games_prior",
     "park_total_runs_pg_prior",
     "park_home_win_pct_prior",
@@ -137,6 +138,30 @@ class _TeamGameResult:
     is_home: bool = False
 
 
+@dataclass
+class BlendedClassifier:
+    linear_model: Any
+    nonlinear_model: Any
+    linear_weight: float = MONEYLINE_LOGISTIC_WEIGHT
+
+    def predict_proba(self, features) -> np.ndarray:
+        linear = self.linear_model.predict_proba(features)
+        nonlinear = self.nonlinear_model.predict_proba(features)
+        return self.linear_weight * linear + (1 - self.linear_weight) * nonlinear
+
+
+@dataclass
+class BlendedRegressor:
+    linear_model: Any
+    nonlinear_model: Any
+    linear_weight: float = TOTALS_RIDGE_WEIGHT
+
+    def predict(self, features) -> np.ndarray:
+        linear = self.linear_model.predict(features)
+        nonlinear = self.nonlinear_model.predict(features)
+        return self.linear_weight * linear + (1 - self.linear_weight) * nonlinear
+
+
 def train_mart_baseline_model(
     duckdb_path: Path,
     *,
@@ -152,9 +177,32 @@ def train_mart_baseline_model(
     if not split_masks["train"].any():
         raise ValueError("Training split is empty")
 
-    moneyline_model, totals_model = _fit_models(frame, split_masks["train"])
-    predictions = _predict_frame(frame, moneyline_model, totals_model)
+    evaluation_moneyline_model, evaluation_totals_model = _fit_models(
+        frame,
+        split_masks["train"],
+    )
+    predictions = _predict_frame(
+        frame,
+        evaluation_moneyline_model,
+        evaluation_totals_model,
+    )
     metrics = _build_metrics(frame, predictions, split_masks)
+    calibration_mask = split_masks["validation"] | split_masks["holdout"]
+    total_runs_dispersion = estimate_total_runs_dispersion(
+        predictions.loc[calibration_mask, "label_total_runs"],
+        predictions.loc[calibration_mask, "expected_total_runs"],
+    )
+    metrics["distribution"] = {
+        "family": "negative_binomial",
+        "dispersion": round(total_runs_dispersion, 6),
+        "estimated_from": "2024_validation_plus_2025_holdout_residuals",
+    }
+
+    # Metrics remain untouched holdouts. The saved production artifact is then
+    # refit on every completed season so a 2026 card does not deploy a model
+    # whose effective knowledge stops at the end of 2023.
+    deployment_mask = split_masks["all"]
+    moneyline_model, totals_model = _fit_models(frame, deployment_mask)
 
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     artifact_dir = artifact_root / MART_MODEL_NAME / timestamp
@@ -171,6 +219,12 @@ def train_mart_baseline_model(
         "split": {key: value.isoformat() for key, value in DEFAULT_SPLIT.items()},
         "moneyline_model": moneyline_model,
         "totals_model": totals_model,
+        "total_runs_dispersion": total_runs_dispersion,
+        "deployment_training": {
+            "rows": int(deployment_mask.sum()),
+            "date_max": str(frame.loc[deployment_mask, "game_date"].max()),
+            "refit_after_evaluation": True,
+        },
         "trained_at": timestamp,
     }
     joblib.dump(model_payload, model_artifact)
@@ -220,8 +274,14 @@ def predict_live_games_with_artifact(
     model_artifact: Path,
     *,
     as_of: datetime | None = None,
+    weather_by_game: dict[int, dict[str, Any]] | None = None,
 ) -> list[GamePrediction]:
-    rows = build_live_mart_feature_rows(games, card_date, as_of=as_of)
+    rows = build_live_mart_feature_rows(
+        games,
+        card_date,
+        as_of=as_of,
+        weather_by_game=weather_by_game,
+    )
     if not rows:
         return []
 
@@ -230,6 +290,9 @@ def predict_live_games_with_artifact(
     features = frame[MART_FEATURE_COLUMNS]
     probabilities = payload["moneyline_model"].predict_proba(features)[:, 1]
     expected_totals = np.maximum(payload["totals_model"].predict(features), 0.0)
+    total_runs_dispersion = float(
+        payload.get("total_runs_dispersion", DEFAULT_TOTAL_RUNS_DISPERSION)
+    )
 
     return [
         GamePrediction(
@@ -241,6 +304,7 @@ def predict_live_games_with_artifact(
             moneyline_lean=_moneyline_lean(float(probability)),
             total_lean=_total_lean(float(expected_total)),
             as_of=row.as_of.isoformat(),
+            total_runs_dispersion=round(total_runs_dispersion, 6),
         )
         for row, probability, expected_total in zip(
             rows,
@@ -256,6 +320,7 @@ def build_live_mart_feature_rows(
     card_date: date,
     *,
     as_of: datetime | None = None,
+    weather_by_game: dict[int, dict[str, Any]] | None = None,
 ) -> list[LiveMartFeatureRow]:
     """Build live scoring features that match the Retrosheet mart columns.
 
@@ -282,6 +347,13 @@ def build_live_mart_feature_rows(
         home_pitcher = _pitcher_features(history, _pitcher_key(game, "home"), game_day)
         away_pitcher = _pitcher_features(history, _pitcher_key(game, "away"), game_day)
         park = _park_features(history, _venue_key(game), game_day)
+        park_static = _ballpark_static_features(game)
+        weather_snapshot = (weather_by_game or {}).get(int(game["mlb_game_pk"]))
+        roof_type = str(
+            (weather_snapshot or {}).get("roof_type")
+            or ("dome" if park_static["is_dome"] else "outdoor")
+        )
+        weather = _live_weather_features(weather_snapshot, roof_type=roof_type)
         start_time = _parse_datetime(game.get("start_time")) or datetime.combine(
             game_day,
             time.min,
@@ -385,26 +457,16 @@ def build_live_mart_feature_rows(
                         home_pitcher["rest_days"],
                         away_pitcher["rest_days"],
                     ),
-                    "home_lineup_same_starters_prev": 0,
-                    "away_lineup_same_starters_prev": 0,
-                    "lineup_same_starters_prev_diff": 0,
                     "park_games_prior": park["games_prior"],
                     "park_total_runs_pg_prior": park["total_runs_pg"],
                     "park_home_win_pct_prior": park["home_win_pct"],
                     "park_run_factor_total_runs_prior": park["run_factor_total_runs"],
-                    "park_altitude_ft": 0,
-                    "park_roof_type_code": 0,
-                    "park_is_dome": 0,
-                    "park_is_retractable": 0,
+                    "park_altitude_ft": park_static["altitude_ft"],
+                    "park_roof_type_code": park_static["roof_type_code"],
+                    "park_is_dome": park_static["is_dome"],
+                    "park_is_retractable": park_static["is_retractable"],
                     "league_total_runs_pg_prior": park["league_total_runs_pg"],
-                    "weather_temperature_2m_f": 70.0,
-                    "weather_relative_humidity_2m": 50.0,
-                    "weather_precipitation_in": 0.0,
-                    "weather_wind_speed_10m_mph": 0.0,
-                    "weather_wind_direction_10m": 0.0,
-                    "weather_surface_pressure_hpa": 1013.0,
-                    "weather_has_precipitation": 0,
-                    "weather_is_missing": 1,
+                    **weather,
                 },
             )
         )
@@ -412,7 +474,61 @@ def build_live_mart_feature_rows(
     return rows
 
 
+def _live_weather_features(
+    weather: dict[str, Any] | None,
+    *,
+    roof_type: str,
+) -> dict[str, float | int]:
+    neutral: dict[str, float | int] = {
+        "weather_temperature_2m_f": 70.0,
+        "weather_relative_humidity_2m": 50.0,
+        "weather_precipitation_in": 0.0,
+        "weather_wind_speed_10m_mph": 0.0,
+        "weather_wind_direction_10m": 0.0,
+        "weather_surface_pressure_hpa": 1013.0,
+        "weather_has_precipitation": 0,
+        "weather_is_missing": 1,
+    }
+    if roof_type == "dome":
+        return {**neutral, "weather_is_missing": 0}
+    if not weather or weather.get("fresh") is not True:
+        return neutral
+
+    temperature = _weather_float(weather.get("temperature_2m_f"))
+    if temperature is None:
+        return neutral
+    precipitation = _weather_float(weather.get("precipitation_in")) or 0.0
+    return {
+        "weather_temperature_2m_f": temperature,
+        "weather_relative_humidity_2m": (
+            _weather_float(weather.get("relative_humidity_2m")) or 50.0
+        ),
+        "weather_precipitation_in": precipitation,
+        "weather_wind_speed_10m_mph": (
+            _weather_float(weather.get("wind_speed_10m_mph")) or 0.0
+        ),
+        "weather_wind_direction_10m": (
+            _weather_float(weather.get("wind_direction_10m")) or 0.0
+        ),
+        "weather_surface_pressure_hpa": (
+            _weather_float(weather.get("surface_pressure_hpa")) or 1013.0
+        ),
+        "weather_has_precipitation": int(precipitation > 0),
+        "weather_is_missing": 0,
+    }
+
+
+def _weather_float(value: Any) -> float | None:
+    if value in (None, ""):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _fit_models(frame: pd.DataFrame, train_mask: pd.Series):
+    from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
     from sklearn.impute import SimpleImputer
     from sklearn.linear_model import LogisticRegression, Ridge
     from sklearn.pipeline import Pipeline
@@ -423,23 +539,79 @@ def _fit_models(frame: pd.DataFrame, train_mask: pd.Series):
     y_moneyline = train["label_home_win"].astype(int)
     y_totals = train["label_total_runs"].astype(float)
 
-    moneyline_model = Pipeline(
+    moneyline_linear = Pipeline(
         steps=[
             ("imputer", SimpleImputer(strategy="median")),
             ("scaler", StandardScaler()),
-            ("model", LogisticRegression(max_iter=1000, random_state=42)),
+            ("model", LogisticRegression(C=0.3, max_iter=2000, random_state=42)),
         ]
     )
-    totals_model = Pipeline(
+    moneyline_nonlinear = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="median")),
+            (
+                "model",
+                HistGradientBoostingClassifier(
+                    learning_rate=0.035,
+                    max_iter=300,
+                    max_leaf_nodes=15,
+                    min_samples_leaf=50,
+                    l2_regularization=5.0,
+                    random_state=42,
+                ),
+            ),
+        ]
+    )
+    totals_linear = Pipeline(
         steps=[
             ("imputer", SimpleImputer(strategy="median")),
             ("scaler", StandardScaler()),
-            ("model", Ridge(alpha=5.0, random_state=42)),
+            ("model", Ridge(alpha=10.0)),
         ]
     )
-    moneyline_model.fit(x_train, y_moneyline)
-    totals_model.fit(x_train, y_totals)
-    return moneyline_model, totals_model
+    totals_nonlinear = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="median")),
+            (
+                "model",
+                HistGradientBoostingRegressor(
+                    loss="poisson",
+                    learning_rate=0.035,
+                    max_iter=300,
+                    max_leaf_nodes=15,
+                    min_samples_leaf=50,
+                    l2_regularization=5.0,
+                    random_state=42,
+                ),
+            ),
+        ]
+    )
+    moneyline_linear.fit(x_train, y_moneyline)
+    moneyline_nonlinear.fit(x_train, y_moneyline)
+    totals_linear.fit(x_train, y_totals)
+    totals_nonlinear.fit(x_train, y_totals)
+    return (
+        BlendedClassifier(moneyline_linear, moneyline_nonlinear),
+        BlendedRegressor(totals_linear, totals_nonlinear),
+    )
+
+
+def estimate_total_runs_dispersion(
+    actual_totals,
+    expected_totals,
+    *,
+    fallback: float = DEFAULT_TOTAL_RUNS_DISPERSION,
+) -> float:
+    """Estimate NB2 dispersion where variance = mean + alpha * mean^2."""
+    actual = np.asarray(actual_totals, dtype=float)
+    expected = np.asarray(expected_totals, dtype=float)
+    if not len(actual) or len(actual) != len(expected):
+        return fallback
+    denominator = float(np.mean(np.square(expected)))
+    if denominator <= 0:
+        return fallback
+    dispersion = (float(np.mean(np.square(actual - expected))) - float(np.mean(expected))) / denominator
+    return float(np.clip(dispersion, 0.02, 0.5))
 
 
 def _predict_frame(frame: pd.DataFrame, moneyline_model, totals_model) -> pd.DataFrame:
@@ -760,6 +932,26 @@ def _park_features(
         "home_win_pct": home_wins / games,
         "run_factor_total_runs": total_runs_pg - league_total,
         "league_total_runs_pg": league_total,
+    }
+
+
+def _ballpark_static_features(game: dict[str, Any]) -> dict[str, int]:
+    venue_name = str(game.get("venue_name") or "").strip().lower()
+    if not venue_name:
+        metadata = game.get("metadata") or {}
+        venue = metadata.get("venue") if isinstance(metadata, dict) else None
+        venue_name = str(venue.get("name") if isinstance(venue, dict) else "").strip().lower()
+    ballpark = next(
+        (park for park in BALLPARKS.values() if park.name.lower() == venue_name),
+        None,
+    )
+    if ballpark is None:
+        return {"altitude_ft": 0, "roof_type_code": 0, "is_dome": 0, "is_retractable": 0}
+    return {
+        "altitude_ft": ballpark.altitude_ft,
+        "roof_type_code": ballpark.roof_type_code,
+        "is_dome": ballpark.is_dome,
+        "is_retractable": ballpark.is_retractable,
     }
 
 

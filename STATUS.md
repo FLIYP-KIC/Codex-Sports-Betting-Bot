@@ -1,12 +1,14 @@
 # Project Status
 
-Last updated: 2026-06-05
+Last updated: 2026-06-09
 
 ## Current Work
 
 - The pitcher/lineup/park/weather feature expansion is implemented.
-- Next build: calibrate/select EV thresholds and add richer live lineup/pitcher
-  identity mapping before local scheduling or daily automatic picks.
+- The daily preview, paper-bet ledger, and default Telegram daily-card posting
+  layer is implemented.
+- The EV paper-gate, odds/weather/game-context freshness snapshots, source-health
+  audit, and run-line diagnostics layer is implemented.
 
 ## Current State
 
@@ -44,6 +46,23 @@ Last updated: 2026-06-05
 - `run-daily` now auto-loads the latest trained mart model from Postgres when
   an artifact is present, and falls back to the transparent baseline model when
   no trained artifact exists.
+- `calibrate-ev-policy` created active policy `0.2.0-calibrated-paper-gate`
+  from the latest historical odds backtest: moneyline tracked threshold 30% EV,
+  totals tracked threshold 40% EV, and watchlist threshold 1.5% for both.
+- Daily cards now label recommendations as `tracked`, `watchlist`, or
+  `do-not-bet`; the June 9 fresh run produced 1 tracked pick and 2 watchlist
+  picks, with no Telegram post sent.
+- Migration `006_data_freshness_calibration.sql` adds EV policies, odds
+  snapshots, weather snapshots, game-context snapshots, source-health runs, and
+  a governed data source registry.
+- The June 9 source-health audit is fresh for The Odds API, Open-Meteo,
+  MLB Stats API game context, and Polymarket US. The Odds API snapshot wrote
+  360 line rows across 10 events and 9 books, with 316 requests remaining.
+- June 9 Open-Meteo forecast ingestion wrote 14 weather snapshots from 15 games;
+  3 outdoor games had rain-risk flags. June 9 schedule-only game context wrote
+  15 snapshots with all probable pitchers present.
+- `backtest-runline` now records runline coverage diagnostics while keeping
+  runlines disabled from cards until a run-margin model exists.
 - Odds-enabled cards now use direct betting-line labels, current book price,
   EV score, model probability, fair line, and play-to price. Example format:
   `Boston Red Sox ML -105`, `Over 8.5 runs -110`, with book and EV attached.
@@ -92,9 +111,30 @@ Last updated: 2026-06-05
 - An odds-enabled paper run for 2026-06-04 succeeded: 15 odds events fetched,
   5 pregame events matched after live-game filtering, 3 priced +EV candidates
   persisted, and no wager was placed.
-- The latest dashboard inspection shows `CONNECTED`, 2 model runs, 4 automation
-  runs, 36 stored predictions, the latest 2026-06-04 `PRICED_EV` card, model
-  `0.2.0`, default ROI, and high-EV threshold ROI diagnostics.
+- `preview-daily` now fetches the live MLB schedule and optional odds without
+  writing raw provider payloads, recommendation cards, predictions, or paper
+  bets. It still reads prior local games for model feature context.
+- `paper_bets` now exists in local Postgres. `run-daily` inserts passing priced
+  recommendations idempotently, and `settle-paper-bets --date YYYY-MM-DD`
+  refreshes final scores and settles open paper bets as win/loss/push/void with
+  unit P/L.
+- Daily cards now include paper-tracking metadata and Telegram card text shows
+  eligible/new tracked paper bets plus stake context for each recommendation.
+- `run-daily` now posts to Telegram by default when Telegram env vars are
+  configured; use `--no-send-telegram` for local-only runs. The local worker
+  `/jobs/score/daily` follows the same default unless payload
+  `send_telegram=false`.
+- A read-only June 5, 2026 odds preview succeeded: 15 games found, 14 eligible,
+  1 final excluded, 1,292 context games read, 28 odds events fetched, 14 events
+  matched, and 3 priced +EV candidates found. Preview did not update the latest
+  dashboard card and paper-bet count remained 0.
+- A persisted June 5, 2026 run succeeded after enabling default posting:
+  15 games ingested, 28 odds events fetched, latest card `PRICED_EV`, 3 paper
+  bets inserted, and Telegram message id `2` recorded as sent.
+- The latest dashboard inspection shows `CONNECTED`, 2 model runs, 5 automation
+  runs, 51 stored predictions, 3 paper bets, 1 Telegram message, the latest
+  2026-06-05 `PRICED_EV` card, model `0.2.0`, default ROI/high-EV threshold ROI
+  diagnostics, and the paper-bet ledger panel.
 - Latest dashboard verification screenshot:
   `/tmp/codex-sports-betting-bot/dashboard-model-0-2-thresholds.png`.
 - GitHub and Kaggle historical ingestion were smoke-tested locally:
@@ -111,9 +151,15 @@ Last updated: 2026-06-05
 - Local Postgres is currently running and migrated in this session.
 - `run-daily` fetches The Odds API `h2h` and `totals` markets by default when
   `THE_ODDS_API_KEY` is configured; use `--no-odds` for model-only cards.
-- Recommendation: next calibrate/select EV thresholds, add full Open-Meteo
-  backfill if we want weather active historically, and improve live pitcher and
-  lineup enrichment before local scheduling plus Telegram summaries.
-- Latest validation: 44 Python tests passed, Python compile passed, Ruff passed,
-  dashboard typecheck passed, and Playwright verified the dashboard at
-  `http://127.0.0.1:3010` with model `0.2.0` and threshold diagnostics visible.
+- Use `preview-daily --card-date YYYY-MM-DD --use-odds` for read-only slate
+  checks that consume odds quota but avoid dashboard writes.
+- Daily card posting is automatic for configured Telegram; if a card does not
+  appear, check the dashboard Telegram Messages panel and `telegram_messages`
+  table for sent/failed records.
+- Recommendation: next run the full Open-Meteo historical backfill into the mart,
+  then compare weather-on/off backtests before enabling weather-sensitive stake
+  sizing or totals filtering.
+- Latest validation: 71 Python tests passed, Python compile passed, Ruff passed,
+  dashboard typecheck/build passed, migrations applied, and Browser QA verified
+  `/`, `/model-audit`, `/market-review`, and `/cards/2026-06-09` at
+  `http://127.0.0.1:3010`.

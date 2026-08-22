@@ -19,6 +19,17 @@ def _float_env(name: str, default: float) -> float:
     return float(raw)
 
 
+def _int_env(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw in (None, ""):
+        return default
+    return int(raw)
+
+
+def _csv_env(name: str) -> tuple[str, ...]:
+    return tuple(value.strip() for value in os.getenv(name, "").split(",") if value.strip())
+
+
 @dataclass(frozen=True)
 class Settings:
     timezone: str
@@ -44,11 +55,34 @@ class Settings:
     kaggle_key: str | None
     visual_crossing_api_key: str | None
     openweather_api_key: str | None
+    polymarket_enabled: bool
+    polymarket_us_gateway_url: str
+    balldontlie_api_key: str | None = None
+    balldontlie_api_url: str = "https://api.balldontlie.io/mlb/v1"
+    balldontlie_enabled: bool = True
+    balldontlie_daily_budget: int = 20
+    api_sports_api_key: str | None = None
+    api_sports_api_url: str = "https://v1.baseball.api-sports.io"
+    api_sports_enabled: bool = True
+    api_sports_daily_budget: int = 100
+    api_sports_recovery_reserve: int = 20
+    api_sports_mlb_league_id: int = 1
+    sportsdataio_api_url: str = "https://api.sportsdata.io/v3/mlb"
+    sportsdataio_contract_test_enabled: bool = True
+    sportsdataio_daily_budget: int = 2
+    crawl4ai_api_url: str = "http://crawl4ai:11235"
+    crawl4ai_api_token: str | None = None
+    crawl4ai_enabled: bool = False
+    mlb_context_source_urls: tuple[str, ...] = ()
+    supplemental_provider_shadow_mode: bool = True
+    sharpapi_api_url: str = "https://api.sharpapi.io"
+    sharpapi_enabled: bool = True
+    sharpapi_daily_budget: int = 24
 
     @classmethod
     def from_env(cls) -> "Settings":
         return cls(
-            timezone=os.getenv("MLB_BOT_TIMEZONE", "America/Puerto_Rico"),
+            timezone=os.getenv("MLB_BOT_TIMEZONE", "America/Phoenix"),
             bankroll=_float_env("MLB_BOT_BANKROLL", 1000.0),
             data_dir=Path(os.getenv("MLB_BOT_DATA_DIR", "data")),
             duckdb_path=Path(os.getenv("MLB_BOT_DUCKDB_PATH", "data/mlb_betting.duckdb")),
@@ -71,17 +105,57 @@ class Settings:
             kaggle_key=os.getenv("KAGGLE_KEY") or None,
             visual_crossing_api_key=os.getenv("VISUAL_CROSSING_API_KEY") or None,
             openweather_api_key=os.getenv("OPENWEATHER_API_KEY") or None,
+            polymarket_enabled=_bool_env("POLYMARKET_ENABLED", True),
+            polymarket_us_gateway_url=os.getenv(
+                "POLYMARKET_US_GATEWAY_URL",
+                "https://gateway.polymarket.us",
+            ),
+            balldontlie_api_key=os.getenv("BALLDONTLIE_API_KEY") or None,
+            balldontlie_api_url=os.getenv(
+                "BALLDONTLIE_API_URL", "https://api.balldontlie.io/mlb/v1"
+            ),
+            balldontlie_enabled=_bool_env("BALLDONTLIE_ENABLED", True),
+            balldontlie_daily_budget=_int_env("BALLDONTLIE_DAILY_BUDGET", 20),
+            api_sports_api_key=os.getenv("API_SPORTS_API_KEY") or None,
+            api_sports_api_url=os.getenv(
+                "API_SPORTS_API_URL", "https://v1.baseball.api-sports.io"
+            ),
+            api_sports_enabled=_bool_env("API_SPORTS_ENABLED", True),
+            api_sports_daily_budget=_int_env("API_SPORTS_DAILY_BUDGET", 100),
+            api_sports_recovery_reserve=_int_env("API_SPORTS_RECOVERY_RESERVE", 20),
+            api_sports_mlb_league_id=_int_env("API_SPORTS_MLB_LEAGUE_ID", 1),
+            sportsdataio_api_url=os.getenv(
+                "SPORTSDATAIO_API_URL", "https://api.sportsdata.io/v3/mlb"
+            ),
+            sportsdataio_contract_test_enabled=_bool_env(
+                "SPORTSDATAIO_CONTRACT_TEST_ENABLED", True
+            ),
+            sportsdataio_daily_budget=_int_env("SPORTSDATAIO_DAILY_BUDGET", 2),
+            crawl4ai_api_url=os.getenv("CRAWL4AI_API_URL", "http://crawl4ai:11235"),
+            crawl4ai_api_token=os.getenv("CRAWL4AI_API_TOKEN") or None,
+            crawl4ai_enabled=_bool_env("CRAWL4AI_ENABLED", False),
+            mlb_context_source_urls=_csv_env("MLB_CONTEXT_SOURCE_URLS"),
+            supplemental_provider_shadow_mode=_bool_env(
+                "SUPPLEMENTAL_PROVIDER_SHADOW_MODE", True
+            ),
+            sharpapi_api_url=os.getenv("SHARPAPI_API_URL", "https://api.sharpapi.io"),
+            sharpapi_enabled=_bool_env("SHARPAPI_ENABLED", True),
+            sharpapi_daily_budget=_int_env("SHARPAPI_DAILY_BUDGET", 24),
         )
 
     def configured_providers(self) -> list[str]:
         providers: list[str] = []
         if self.the_odds_api_key:
             providers.append("The Odds API")
+        if self.balldontlie_enabled and self.balldontlie_api_key:
+            providers.append("BALLDONTLIE")
+        if self.api_sports_enabled and self.api_sports_api_key:
+            providers.append("API-Sports")
         if self.sportsdataio_api_key:
             providers.append("SportsDataIO")
         if self.odds_api_io_key:
             providers.append("Odds-API.io")
-        if self.sharpapi_key:
+        if self.sharpapi_enabled and self.sharpapi_key:
             providers.append("SharpAPI")
         if self.kaggle_username and self.kaggle_key:
             providers.append("Kaggle")
@@ -97,6 +171,10 @@ class Settings:
             providers.append("Local Worker")
         if self.firecrawl_api_url:
             providers.append("Firecrawl")
+        if self.crawl4ai_enabled and self.crawl4ai_api_url:
+            providers.append("Crawl4AI")
+        if self.polymarket_enabled:
+            providers.append("Polymarket US")
         if self.telegram_bot_token and self.telegram_chat_id:
             providers.append("Telegram")
         providers.append("MLB Stats API")

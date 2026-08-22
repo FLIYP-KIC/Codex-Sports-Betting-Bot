@@ -1,0 +1,97 @@
+# Supplemental Daily Providers
+
+The supplemental provider layer improves operational confidence without changing
+the trained model coefficients. It runs in shadow mode by default and records
+source coverage, reconciliation results, quota use, and errors on each card.
+
+## Provider roles
+
+| Provider | Permanent-free role | Never used for |
+| --- | --- | --- |
+| MLB Stats API | Canonical game identity, schedule, status, scores, settlement | — |
+| The Odds API | Primary sportsbook prices | Supplemental identity |
+| BALLDONTLIE | Daily teams, a bounded player page, and game corroboration | Injuries, lineups, stats, or odds on the free tier |
+| API-Sports | Schedule/status corroboration, standings snapshot, auxiliary odds | Canonical scores or silent primary-odds fallback |
+| SharpAPI | 60-second delayed DraftKings/FanDuel full-game run-line reference | Primary pricing, closing history, or actionable fallback |
+| SportsDataIO trial | Authentication and response-shape contract test | Any real observation, feature, recommendation, or display value |
+| Firecrawl | Primary crawler for allowlisted public context | Authenticated, paywalled, robots-disallowed, or sportsbook pages |
+| Crawl4AI | JavaScript-rendering fallback after Firecrawl failure | Broad discovery or unreviewed domains |
+| Polymarket US | Reference market | Sportsbook replacement |
+
+## Configuration
+
+Copy the supplemental variables from `.env.example`. Keep
+`SUPPLEMENTAL_PROVIDER_SHADOW_MODE=true` for at least 14 completed slates.
+API-Sports uses a persistent UTC-day quota ledger with the default allocation:
+
+- discovery and health: 10 requests;
+- morning ingestion: 20 requests;
+- T-60/T-30 refreshes: 50 requests;
+- protected recovery reserve: 20 requests.
+
+The morning intake normally spends four API-Sports requests: league/season
+discovery, games, standings, and odds. The resolved MLB league/season mapping is
+persisted and reused by pregame refreshes, which spend two requests on games and
+odds. The store claims quota before network calls, so concurrent scheduler
+processes cannot overspend. API-Sports allows one bounded retry, and the quota
+ledger conservatively reserves both attempts before the call. BALLDONTLIE uses
+no same-loop retry so its three-request morning refresh cannot cross the free
+five-request-per-minute limit; the next scheduled refresh is its retry path.
+BALLDONTLIE and SportsDataIO contract checks use the same persistent ledger with
+configurable daily caps (`BALLDONTLIE_DAILY_BUDGET` and
+`SPORTSDATAIO_DAILY_BUDGET`). The capability probe tests only the approved
+free/contract endpoints and charges every attempted request to that ledger.
+SharpAPI is limited to one bounded MLB `run_line` snapshot per workflow stage,
+filters out live, alternate, stale, non-full-game, and non-±1.5 rows, and records
+the provider's delay and per-minute quota headers. Its quotes remain auxiliary.
+
+## Reconciliation and safety
+
+MLB Stats remains authoritative. Supplemental games match on normalized home and
+away team names plus local game date. Doubleheaders additionally require a unique
+start-time match within 90 minutes. Status conflicts, probable-pitcher conflicts,
+and start-time differences over 15 minutes are retained as game-specific review
+flags; ambiguous observations never map to a canonical MLB game.
+
+Complete API responses are retained in `raw_provider_payloads`. Normalized
+observations preserve provider IDs, raw-payload references, timestamps, mapping
+reasons, and conflict flags. SportsDataIO is the exception: only recursive type
+shape and contract metadata are stored, with `non_production=true`.
+
+## Supplemental crawling
+
+Set `MLB_CONTEXT_SOURCE_URLS` to a comma-separated list of public HTTPS pages.
+Accepted domains are MLB/team pages under `mlb.com`, ESPN, and CBS Sports. A
+single media report is diagnostic only. An official source or two independent
+media URLs is required before a signal is marked scoring-eligible. In shadow mode
+even eligible signals remain diagnostic.
+
+Firecrawl is attempted first. Enable Crawl4AI only when required:
+
+```bash
+export CRAWL4AI_API_TOKEN='replace-with-a-long-random-token'
+docker compose --env-file .env -f infra/docker-compose.yml \
+  --profile supplemental-crawler up -d crawl4ai
+```
+
+The service uses a pinned image, loopback host port, dropped Linux capabilities,
+a read-only filesystem, bounded processes and memory, private temporary storage,
+and a health check. Firecrawl requests its one-hour URL cache and complete crawler
+responses are retained with URL/content hashes; unchanged content is not
+re-extracted or duplicated in normalized signals.
+
+Every recommendation includes canonical/primary-odds freshness, game-specific
+provider agreement, pitcher and lineup confirmation, scraped-signal
+corroboration, and quota diagnostics. Stale canonical data or stale primary odds
+always zero the simulated stake and downgrade the pick to watchlist. Supplemental
+provider conflicts remain decision-neutral during shadow mode, then downgrade
+only the affected game after promotion.
+
+## Promotion checklist
+
+After at least 14 shadow slates, review mapping coverage, provider disagreements,
+quota exhaustion, crawler accuracy, and missing-source behavior. Promoting shadow
+mode only enables the existing confidence/watchlist guardrail; it does not add
+new model coefficients. A new statistical feature still requires leakage-safe
+historical materialization, champion/challenger backtesting, calibration and CLV
+improvement, and no material holdout regression.

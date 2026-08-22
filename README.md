@@ -21,6 +21,12 @@ model-backed edge exists).
 - [Data source catalog](docs/data-source-catalog.md)
 - [Historical data pipeline](docs/historical-data-pipeline.md)
 - [Architecture](docs/architecture.md)
+- [Prediction model v0.3](docs/model-v0.3.md)
+- [Pregame context and weather](docs/pregame-context.md)
+- [Modern odds and Statcast roadmap](docs/odds-statcast-roadmap.md)
+- [Scheduled runtime operations](docs/operations-scheduler.md)
+- [Supplemental daily providers](docs/supplemental-providers.md)
+- [SharpEdge Command Center design](docs/design/sharpedge-command-center/README.md)
 
 ## Setup
 
@@ -32,6 +38,18 @@ cp .env.example .env
 ```
 
 Fill `.env` with only the providers you plan to use. Do not commit real keys.
+
+The permanent-free supplemental providers run in shadow mode by default. Add
+`BALLDONTLIE_API_KEY` and `API_SPORTS_API_KEY` to `.env`, then inspect the
+available endpoints without exposing credentials:
+
+```bash
+mlb-bot probe-supplemental-providers --read-only
+```
+
+SportsDataIO free-trial responses are deliberately quarantined as contract
+metadata because the provider scrambles trial values. They never enter games,
+features, predictions, recommendations, or dashboard performance totals.
 
 ## Local Services
 
@@ -83,6 +101,22 @@ mlb-bot run-daily \
   --no-odds
 ```
 
+Preview a live slate without writing cards, predictions, odds payloads, or paper
+bets:
+
+```bash
+mlb-bot preview-daily --card-date 2026-06-05 --use-odds
+```
+
+`run-daily` inserts passing priced recommendations into the local paper-bet
+ledger and posts the card to Telegram by default when `TELEGRAM_BOT_TOKEN` and
+`TELEGRAM_CHAT_ID` are configured. Use `--no-send-telegram` for a local-only
+card run. Refresh final scores and settle open paper bets for one date:
+
+```bash
+mlb-bot settle-paper-bets --date 2026-06-05
+```
+
 When the shared Supabase log table is ready, mirror the run to Supabase:
 
 ```bash
@@ -132,6 +166,38 @@ ROI at the default threshold. Retrospective sensitivity shows much stricter
 filters did better: EV >= 40% returned +2.27% ROI and EV >= 50% returned +9.47%
 ROI. Run-line odds are ingested but not simulated yet.
 
+Tighten daily cards with the active paper-gate policy and source freshness
+snapshots:
+
+```bash
+mlb-bot calibrate-ev-policy --min-roi-pct 0 --min-bets 100
+mlb-bot ingest-odds-snapshot --date 2026-06-09 --write
+mlb-bot ingest-weather-forecast --date 2026-06-09 --write
+
+# Refresh weather, official lineups, transactions, and recent bullpen context
+# automatically before scoring (default for score-daily and run-daily).
+mlb-bot score-daily --card-date 2026-06-09 --refresh-context
+mlb-bot ingest-game-context --date 2026-06-09 --write --schedule-only
+mlb-bot audit-source-health
+mlb-bot backtest-runline
+```
+
+Nightly learning and adaptation workflow:
+
+```bash
+mlb-bot nightly-learn-report --date 2026-06-16
+mlb-bot nightly-adapt --date 2026-06-16
+```
+
+Use `nightly-adapt --execute` only when you want the scheduler to actually
+apply recalibration and retraining actions. The command checks recent paper and
+actual results, CLV trends, policy/model cooldown windows, and whether the
+underlying mart training table has newer data than the current trained model.
+
+The active `0.2.0-calibrated-paper-gate` policy marks card recommendations as
+`tracked`, `watchlist`, or `do-not-bet`. Actual ROI still reads only actual bets;
+paper recommendations remain model audit evidence.
+
 Run the optional signed local worker API:
 
 ```bash
@@ -152,10 +218,10 @@ http://127.0.0.1:3010
 ```
 
 The dashboard reads local Postgres directly. Local CLI jobs create recommendation
-cards, predictions, model runs, automation logs, and Telegram logs in that same
-database. Supabase env vars are also supported for the shared cloud data log,
-and optional syncing writes generic rows with `source`, `event_type`, `payload`,
-and `created_at`.
+cards, predictions, paper bets, model runs, automation logs, and Telegram logs
+in that same database. Supabase env vars are also supported for the shared cloud
+data log, and optional syncing writes generic rows with `source`, `event_type`,
+`payload`, and `created_at`.
 
 Dashboard troubleshooting:
 

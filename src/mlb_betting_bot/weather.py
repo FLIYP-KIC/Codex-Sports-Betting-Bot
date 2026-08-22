@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time, timezone
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
-from mlb_betting_bot.ballparks import get_ballpark
+from mlb_betting_bot.ballparks import BALLPARKS, get_ballpark
 from mlb_betting_bot.clients.open_meteo import OpenMeteoClient
 from mlb_betting_bot.historical_sources import HistoricalSourceError
 
@@ -23,6 +23,97 @@ class WeatherBuildResult:
     requests_made: int
     start_season: int
     end_season: int
+
+
+def build_open_meteo_forecast_snapshots(
+    games: list[dict[str, Any]],
+    *,
+    forecast_date: date,
+    client: OpenMeteoClient | None = None,
+) -> list[dict[str, Any]]:
+    weather_client = client or OpenMeteoClient()
+    rows: list[dict[str, Any]] = []
+    for game in games:
+        ballpark = find_ballpark_by_venue(game.get("venue_name"))
+        if ballpark is None:
+            continue
+        payload = weather_client.forecast(ballpark.latitude, ballpark.longitude, forecast_date)
+        daily = payload.get("daily") or {}
+        hourly = _nearest_hourly_weather(payload, game.get("start_time"), forecast_date)
+        rows.append(
+            {
+                "provider": "open_meteo",
+                "game_date": game.get("game_date") or forecast_date.isoformat(),
+                "mlb_game_pk": game.get("mlb_game_pk"),
+                "venue_name": game.get("venue_name"),
+                "latitude": ballpark.latitude,
+                "longitude": ballpark.longitude,
+                "forecast_for": forecast_date,
+                "temperature_max_f": _first_float(daily.get("temperature_2m_max")),
+                "temperature_min_f": _first_float(daily.get("temperature_2m_min")),
+                "precipitation_probability_max": _first_float(
+                    daily.get("precipitation_probability_max")
+                ),
+                "wind_speed_10m_mph": _optional_float(hourly.get("wind_speed_10m")),
+                "wind_direction_10m": _optional_float(hourly.get("wind_direction_10m")),
+                "roof_type": ballpark.roof_type,
+                "forecast_hour_local": hourly.get("time"),
+                "temperature_2m_f": _optional_float(hourly.get("temperature_2m")),
+                "relative_humidity_2m": _optional_float(
+                    hourly.get("relative_humidity_2m")
+                ),
+                "precipitation_probability": _optional_float(
+                    hourly.get("precipitation_probability")
+                ),
+                "precipitation_in": _optional_float(hourly.get("precipitation")),
+                "wind_gusts_10m_mph": _optional_float(hourly.get("wind_gusts_10m")),
+                "surface_pressure_hpa": _optional_float(hourly.get("surface_pressure")),
+                "raw": payload,
+            }
+        )
+    return rows
+
+
+def summarize_weather_snapshots(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    outdoor = [row for row in rows if row.get("roof_type") == "outdoor"]
+    rain_risk = [
+        row
+        for row in rows
+        if (row.get("precipitation_probability_max") or 0) >= 40
+        and row.get("roof_type") == "outdoor"
+    ]
+    return {
+        "games": len(rows),
+        "outdoor_games": len(outdoor),
+        "rain_risk_games": len(rain_risk),
+        "missing_ballpark": 0,
+    }
+
+
+def find_ballpark_by_venue(venue_name: Any):
+    normalized = _normalize_venue(venue_name)
+    if not normalized:
+        return None
+    for ballpark in BALLPARKS.values():
+        if _normalize_venue(ballpark.name) == normalized:
+            return ballpark
+    aliases = {
+        "guaranteedratefield": "CHI11",
+        "ratefield": "CHI11",
+        "americanfamilyfield": "MIL06",
+        "globelifefield": "ARL03",
+        "loanDepotpark".lower(): "MIA02",
+        "rogerscentre": "TOR02",
+        "yankeestadium": "NYC21",
+        "citifield": "NYC20",
+        "athletics": "SAC01",
+        "sutterhealthpark": "SAC01",
+        "athleticsballpark": "SAC01",
+        "sacramento": "SAC01",
+        "steinbrennerfield": "TAM02",
+        "georgemsteinbrennerfield": "TAM02",
+    }
+    return get_ballpark(aliases.get(normalized))
 
 
 def build_open_meteo_game_weather(
@@ -145,6 +236,39 @@ def _hourly_lookup(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return lookup
 
 
+def _nearest_hourly_weather(
+    payload: dict[str, Any],
+    start_time: Any,
+    forecast_date: date,
+) -> dict[str, Any]:
+    hourly = _hourly_lookup(payload)
+    if not hourly:
+        return {}
+    target = _parse_start_hour(start_time, forecast_date)
+    best_key = min(
+        hourly,
+        key=lambda key: abs((_parse_hour_key(key) - target).total_seconds()),
+    )
+    return {"time": best_key, **hourly[best_key]}
+
+
+def _parse_start_hour(start_time: Any, forecast_date: date) -> datetime:
+    if start_time:
+        try:
+            parsed = datetime.fromisoformat(str(start_time).replace("Z", "+00:00"))
+            return parsed.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        except ValueError:
+            pass
+    return datetime.combine(forecast_date, time(hour=19), tzinfo=timezone.utc)
+
+
+def _parse_hour_key(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
 def _estimated_hour(day_night: Any) -> int:
     raw = str(day_night or "").upper()
     if raw in {"D", "DAY"}:
@@ -169,6 +293,16 @@ def _optional_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _first_float(values: Any) -> float | None:
+    if isinstance(values, list) and values:
+        return _optional_float(values[0])
+    return _optional_float(values)
+
+
+def _normalize_venue(value: Any) -> str:
+    return "".join(ch for ch in str(value or "").lower() if ch.isalnum())
 
 
 _WEATHER_COLUMNS = [

@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from mlb_betting_bot.actual_bets import build_actual_bet_records_from_card
+from mlb_betting_bot.paper import build_paper_bet_records
 
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "infra" / "postgres" / "migrations"
@@ -200,6 +203,73 @@ class PostgresStore:
             "status": row[7],
         }
 
+    def insert_ev_policy_run(
+        self,
+        *,
+        policy_version: str,
+        config: dict[str, Any],
+        thresholds: dict[str, Any],
+        metrics: dict[str, Any],
+        source_backtest_run_id: str | None = None,
+        active: bool = True,
+        status: str = "active",
+    ) -> str:
+        with self._connect() as conn:
+            if active:
+                conn.execute("UPDATE ev_policy_runs SET active = false WHERE active")
+            row = conn.execute(
+                """
+                INSERT INTO ev_policy_runs (
+                    policy_version, source_backtest_run_id, config, thresholds,
+                    metrics, status, active
+                )
+                VALUES (%s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s)
+                ON CONFLICT (policy_version) DO UPDATE SET
+                    source_backtest_run_id = EXCLUDED.source_backtest_run_id,
+                    config = EXCLUDED.config,
+                    thresholds = EXCLUDED.thresholds,
+                    metrics = EXCLUDED.metrics,
+                    status = EXCLUDED.status,
+                    active = EXCLUDED.active
+                RETURNING id
+                """,
+                (
+                    policy_version,
+                    source_backtest_run_id,
+                    _json(config),
+                    _json(thresholds),
+                    _json(metrics),
+                    status,
+                    active,
+                ),
+            ).fetchone()
+            return str(row[0])
+
+    def active_ev_policy_run(self) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT id, policy_version, config, thresholds, metrics, status,
+                       active, created_at
+                FROM ev_policy_runs
+                WHERE active
+                ORDER BY created_at DESC
+                LIMIT 1
+                """
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "id": str(row[0]),
+            "policy_version": row[1],
+            "config": row[2],
+            "thresholds": row[3],
+            "metrics": row[4],
+            "status": row[5],
+            "active": row[6],
+            "created_at": row[7].isoformat() if hasattr(row[7], "isoformat") else row[7],
+        }
+
     def latest_model_run(self, target: str | None = None) -> dict[str, Any] | None:
         clauses: list[str] = []
         params: list[Any] = []
@@ -261,6 +331,497 @@ class PostgresStore:
                 count += 1
         return count
 
+    def insert_odds_snapshots(self, records: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for record in records:
+                payload: dict[str, Any] = {
+                    "mlb_game_pk": None,
+                    "provider_snapshot_at": None,
+                    "requested_snapshot_at": None,
+                    "snapshot_role": None,
+                    "mapping_status": "unmapped",
+                    "mapping_reason": None,
+                    "record_fingerprint": None,
+                    "raw_payload_id": None,
+                    **record,
+                    "raw": _json(record.get("raw") or {}),
+                }
+                if payload.get("fetched_at") is None:
+                    payload["fetched_at"] = payload.get("provider_snapshot_at") or datetime.now().astimezone()
+                row = conn.execute(
+                    """
+                    INSERT INTO odds_snapshots (
+                        provider, provider_event_id, game_date, commence_time,
+                        home_team, away_team, book, book_key, market, selection,
+                        line, odds, last_update, fetched_at, raw_payload_id, raw,
+                        mlb_game_pk, provider_snapshot_at, requested_snapshot_at,
+                        snapshot_role, mapping_status, mapping_reason,
+                        record_fingerprint
+                    )
+                    VALUES (
+                        %(provider)s, %(provider_event_id)s, %(game_date)s,
+                        %(commence_time)s, %(home_team)s, %(away_team)s,
+                        %(book)s, %(book_key)s, %(market)s, %(selection)s,
+                        %(line)s, %(odds)s, %(last_update)s, %(fetched_at)s,
+                        %(raw_payload_id)s, %(raw)s::jsonb, %(mlb_game_pk)s,
+                        %(provider_snapshot_at)s, %(requested_snapshot_at)s,
+                        %(snapshot_role)s, %(mapping_status)s,
+                        %(mapping_reason)s, %(record_fingerprint)s
+                    )
+                    ON CONFLICT (record_fingerprint)
+                        WHERE record_fingerprint IS NOT NULL
+                    DO NOTHING
+                    RETURNING id
+                    """,
+                    payload,
+                ).fetchone()
+                if row:
+                    count += 1
+        return count
+
+    def insert_weather_snapshots(self, records: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for record in records:
+                payload = {
+                    "relative_humidity_2m": None,
+                    "surface_pressure_hpa": None,
+                    "wind_gusts_10m_mph": None,
+                    **record,
+                    "raw": _json(record.get("raw") or {}),
+                }
+                conn.execute(
+                    """
+                    INSERT INTO weather_snapshots (
+                        provider, game_date, mlb_game_pk, venue_name, latitude,
+                        longitude, forecast_for, temperature_max_f,
+                        temperature_min_f, precipitation_probability_max,
+                        wind_speed_10m_mph, wind_direction_10m, roof_type,
+                        forecast_hour_local, temperature_2m_f,
+                        relative_humidity_2m, precipitation_probability,
+                        precipitation_in, surface_pressure_hpa,
+                        wind_gusts_10m_mph, raw
+                    )
+                    VALUES (
+                        %(provider)s, %(game_date)s, %(mlb_game_pk)s,
+                        %(venue_name)s, %(latitude)s, %(longitude)s,
+                        %(forecast_for)s, %(temperature_max_f)s,
+                        %(temperature_min_f)s, %(precipitation_probability_max)s,
+                        %(wind_speed_10m_mph)s, %(wind_direction_10m)s,
+                        %(roof_type)s, %(forecast_hour_local)s,
+                        %(temperature_2m_f)s, %(relative_humidity_2m)s,
+                        %(precipitation_probability)s, %(precipitation_in)s,
+                        %(surface_pressure_hpa)s, %(wind_gusts_10m_mph)s,
+                        %(raw)s::jsonb
+                    )
+                    """,
+                    payload,
+                )
+                count += 1
+        return count
+
+    def insert_game_context_snapshots(self, records: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for record in records:
+                payload = {
+                    "probable_pitchers_available": False,
+                    "home_lineup": [],
+                    "away_lineup": [],
+                    "home_bullpen_pitches_1d": None,
+                    "home_bullpen_pitches_2d": None,
+                    "home_bullpen_pitches_3d": None,
+                    "away_bullpen_pitches_1d": None,
+                    "away_bullpen_pitches_2d": None,
+                    "away_bullpen_pitches_3d": None,
+                    "home_bullpen_availability": "unknown",
+                    "away_bullpen_availability": "unknown",
+                    "weather_review_reason": None,
+                    "refresh_metadata": {},
+                }
+                payload.update(record)
+                payload["home_lineup"] = _json(record.get("home_lineup") or [])
+                payload["away_lineup"] = _json(record.get("away_lineup") or [])
+                payload["refresh_metadata"] = _json(record.get("refresh_metadata") or {})
+                payload["raw"] = _json(record.get("raw") or {})
+                conn.execute(
+                    """
+                    INSERT INTO game_context_snapshots (
+                        game_date, mlb_game_pk, source, status,
+                        probable_home_pitcher_id, probable_away_pitcher_id,
+                        probable_pitchers_available, pitcher_confirmed,
+                        lineup_confirmed, injury_fresh,
+                        bullpen_risk, weather_fresh, context_confidence,
+                        home_catcher_id, away_catcher_id, home_catcher_name,
+                        away_catcher_name, home_pitchers_used, away_pitchers_used,
+                        home_bullpen_pitchers_used, away_bullpen_pitchers_used,
+                        home_bullpen_recent_pitches, away_bullpen_recent_pitches,
+                        transactions_count, home_lineup, away_lineup,
+                        home_bullpen_pitches_1d, home_bullpen_pitches_2d,
+                        home_bullpen_pitches_3d, away_bullpen_pitches_1d,
+                        away_bullpen_pitches_2d, away_bullpen_pitches_3d,
+                        home_bullpen_availability, away_bullpen_availability,
+                        refresh_metadata, weather_review_reason,
+                        fetched_at, raw
+                    )
+                    VALUES (
+                        %(game_date)s, %(mlb_game_pk)s, %(source)s, %(status)s,
+                        %(probable_home_pitcher_id)s, %(probable_away_pitcher_id)s,
+                        %(probable_pitchers_available)s, %(pitcher_confirmed)s,
+                        %(lineup_confirmed)s,
+                        %(injury_fresh)s, %(bullpen_risk)s, %(weather_fresh)s,
+                        %(context_confidence)s, %(home_catcher_id)s,
+                        %(away_catcher_id)s, %(home_catcher_name)s,
+                        %(away_catcher_name)s, %(home_pitchers_used)s,
+                        %(away_pitchers_used)s, %(home_bullpen_pitchers_used)s,
+                        %(away_bullpen_pitchers_used)s,
+                        %(home_bullpen_recent_pitches)s,
+                        %(away_bullpen_recent_pitches)s,
+                        %(transactions_count)s, %(home_lineup)s::jsonb,
+                        %(away_lineup)s::jsonb, %(home_bullpen_pitches_1d)s,
+                        %(home_bullpen_pitches_2d)s, %(home_bullpen_pitches_3d)s,
+                        %(away_bullpen_pitches_1d)s, %(away_bullpen_pitches_2d)s,
+                        %(away_bullpen_pitches_3d)s,
+                        %(home_bullpen_availability)s,
+                        %(away_bullpen_availability)s,
+                        %(refresh_metadata)s::jsonb, %(weather_review_reason)s,
+                        %(fetched_at)s, %(raw)s::jsonb
+                    )
+                    """,
+                    payload,
+                )
+                count += 1
+        return count
+
+    def insert_source_health_run(
+        self,
+        *,
+        source: str,
+        category: str,
+        status: str,
+        metrics: dict[str, Any],
+        freshness_minutes: float | None = None,
+        error: str | None = None,
+    ) -> int:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO source_health_runs (
+                    source, category, status, freshness_minutes, metrics, error
+                )
+                VALUES (%s, %s, %s, %s, %s::jsonb, %s)
+                RETURNING id
+                """,
+                (source, category, status, freshness_minutes, _json(metrics), error),
+            ).fetchone()
+            return int(row[0])
+
+    def upsert_provider_entity_mappings(self, records: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for record in records:
+                conn.execute(
+                    """
+                    INSERT INTO provider_entity_mappings (
+                        provider, entity_type, provider_entity_id, mlb_entity_id,
+                        canonical_name, confidence, match_status, match_reason, metadata
+                    )
+                    VALUES (
+                        %(provider)s, %(entity_type)s, %(provider_entity_id)s,
+                        %(mlb_entity_id)s, %(canonical_name)s, %(confidence)s,
+                        %(match_status)s, %(match_reason)s, %(metadata)s::jsonb
+                    )
+                    ON CONFLICT (provider, entity_type, provider_entity_id) DO UPDATE SET
+                        mlb_entity_id = EXCLUDED.mlb_entity_id,
+                        canonical_name = EXCLUDED.canonical_name,
+                        confidence = EXCLUDED.confidence,
+                        match_status = EXCLUDED.match_status,
+                        match_reason = EXCLUDED.match_reason,
+                        metadata = EXCLUDED.metadata,
+                        updated_at = now()
+                    """,
+                    {**record, "metadata": _json(record.get("metadata") or {})},
+                )
+                count += 1
+        return count
+
+    def fetch_provider_entity_mapping(
+        self,
+        *,
+        provider: str,
+        entity_type: str,
+        mlb_entity_id: str,
+    ) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT provider_entity_id, canonical_name, confidence,
+                       match_status, match_reason, metadata, updated_at
+                FROM provider_entity_mappings
+                WHERE provider = %s
+                  AND entity_type = %s
+                  AND mlb_entity_id = %s
+                ORDER BY confidence DESC, updated_at DESC
+                LIMIT 1
+                """,
+                (provider, entity_type, mlb_entity_id),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "provider_entity_id": row[0],
+            "canonical_name": row[1],
+            "confidence": row[2],
+            "match_status": row[3],
+            "match_reason": row[4],
+            "metadata": row[5] or {},
+            "updated_at": row[6].isoformat() if row[6] else None,
+        }
+
+    def fetch_provider_entity_mappings(
+        self,
+        *,
+        provider: str,
+        entity_type: str,
+    ) -> dict[str, str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT provider_entity_id, mlb_entity_id
+                FROM provider_entity_mappings
+                WHERE provider = %s
+                  AND entity_type = %s
+                  AND match_status = 'matched'
+                  AND mlb_entity_id IS NOT NULL
+                """,
+                (provider, entity_type),
+            ).fetchall()
+        return {str(row[0]): str(row[1]) for row in rows}
+
+    def insert_provider_game_observations(self, records: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for record in records:
+                row = conn.execute(
+                    """
+                    INSERT INTO provider_game_observations (
+                        provider, provider_game_id, game_date, start_time,
+                        home_team_id, away_team_id, home_team_name, away_team_name,
+                        status, home_score, away_score, mlb_game_pk, mapping_status,
+                        mapping_reason, conflict_flags, fetched_at, raw_payload_id,
+                        raw, observation_fingerprint
+                    )
+                    VALUES (
+                        %(provider)s, %(provider_game_id)s, %(game_date)s,
+                        %(start_time)s, %(home_team_id)s, %(away_team_id)s,
+                        %(home_team_name)s, %(away_team_name)s, %(status)s,
+                        %(home_score)s, %(away_score)s, %(mlb_game_pk)s,
+                        %(mapping_status)s, %(mapping_reason)s,
+                        %(conflict_flags)s::jsonb, %(fetched_at)s,
+                        %(raw_payload_id)s, %(raw)s::jsonb,
+                        %(observation_fingerprint)s
+                    )
+                    ON CONFLICT (observation_fingerprint) DO NOTHING
+                    RETURNING id
+                    """,
+                    {
+                        **record,
+                        "conflict_flags": _json(record.get("conflict_flags") or []),
+                        "raw": _json(record.get("raw") or {}),
+                    },
+                ).fetchone()
+                if row:
+                    count += 1
+        return count
+
+    def insert_supplemental_context_signals(self, records: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for record in records:
+                row = conn.execute(
+                    """
+                    INSERT INTO supplemental_context_signals (
+                        game_date, mlb_game_pk, signal_type, subject, signal_value,
+                        provider, source_url, source_class, confidence,
+                        corroboration_count, scoring_eligible, effective_at,
+                        expires_at, content_hash, metadata, fetched_at,
+                        signal_fingerprint
+                    )
+                    VALUES (
+                        %(game_date)s, %(mlb_game_pk)s, %(signal_type)s,
+                        %(subject)s, %(signal_value)s, %(provider)s,
+                        %(source_url)s, %(source_class)s, %(confidence)s,
+                        %(corroboration_count)s, %(scoring_eligible)s,
+                        %(effective_at)s, %(expires_at)s, %(content_hash)s,
+                        %(metadata)s::jsonb, %(fetched_at)s,
+                        %(signal_fingerprint)s
+                    )
+                    ON CONFLICT (signal_fingerprint) DO NOTHING
+                    RETURNING id
+                    """,
+                    {**record, "metadata": _json(record.get("metadata") or {})},
+                ).fetchone()
+                if row:
+                    count += 1
+        return count
+
+    def claim_provider_requests(
+        self,
+        *,
+        provider: str,
+        usage_date: date,
+        category: str,
+        requests: int,
+        requests_limit: int,
+        recovery_reserve: int,
+        category_limit: int,
+    ) -> dict[str, Any]:
+        if requests <= 0:
+            raise ValueError("requests must be positive")
+        with self._connect() as conn:
+            conn.execute("LOCK TABLE provider_request_usage IN SHARE ROW EXCLUSIVE MODE")
+            total = int(
+                conn.execute(
+                    """
+                    SELECT coalesce(sum(requests_used), 0)
+                    FROM provider_request_usage
+                    WHERE provider = %s AND usage_date = %s
+                    """,
+                    (provider, usage_date),
+                ).fetchone()[0]
+            )
+            current = conn.execute(
+                """
+                SELECT requests_used FROM provider_request_usage
+                WHERE provider = %s AND usage_date = %s AND category = %s
+                """,
+                (provider, usage_date, category),
+            ).fetchone()
+            category_used = int(current[0]) if current else 0
+            allowed = provider_request_allowed(
+                total_used=total,
+                category_used=category_used,
+                requested=requests,
+                requests_limit=requests_limit,
+                recovery_reserve=recovery_reserve,
+                category_limit=category_limit,
+                recovery=category == "recovery",
+            )
+            if allowed:
+                conn.execute(
+                    """
+                    INSERT INTO provider_request_usage (
+                        provider, usage_date, category, requests_used,
+                        requests_limit, recovery_reserve, last_requested_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, now())
+                    ON CONFLICT (provider, usage_date, category) DO UPDATE SET
+                        requests_used = provider_request_usage.requests_used + EXCLUDED.requests_used,
+                        requests_limit = EXCLUDED.requests_limit,
+                        recovery_reserve = EXCLUDED.recovery_reserve,
+                        last_requested_at = now()
+                    """,
+                    (
+                        provider,
+                        usage_date,
+                        category,
+                        requests,
+                        requests_limit,
+                        recovery_reserve,
+                    ),
+                )
+                total += requests
+                category_used += requests
+            return {
+                "allowed": allowed,
+                "provider": provider,
+                "category": category,
+                "requests_used": total,
+                "category_used": category_used,
+                "requests_limit": requests_limit,
+                "requests_remaining": max(0, requests_limit - total),
+                "recovery_reserve": recovery_reserve,
+            }
+
+    def fetch_provider_intake_summary(self, game_date: date) -> dict[str, Any]:
+        with self._connect() as conn:
+            observations = conn.execute(
+                """
+                SELECT provider, count(*)::int,
+                       count(*) FILTER (WHERE mapping_status = 'matched')::int,
+                       count(*) FILTER (WHERE jsonb_array_length(conflict_flags) > 0)::int,
+                       max(fetched_at)
+                FROM provider_game_observations
+                WHERE game_date = %s
+                GROUP BY provider
+                ORDER BY provider
+                """,
+                (game_date,),
+            ).fetchall()
+            signals = conn.execute(
+                """
+                SELECT count(*)::int,
+                       count(*) FILTER (WHERE scoring_eligible)::int,
+                       max(fetched_at)
+                FROM supplemental_context_signals
+                WHERE game_date = %s
+                """,
+                (game_date,),
+            ).fetchone()
+            usage = conn.execute(
+                """
+                SELECT provider, category, requests_used, requests_limit,
+                       recovery_reserve, last_requested_at
+                FROM provider_request_usage
+                WHERE usage_date = %s
+                ORDER BY provider, category
+                """,
+                (game_date,),
+            ).fetchall()
+        return {
+            "providers": [
+                {
+                    "provider": row[0],
+                    "observations": row[1],
+                    "matched": row[2],
+                    "conflicts": row[3],
+                    "fetched_at": row[4].isoformat() if row[4] else None,
+                }
+                for row in observations
+            ],
+            "signals": {
+                "total": int(signals[0] or 0),
+                "scoring_eligible": int(signals[1] or 0),
+                "fetched_at": signals[2].isoformat() if signals[2] else None,
+            },
+            "usage": [
+                {
+                    "provider": row[0],
+                    "category": row[1],
+                    "requests_used": row[2],
+                    "requests_limit": row[3],
+                    "recovery_reserve": row[4],
+                    "last_requested_at": row[5].isoformat() if row[5] else None,
+                }
+                for row in usage
+            ],
+        }
+
+    def latest_supplemental_content_hash(self, source_url: str) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT content_hash
+                FROM supplemental_context_signals
+                WHERE source_url = %s
+                ORDER BY fetched_at DESC
+                LIMIT 1
+                """,
+                (source_url,),
+            ).fetchone()
+        return str(row[0]) if row else None
+
     def insert_recommendation_card(self, card: dict[str, Any]) -> str:
         with self._connect() as conn:
             row = conn.execute(
@@ -279,6 +840,596 @@ class PostgresStore:
             ).fetchone()
             return str(row[0])
 
+    def update_recommendation_card(self, card_id: str, card: dict[str, Any]) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE recommendation_cards
+                SET status = %s, summary = %s, card = %s::jsonb
+                WHERE id = %s
+                """,
+                (card["status"], card["summary"], _json(card), card_id),
+            )
+
+    def insert_paper_bets_from_card(
+        self,
+        recommendation_card_id: str,
+        model_run_id: str | None,
+        card: dict[str, Any],
+    ) -> int:
+        records = build_paper_bet_records(
+            recommendation_card_id=recommendation_card_id,
+            model_run_id=model_run_id,
+            card=card,
+        )
+        return self.insert_paper_bets(records)
+
+    def insert_paper_bets(self, records: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for record in records:
+                row = conn.execute(
+                    """
+                    INSERT INTO paper_bets (
+                        dedupe_key, recommendation_card_id, model_run_id, game_date,
+                        mlb_game_pk, commence_time, home_team, away_team, market,
+                        selection, display_line, side, book, book_key, odds, line,
+                        model_probability, implied_probability, fair_line, play_to_odds,
+                        ev_pct, threshold_pct, stake, stake_units, closing_odds,
+                        closing_line, closing_book, closed_at, clv_implied_delta_pct,
+                        line_clv, recommendation
+                    )
+                    SELECT
+                        %(dedupe_key)s, %(recommendation_card_id)s, %(model_run_id)s,
+                        %(game_date)s, %(mlb_game_pk)s, %(commence_time)s,
+                        %(home_team)s, %(away_team)s, %(market)s, %(selection)s,
+                        %(display_line)s, %(side)s, %(book)s, %(book_key)s, %(odds)s,
+                        %(line)s, %(model_probability)s, %(implied_probability)s,
+                        %(fair_line)s, %(play_to_odds)s, %(ev_pct)s, %(threshold_pct)s,
+                        %(stake)s, %(stake_units)s, %(closing_odds)s,
+                        %(closing_line)s, %(closing_book)s, %(closed_at)s,
+                        %(clv_implied_delta_pct)s, %(line_clv)s,
+                        %(recommendation)s::jsonb
+                    WHERE NOT EXISTS (
+                        SELECT 1
+                        FROM paper_bets existing
+                        WHERE existing.game_date = %(game_date)s
+                          AND existing.mlb_game_pk = %(mlb_game_pk)s
+                          AND existing.market = %(market)s
+                          AND existing.selection = %(selection)s
+                          AND existing.line IS NOT DISTINCT FROM %(line)s
+                    )
+                    ON CONFLICT (dedupe_key) DO NOTHING
+                    RETURNING id
+                    """,
+                    {
+                        "closing_odds": None,
+                        "closing_line": None,
+                        "closing_book": None,
+                        "closed_at": None,
+                        "clv_implied_delta_pct": None,
+                        "line_clv": None,
+                        **record,
+                        "recommendation": _json(record.get("recommendation") or {}),
+                    },
+                ).fetchone()
+                if row:
+                    count += 1
+        return count
+
+    def fetch_paper_bets(
+        self,
+        game_date: date | None = None,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        status: str | None = None,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if game_date:
+            clauses.append("game_date = %s")
+            params.append(game_date)
+        if start_date:
+            clauses.append("game_date >= %s")
+            params.append(start_date)
+        if end_date:
+            clauses.append("game_date <= %s")
+            params.append(end_date)
+        if status:
+            clauses.append("status = %s")
+            params.append(status)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        limit_sql = "LIMIT %s" if limit is not None else ""
+        if limit is not None:
+            params.append(limit)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT id, dedupe_key, recommendation_card_id, model_run_id, game_date,
+                       mlb_game_pk, commence_time, home_team, away_team, market,
+                       selection, display_line, side, book, book_key, odds, line,
+                       model_probability, implied_probability, fair_line, play_to_odds,
+                       ev_pct, threshold_pct, stake, stake_units, status, result,
+                       actual_home_score, actual_away_score, actual_total_runs,
+                       profit_units, closing_odds, closing_line, closing_book, closed_at,
+                       clv_implied_delta_pct, line_clv, recommendation, settled_at,
+                       created_at, updated_at
+                FROM paper_bets
+                {where}
+                ORDER BY game_date DESC, created_at DESC
+                {limit_sql}
+                """,
+                params,
+            ).fetchall()
+        return [_paper_bet_from_row(row) for row in rows]
+
+    def fetch_open_paper_bets(self, game_date: date | None = None) -> list[dict[str, Any]]:
+        return self.fetch_paper_bets(game_date, status="open")
+
+    def settle_paper_bets(self, settlements: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for settlement in settlements:
+                cursor = conn.execute(
+                    """
+                    UPDATE paper_bets
+                    SET status = %(status)s,
+                        result = %(result)s,
+                        actual_home_score = %(actual_home_score)s,
+                        actual_away_score = %(actual_away_score)s,
+                        actual_total_runs = %(actual_total_runs)s,
+                        profit_units = %(profit_units)s,
+                        settled_at = %(settled_at)s,
+                        updated_at = now()
+                    WHERE id = %(id)s AND status = 'open'
+                    """,
+                    settlement,
+                )
+                count += max(cursor.rowcount, 0)
+        return count
+
+    def insert_actual_bets_from_card(
+        self,
+        recommendation_card_id: str,
+        model_run_id: str | None,
+        card: dict[str, Any],
+    ) -> int:
+        records = build_actual_bet_records_from_card(
+            source_card_id=recommendation_card_id,
+            model_run_id=model_run_id,
+            card=card,
+            source_type="card_recommendation",
+        )
+        return self.insert_actual_bets(records)
+
+    def insert_actual_bets(self, records: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for record in records:
+                row = conn.execute(
+                    """
+                    INSERT INTO actual_bets (
+                        dedupe_key, source_type, source_card_id, source_paper_bet_id,
+                        model_run_id, game_date, mlb_game_pk, commence_time, home_team,
+                        away_team, market, selection, display_line, side, book, book_key,
+                        entry_odds, entry_line, model_probability, implied_probability,
+                        fair_line, play_to_odds, ev_pct, threshold_pct, stake, stake_units,
+                        closing_odds, closing_line, closing_book, closed_at,
+                        clv_implied_delta_pct, line_clv, notes, metadata
+                    )
+                    VALUES (
+                        %(dedupe_key)s, %(source_type)s, %(source_card_id)s,
+                        %(source_paper_bet_id)s, %(model_run_id)s, %(game_date)s,
+                        %(mlb_game_pk)s, %(commence_time)s, %(home_team)s, %(away_team)s,
+                        %(market)s, %(selection)s, %(display_line)s, %(side)s,
+                        %(book)s, %(book_key)s, %(entry_odds)s, %(entry_line)s,
+                        %(model_probability)s, %(implied_probability)s, %(fair_line)s,
+                        %(play_to_odds)s, %(ev_pct)s, %(threshold_pct)s, %(stake)s,
+                        %(stake_units)s, %(closing_odds)s, %(closing_line)s,
+                        %(closing_book)s, %(closed_at)s, %(clv_implied_delta_pct)s,
+                        %(line_clv)s, %(notes)s, %(metadata)s::jsonb
+                    )
+                    ON CONFLICT (dedupe_key) DO NOTHING
+                    RETURNING id
+                    """,
+                    {**record, "metadata": _json(record.get("metadata") or {})},
+                ).fetchone()
+                if row:
+                    count += 1
+                    self.insert_actual_bet_event(
+                        str(row[0]),
+                        "created",
+                        {
+                            "source_type": record.get("source_type"),
+                            "dedupe_key": record.get("dedupe_key"),
+                        },
+                        conn=conn,
+                    )
+        return count
+
+    def fetch_actual_bets(
+        self,
+        game_date: date | None = None,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        status: str | None = None,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if game_date:
+            clauses.append("game_date = %s")
+            params.append(game_date)
+        if start_date:
+            clauses.append("game_date >= %s")
+            params.append(start_date)
+        if end_date:
+            clauses.append("game_date <= %s")
+            params.append(end_date)
+        if status:
+            clauses.append("status = %s")
+            params.append(status)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        limit_sql = "LIMIT %s" if limit is not None else ""
+        if limit is not None:
+            params.append(limit)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT id, dedupe_key, source_type, source_card_id, source_paper_bet_id,
+                       model_run_id, game_date, mlb_game_pk, commence_time, home_team,
+                       away_team, market, selection, display_line, side, book, book_key,
+                       entry_odds, entry_line, model_probability, implied_probability,
+                       fair_line, play_to_odds, ev_pct, threshold_pct, stake, stake_units,
+                       closing_odds, closing_line, closing_book, closed_at,
+                       clv_implied_delta_pct, line_clv, status, result,
+                       actual_home_score, actual_away_score, actual_total_runs,
+                       profit_units, profit_amount, notes, metadata, settled_at,
+                       created_at, updated_at
+                FROM actual_bets
+                {where}
+                ORDER BY game_date DESC, created_at DESC
+                {limit_sql}
+                """,
+                params,
+            ).fetchall()
+        return [_actual_bet_from_row(row) for row in rows]
+
+    def fetch_actual_bet(self, bet_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT id, dedupe_key, source_type, source_card_id, source_paper_bet_id,
+                       model_run_id, game_date, mlb_game_pk, commence_time, home_team,
+                       away_team, market, selection, display_line, side, book, book_key,
+                       entry_odds, entry_line, model_probability, implied_probability,
+                       fair_line, play_to_odds, ev_pct, threshold_pct, stake, stake_units,
+                       closing_odds, closing_line, closing_book, closed_at,
+                       clv_implied_delta_pct, line_clv, status, result,
+                       actual_home_score, actual_away_score, actual_total_runs,
+                       profit_units, profit_amount, notes, metadata, settled_at,
+                       created_at, updated_at
+                FROM actual_bets
+                WHERE id = %s
+                """,
+                (bet_id,),
+            ).fetchone()
+        return _actual_bet_from_row(row) if row else None
+
+    def fetch_open_actual_bets(self, game_date: date | None = None) -> list[dict[str, Any]]:
+        return self.fetch_actual_bets(game_date, status="open")
+
+    def settle_actual_bets(self, settlements: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for settlement in settlements:
+                cursor = conn.execute(
+                    """
+                    UPDATE actual_bets
+                    SET status = %(status)s,
+                        result = %(result)s,
+                        actual_home_score = %(actual_home_score)s,
+                        actual_away_score = %(actual_away_score)s,
+                        actual_total_runs = %(actual_total_runs)s,
+                        profit_units = %(profit_units)s,
+                        profit_amount = %(profit_amount)s,
+                        settled_at = %(settled_at)s,
+                        updated_at = now()
+                    WHERE id = %(id)s AND status = 'open'
+                    RETURNING id
+                    """,
+                    settlement,
+                )
+                row = cursor.fetchone()
+                if row:
+                    count += 1
+                    self.insert_actual_bet_event(
+                        str(row[0]),
+                        "settled",
+                        {
+                            "status": settlement.get("status"),
+                            "result": settlement.get("result"),
+                            "profit_units": settlement.get("profit_units"),
+                            "profit_amount": settlement.get("profit_amount"),
+                        },
+                        conn=conn,
+                    )
+        return count
+
+    def fetch_latest_game_context(self, game_date: date) -> dict[int, dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT ON (mlb_game_pk)
+                       mlb_game_pk, game_date, source, status,
+                       probable_home_pitcher_id, probable_away_pitcher_id,
+                       probable_pitchers_available, pitcher_confirmed,
+                       lineup_confirmed, injury_fresh,
+                       bullpen_risk, weather_fresh, context_confidence,
+                       home_catcher_id, away_catcher_id, home_catcher_name,
+                       away_catcher_name, home_pitchers_used, away_pitchers_used,
+                       home_bullpen_pitchers_used, away_bullpen_pitchers_used,
+                       home_bullpen_recent_pitches, away_bullpen_recent_pitches,
+                       transactions_count, home_lineup, away_lineup,
+                       home_bullpen_pitches_1d, home_bullpen_pitches_2d,
+                       home_bullpen_pitches_3d, away_bullpen_pitches_1d,
+                       away_bullpen_pitches_2d, away_bullpen_pitches_3d,
+                       home_bullpen_availability, away_bullpen_availability,
+                       refresh_metadata, weather_review_reason, fetched_at
+                FROM game_context_snapshots
+                WHERE game_date = %s
+                ORDER BY mlb_game_pk, fetched_at DESC
+                """,
+                (game_date,),
+            ).fetchall()
+        return {
+            int(row[0]): {
+                "mlb_game_pk": row[0],
+                "game_date": row[1].isoformat() if hasattr(row[1], "isoformat") else row[1],
+                "source": row[2],
+                "status": row[3],
+                "probable_home_pitcher_id": row[4],
+                "probable_away_pitcher_id": row[5],
+                "probable_pitchers_available": row[6],
+                "pitcher_confirmed": row[7],
+                "lineup_confirmed": row[8],
+                "injury_fresh": row[9],
+                "bullpen_risk": row[10],
+                "weather_fresh": row[11],
+                "context_confidence": row[12],
+                "home_catcher_id": row[13],
+                "away_catcher_id": row[14],
+                "home_catcher_name": row[15],
+                "away_catcher_name": row[16],
+                "home_pitchers_used": row[17],
+                "away_pitchers_used": row[18],
+                "home_bullpen_pitchers_used": row[19],
+                "away_bullpen_pitchers_used": row[20],
+                "home_bullpen_recent_pitches": row[21],
+                "away_bullpen_recent_pitches": row[22],
+                "transactions_count": row[23],
+                "home_lineup": row[24] or [],
+                "away_lineup": row[25] or [],
+                "home_bullpen_pitches_1d": row[26],
+                "home_bullpen_pitches_2d": row[27],
+                "home_bullpen_pitches_3d": row[28],
+                "away_bullpen_pitches_1d": row[29],
+                "away_bullpen_pitches_2d": row[30],
+                "away_bullpen_pitches_3d": row[31],
+                "home_bullpen_availability": row[32],
+                "away_bullpen_availability": row[33],
+                "refresh_metadata": row[34] or {},
+                "weather_review_reason": row[35],
+                "fetched_at": row[36].isoformat() if hasattr(row[36], "isoformat") else row[36],
+            }
+            for row in rows
+        }
+
+    def fetch_latest_weather(
+        self,
+        game_date: date,
+        *,
+        as_of: datetime | None = None,
+    ) -> dict[int, dict[str, Any]]:
+        cutoff = as_of or datetime.now(timezone.utc)
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT ON (mlb_game_pk)
+                       mlb_game_pk, provider, game_date, forecast_for,
+                       forecast_hour_local, temperature_2m_f,
+                       relative_humidity_2m, precipitation_probability,
+                       precipitation_in, wind_speed_10m_mph,
+                       wind_direction_10m, surface_pressure_hpa,
+                       wind_gusts_10m_mph, roof_type, fetched_at
+                FROM weather_snapshots
+                WHERE game_date = %s AND mlb_game_pk IS NOT NULL
+                  AND fetched_at <= %s
+                ORDER BY mlb_game_pk, fetched_at DESC
+                """,
+                (game_date, cutoff),
+            ).fetchall()
+        result: dict[int, dict[str, Any]] = {}
+        for row in rows:
+            age_minutes = max(0.0, (cutoff - row[14]).total_seconds() / 60)
+            result[int(row[0])] = {
+                "mlb_game_pk": row[0],
+                "provider": row[1],
+                "game_date": row[2].isoformat() if hasattr(row[2], "isoformat") else row[2],
+                "forecast_for": row[3].isoformat() if hasattr(row[3], "isoformat") else row[3],
+                "forecast_hour_local": row[4],
+                "temperature_2m_f": row[5],
+                "relative_humidity_2m": row[6],
+                "precipitation_probability": row[7],
+                "precipitation_in": row[8],
+                "wind_speed_10m_mph": row[9],
+                "wind_direction_10m": row[10],
+                "surface_pressure_hpa": row[11],
+                "wind_gusts_10m_mph": row[12],
+                "roof_type": row[13],
+                "fetched_at": row[14].isoformat(),
+                "age_minutes": round(age_minutes, 2),
+                "fresh": age_minutes <= 120,
+            }
+        return result
+
+    def fetch_clv_trends(self, *, days: int = 45) -> dict[str, dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                WITH clv AS (
+                    SELECT market,
+                           CASE WHEN market = 'total' THEN COALESCE(side, '') ELSE 'moneyline' END AS side,
+                           clv_implied_delta_pct
+                    FROM actual_bets
+                    WHERE clv_implied_delta_pct IS NOT NULL
+                      AND game_date >= ((timezone('America/Phoenix', now()))::date - %s::int)
+                    UNION ALL
+                    SELECT market,
+                           CASE WHEN market = 'total' THEN COALESCE(side, '') ELSE 'moneyline' END AS side,
+                           clv_implied_delta_pct
+                    FROM paper_bets
+                    WHERE clv_implied_delta_pct IS NOT NULL
+                      AND game_date >= ((timezone('America/Phoenix', now()))::date - %s::int)
+                )
+                SELECT market, side, count(*)::int,
+                       avg(clv_implied_delta_pct)::float,
+                       sum(CASE WHEN clv_implied_delta_pct > 0 THEN 1 ELSE 0 END)::int
+                FROM clv
+                GROUP BY market, side
+                """,
+                (days, days),
+            ).fetchall()
+        return {
+            f"{row[0]}:{row[1] or 'unknown'}": {
+                "market": row[0],
+                "side": row[1],
+                "samples": row[2],
+                "avg_clv_implied_delta_pct": round(float(row[3] or 0), 4),
+                "positive_clv_count": row[4],
+            }
+            for row in rows
+        }
+
+    def fetch_odds_snapshots_for_date(self, game_date: date) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, provider, provider_event_id, game_date, commence_time,
+                       home_team, away_team, book, book_key, market, selection,
+                       line, odds, last_update, fetched_at
+                FROM odds_snapshots
+                WHERE game_date = %s
+                ORDER BY fetched_at DESC, last_update DESC NULLS LAST
+                """,
+                (game_date,),
+            ).fetchall()
+        return [
+            {
+                "id": row[0],
+                "provider": row[1],
+                "provider_event_id": row[2],
+                "game_date": row[3].isoformat() if hasattr(row[3], "isoformat") else row[3],
+                "commence_time": row[4].isoformat() if hasattr(row[4], "isoformat") else row[4],
+                "home_team": row[5],
+                "away_team": row[6],
+                "book": row[7],
+                "book_key": row[8],
+                "market": row[9],
+                "selection": row[10],
+                "line": row[11],
+                "odds": row[12],
+                "last_update": row[13].isoformat() if hasattr(row[13], "isoformat") else row[13],
+                "fetched_at": row[14].isoformat() if hasattr(row[14], "isoformat") else row[14],
+            }
+            for row in rows
+        ]
+
+    def update_paper_bet_closing_lines(self, updates: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for update in updates:
+                cursor = conn.execute(
+                    """
+                    UPDATE paper_bets
+                    SET closing_odds = %(closing_odds)s,
+                        closing_line = %(closing_line)s,
+                        closing_book = %(closing_book)s,
+                        closed_at = %(closed_at)s,
+                        clv_implied_delta_pct = %(clv_implied_delta_pct)s,
+                        line_clv = %(line_clv)s,
+                        updated_at = now()
+                    WHERE id = %(id)s
+                    """,
+                    update,
+                )
+                count += max(cursor.rowcount, 0)
+        return count
+
+    def update_actual_bet_closing_lines(self, updates: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for update in updates:
+                cursor = conn.execute(
+                    """
+                    UPDATE actual_bets
+                    SET closing_odds = %(closing_odds)s,
+                        closing_line = %(closing_line)s,
+                        closing_book = %(closing_book)s,
+                        closed_at = %(closed_at)s,
+                        clv_implied_delta_pct = %(clv_implied_delta_pct)s,
+                        line_clv = %(line_clv)s,
+                        updated_at = now()
+                    WHERE id = %(id)s
+                    RETURNING id
+                    """,
+                    update,
+                )
+                row = cursor.fetchone()
+                if row:
+                    count += 1
+                    self.insert_actual_bet_event(
+                        str(row[0]),
+                        "closing_line_updated",
+                        {
+                            "closing_odds": update.get("closing_odds"),
+                            "closing_line": update.get("closing_line"),
+                            "closing_book": update.get("closing_book"),
+                            "closed_at": update.get("closed_at"),
+                            "clv_implied_delta_pct": update.get("clv_implied_delta_pct"),
+                            "line_clv": update.get("line_clv"),
+                        },
+                        conn=conn,
+                    )
+        return count
+
+    def insert_actual_bet_event(
+        self,
+        actual_bet_id: str,
+        event_type: str,
+        payload: dict[str, Any],
+        *,
+        conn=None,
+    ) -> int:
+        def execute(connection) -> int:
+            row = connection.execute(
+                """
+                INSERT INTO actual_bet_events (actual_bet_id, event_type, payload)
+                VALUES (%s, %s, %s::jsonb)
+                RETURNING id
+                """,
+                (actual_bet_id, event_type, _json(payload)),
+            ).fetchone()
+            return int(row[0])
+
+        if conn is not None:
+            return execute(conn)
+        with self._connect() as connection:
+            return execute(connection)
+
     def latest_recommendation_card(self) -> dict[str, Any] | None:
         with self._connect() as conn:
             row = conn.execute(
@@ -290,6 +1441,44 @@ class PostgresStore:
                 """
             ).fetchone()
         return row[0] if row else None
+
+    def fetch_recommendation_cards(
+        self,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if start_date:
+            clauses.append("card_date >= %s")
+            params.append(start_date)
+        if end_date:
+            clauses.append("card_date <= %s")
+            params.append(end_date)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT id, card_date, as_of, status, summary, card, created_at
+                FROM recommendation_cards
+                {where}
+                ORDER BY card_date ASC, as_of ASC
+                """,
+                params,
+            ).fetchall()
+        return [
+            {
+                "id": str(row[0]),
+                "card_date": row[1].isoformat() if hasattr(row[1], "isoformat") else row[1],
+                "as_of": row[2].isoformat() if hasattr(row[2], "isoformat") else row[2],
+                "status": row[3],
+                "summary": row[4],
+                "card": row[5],
+                "created_at": row[6].isoformat() if hasattr(row[6], "isoformat") else row[6],
+                "model_run_id": None,
+            }
+            for row in rows
+        ]
 
     def insert_automation_run(
         self,
@@ -313,6 +1502,120 @@ class PostgresStore:
             ).fetchone()
             return str(row[0])
 
+    def claim_scheduled_run(
+        self,
+        *,
+        source: str,
+        task_id: str,
+        run_key: str,
+        scheduled_for: datetime,
+        request: dict[str, Any],
+        lease_seconds: int,
+        max_attempts: int,
+    ) -> dict[str, Any] | None:
+        """Atomically claim new work or reclaim an eligible failed/stale lease."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO automation_runs (
+                    source, task_id, status, started_at, finished_at, request, result,
+                    run_key, scheduled_for, attempt, heartbeat_at, next_retry_at
+                )
+                VALUES (
+                    %s, %s, 'running', now(), NULL, %s::jsonb, '{}'::jsonb,
+                    %s, %s, 1, now(), NULL
+                )
+                ON CONFLICT (run_key) WHERE run_key IS NOT NULL DO UPDATE SET
+                    source = EXCLUDED.source,
+                    task_id = EXCLUDED.task_id,
+                    status = 'running',
+                    started_at = now(),
+                    finished_at = NULL,
+                    request = EXCLUDED.request,
+                    result = '{}'::jsonb,
+                    error = NULL,
+                    scheduled_for = EXCLUDED.scheduled_for,
+                    attempt = automation_runs.attempt + 1,
+                    heartbeat_at = now(),
+                    next_retry_at = NULL
+                WHERE automation_runs.attempt < %s
+                  AND (
+                    (
+                        automation_runs.status = 'error'
+                        AND COALESCE(automation_runs.next_retry_at, now()) <= now()
+                    )
+                    OR (
+                        automation_runs.status = 'running'
+                        AND COALESCE(automation_runs.heartbeat_at, automation_runs.started_at)
+                            <= now() - (%s * interval '1 second')
+                    )
+                  )
+                RETURNING id, attempt, status
+                """,
+                (
+                    source,
+                    task_id,
+                    _json(request),
+                    run_key,
+                    scheduled_for,
+                    max_attempts,
+                    lease_seconds,
+                ),
+            ).fetchone()
+        if row is None:
+            return None
+        return {"id": str(row[0]), "attempt": int(row[1]), "status": row[2]}
+
+    def heartbeat_scheduled_run(self, run_id: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                UPDATE automation_runs
+                SET heartbeat_at = now()
+                WHERE id = %s AND status = 'running' AND run_key IS NOT NULL
+                RETURNING id
+                """,
+                (run_id,),
+            ).fetchone()
+        return row is not None
+
+    def finish_scheduled_run(
+        self,
+        run_id: str,
+        *,
+        status: str,
+        result: dict[str, Any] | None = None,
+        error: str | None = None,
+        retry_delay_seconds: int = 0,
+    ) -> None:
+        if status not in {"success", "error"}:
+            raise ValueError("Scheduled run status must be 'success' or 'error'")
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE automation_runs
+                SET status = %s,
+                    result = %s::jsonb,
+                    error = %s,
+                    finished_at = now(),
+                    heartbeat_at = now(),
+                    next_retry_at = CASE
+                        WHEN %s = 'error'
+                        THEN now() + (%s * interval '1 second')
+                        ELSE NULL
+                    END
+                WHERE id = %s AND run_key IS NOT NULL
+                """,
+                (
+                    status,
+                    _json(result or {}),
+                    error,
+                    status,
+                    max(0, retry_delay_seconds),
+                    run_id,
+                ),
+            )
+
     def insert_telegram_message(
         self,
         chat_id: str,
@@ -334,6 +1637,52 @@ class PostgresStore:
                 (chat_id, message_type, text, status, telegram_message_id, error),
             ).fetchone()
             return int(row[0])
+
+    def claim_telegram_notification(
+        self,
+        *,
+        chat_id: str,
+        message_type: str,
+        text: str,
+        notification_key: str,
+    ) -> int | None:
+        """Claim a scheduled notification once; existing pending/sent/error rows win."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO telegram_messages (
+                    chat_id, message_type, text, status, notification_key
+                )
+                VALUES (%s, %s, %s, 'pending', %s)
+                ON CONFLICT (notification_key) WHERE notification_key IS NOT NULL
+                DO NOTHING
+                RETURNING id
+                """,
+                (chat_id, message_type, text, notification_key),
+            ).fetchone()
+        return int(row[0]) if row else None
+
+    def finish_telegram_notification(
+        self,
+        notification_id: int,
+        *,
+        status: str,
+        telegram_message_id: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        if status not in {"sent", "error"}:
+            raise ValueError("Telegram notification status must be 'sent' or 'error'")
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE telegram_messages
+                SET status = %s,
+                    telegram_message_id = %s,
+                    error = %s
+                WHERE id = %s AND notification_key IS NOT NULL
+                """,
+                (status, telegram_message_id, error, notification_id),
+            )
 
     def insert_historical_source_run(
         self,
@@ -396,11 +1745,333 @@ class PostgresStore:
                 count += 1
         return count
 
+    def upsert_polymarket_data(self, payload: dict[str, Any]) -> dict[str, int]:
+        market_count = 0
+        side_count = 0
+        snapshot_count = 0
+        link_count = 0
+        with self._connect() as conn:
+            for market in payload.get("markets") or []:
+                row = conn.execute(
+                    """
+                    INSERT INTO polymarket_markets (
+                        market_id, slug, question, event_id, event_slug, event_title,
+                        category, sports_market_type, line, game_start_time, start_date,
+                        end_date, active, closed, archived, raw, updated_at
+                    )
+                    VALUES (
+                        %(market_id)s, %(slug)s, %(question)s, %(event_id)s,
+                        %(event_slug)s, %(event_title)s, %(category)s,
+                        %(sports_market_type)s, %(line)s, %(game_start_time)s,
+                        %(start_date)s, %(end_date)s, %(active)s, %(closed)s,
+                        %(archived)s, %(raw)s::jsonb, now()
+                    )
+                    ON CONFLICT (market_id) DO UPDATE SET
+                        slug = EXCLUDED.slug,
+                        question = EXCLUDED.question,
+                        event_id = EXCLUDED.event_id,
+                        event_slug = EXCLUDED.event_slug,
+                        event_title = EXCLUDED.event_title,
+                        category = EXCLUDED.category,
+                        sports_market_type = EXCLUDED.sports_market_type,
+                        line = EXCLUDED.line,
+                        game_start_time = EXCLUDED.game_start_time,
+                        start_date = EXCLUDED.start_date,
+                        end_date = EXCLUDED.end_date,
+                        active = EXCLUDED.active,
+                        closed = EXCLUDED.closed,
+                        archived = EXCLUDED.archived,
+                        raw = EXCLUDED.raw,
+                        updated_at = now()
+                    RETURNING market_id
+                    """,
+                    {**market, "raw": _json(market.get("raw") or {})},
+                ).fetchone()
+                if row:
+                    market_count += 1
+
+            for side in payload.get("sides") or []:
+                row = conn.execute(
+                    """
+                    INSERT INTO polymarket_market_sides (
+                        side_id, market_id, identifier, description, side_label,
+                        long_side, team_id, team_name, latest_price, raw, updated_at
+                    )
+                    VALUES (
+                        %(side_id)s, %(market_id)s, %(identifier)s, %(description)s,
+                        %(side_label)s, %(long_side)s, %(team_id)s, %(team_name)s,
+                        %(latest_price)s, %(raw)s::jsonb, now()
+                    )
+                    ON CONFLICT (side_id) DO UPDATE SET
+                        market_id = EXCLUDED.market_id,
+                        identifier = EXCLUDED.identifier,
+                        description = EXCLUDED.description,
+                        side_label = EXCLUDED.side_label,
+                        long_side = EXCLUDED.long_side,
+                        team_id = EXCLUDED.team_id,
+                        team_name = EXCLUDED.team_name,
+                        latest_price = EXCLUDED.latest_price,
+                        raw = EXCLUDED.raw,
+                        updated_at = now()
+                    RETURNING side_id
+                    """,
+                    {**side, "raw": _json(side.get("raw") or {})},
+                ).fetchone()
+                if row:
+                    side_count += 1
+
+            for snapshot in payload.get("snapshots") or []:
+                row = conn.execute(
+                    """
+                    INSERT INTO polymarket_price_snapshots (
+                        market_id, side_id, market_slug, side_label, price,
+                        implied_probability, american_odds, best_bid, best_ask,
+                        current_price, last_trade_price, bid_depth, ask_depth,
+                        book, raw, fetched_at
+                    )
+                    VALUES (
+                        %(market_id)s, %(side_id)s, %(market_slug)s, %(side_label)s,
+                        %(price)s, %(implied_probability)s, %(american_odds)s,
+                        %(best_bid)s, %(best_ask)s, %(current_price)s,
+                        %(last_trade_price)s, %(bid_depth)s, %(ask_depth)s,
+                        %(book)s::jsonb, %(raw)s::jsonb, %(fetched_at)s
+                    )
+                    RETURNING id
+                    """,
+                    {
+                        **snapshot,
+                        "book": _json(snapshot.get("book") or {}),
+                        "raw": _json(snapshot.get("raw") or {}),
+                    },
+                ).fetchone()
+                if row:
+                    snapshot_count += 1
+
+            for link in payload.get("links") or []:
+                row = conn.execute(
+                    """
+                    INSERT INTO polymarket_game_links (
+                        market_id, side_id, market_slug, game_date, mlb_game_pk,
+                        market_type, selection, side_label, line, match_status,
+                        confidence, match_reason, raw, updated_at
+                    )
+                    VALUES (
+                        %(market_id)s, %(side_id)s, %(market_slug)s, %(game_date)s,
+                        %(mlb_game_pk)s, %(market_type)s, %(selection)s,
+                        %(side_label)s, %(line)s, %(match_status)s, %(confidence)s,
+                        %(match_reason)s, %(raw)s::jsonb, now()
+                    )
+                    ON CONFLICT (market_id, side_id, game_date) DO UPDATE SET
+                        market_slug = EXCLUDED.market_slug,
+                        mlb_game_pk = EXCLUDED.mlb_game_pk,
+                        market_type = EXCLUDED.market_type,
+                        selection = EXCLUDED.selection,
+                        side_label = EXCLUDED.side_label,
+                        line = EXCLUDED.line,
+                        match_status = EXCLUDED.match_status,
+                        confidence = EXCLUDED.confidence,
+                        match_reason = EXCLUDED.match_reason,
+                        raw = EXCLUDED.raw,
+                        updated_at = now()
+                    RETURNING id
+                    """,
+                    {**link, "raw": _json(link.get("raw") or {})},
+                ).fetchone()
+                if row:
+                    link_count += 1
+        return {
+            "markets": market_count,
+            "sides": side_count,
+            "snapshots": snapshot_count,
+            "links": link_count,
+        }
+
+    def fetch_polymarket_links(
+        self,
+        game_date: date | None = None,
+        *,
+        status: str | None = None,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if game_date:
+            clauses.append("pgl.game_date = %s")
+            params.append(game_date)
+        if status:
+            clauses.append("pgl.match_status = %s")
+            params.append(status)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        limit_sql = "LIMIT %s" if limit is not None else ""
+        if limit is not None:
+            params.append(limit)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT pgl.market_id, pgl.side_id, pgl.market_slug, pgl.game_date,
+                       pgl.mlb_game_pk, pgl.market_type, pgl.selection, pgl.side_label,
+                       pgl.line, pgl.match_status, pgl.confidence, pgl.match_reason,
+                       pm.question, pm.event_title, pms.latest_price,
+                       latest.price, latest.american_odds, latest.fetched_at
+                FROM polymarket_game_links pgl
+                JOIN polymarket_markets pm ON pm.market_id = pgl.market_id
+                JOIN polymarket_market_sides pms ON pms.side_id = pgl.side_id
+                LEFT JOIN LATERAL (
+                    SELECT price, american_odds, fetched_at
+                    FROM polymarket_price_snapshots
+                    WHERE side_id = pgl.side_id
+                    ORDER BY fetched_at DESC
+                    LIMIT 1
+                ) latest ON true
+                {where}
+                ORDER BY pgl.game_date DESC, pgl.match_status, pm.event_title, pgl.market_type
+                {limit_sql}
+                """,
+                params,
+            ).fetchall()
+        return [
+            {
+                "market_id": row[0],
+                "side_id": row[1],
+                "market_slug": row[2],
+                "game_date": row[3].isoformat() if hasattr(row[3], "isoformat") else row[3],
+                "mlb_game_pk": row[4],
+                "market_type": row[5],
+                "selection": row[6],
+                "side_label": row[7],
+                "line": row[8],
+                "match_status": row[9],
+                "confidence": row[10],
+                "match_reason": row[11],
+                "question": row[12],
+                "event_title": row[13],
+                "latest_side_price": row[14],
+                "price": row[15],
+                "american_odds": row[16],
+                "fetched_at": row[17].isoformat() if hasattr(row[17], "isoformat") else row[17],
+            }
+            for row in rows
+        ]
+
     def _connect(self):
         import psycopg
 
         return psycopg.connect(self.database_url)
 
 
+def provider_request_allowed(
+    *,
+    total_used: int,
+    category_used: int,
+    requested: int,
+    requests_limit: int,
+    recovery_reserve: int,
+    category_limit: int,
+    recovery: bool = False,
+) -> bool:
+    usable_limit = requests_limit if recovery else requests_limit - recovery_reserve
+    return (
+        requested > 0
+        and total_used + requested <= usable_limit
+        and category_used + requested <= category_limit
+    )
+
+
 def _json(value: Any) -> str:
     return json.dumps(value, default=str)
+
+
+def _paper_bet_from_row(row) -> dict[str, Any]:
+    return {
+        "id": str(row[0]),
+        "dedupe_key": row[1],
+        "recommendation_card_id": str(row[2]) if row[2] else None,
+        "model_run_id": str(row[3]) if row[3] else None,
+        "game_date": row[4].isoformat() if hasattr(row[4], "isoformat") else row[4],
+        "mlb_game_pk": row[5],
+        "commence_time": row[6].isoformat() if hasattr(row[6], "isoformat") else row[6],
+        "home_team": row[7],
+        "away_team": row[8],
+        "market": row[9],
+        "selection": row[10],
+        "display_line": row[11],
+        "side": row[12],
+        "book": row[13],
+        "book_key": row[14],
+        "odds": row[15],
+        "line": row[16],
+        "model_probability": row[17],
+        "implied_probability": row[18],
+        "fair_line": row[19],
+        "play_to_odds": row[20],
+        "ev_pct": row[21],
+        "threshold_pct": row[22],
+        "stake": row[23],
+        "stake_units": row[24],
+        "status": row[25],
+        "result": row[26],
+        "actual_home_score": row[27],
+        "actual_away_score": row[28],
+        "actual_total_runs": row[29],
+        "profit_units": row[30],
+        "closing_odds": row[31],
+        "closing_line": row[32],
+        "closing_book": row[33],
+        "closed_at": row[34].isoformat() if hasattr(row[34], "isoformat") else row[34],
+        "clv_implied_delta_pct": row[35],
+        "line_clv": row[36],
+        "recommendation": row[37],
+        "settled_at": row[38].isoformat() if hasattr(row[38], "isoformat") else row[38],
+        "created_at": row[39].isoformat() if hasattr(row[39], "isoformat") else row[39],
+        "updated_at": row[40].isoformat() if hasattr(row[40], "isoformat") else row[40],
+    }
+
+
+def _actual_bet_from_row(row) -> dict[str, Any]:
+    return {
+        "id": str(row[0]),
+        "dedupe_key": row[1],
+        "source_type": row[2],
+        "source_card_id": str(row[3]) if row[3] else None,
+        "source_paper_bet_id": str(row[4]) if row[4] else None,
+        "model_run_id": str(row[5]) if row[5] else None,
+        "game_date": row[6].isoformat() if hasattr(row[6], "isoformat") else row[6],
+        "mlb_game_pk": row[7],
+        "commence_time": row[8].isoformat() if hasattr(row[8], "isoformat") else row[8],
+        "home_team": row[9],
+        "away_team": row[10],
+        "market": row[11],
+        "selection": row[12],
+        "display_line": row[13],
+        "side": row[14],
+        "book": row[15],
+        "book_key": row[16],
+        "entry_odds": row[17],
+        "entry_line": row[18],
+        "model_probability": row[19],
+        "implied_probability": row[20],
+        "fair_line": row[21],
+        "play_to_odds": row[22],
+        "ev_pct": row[23],
+        "threshold_pct": row[24],
+        "stake": row[25],
+        "stake_units": row[26],
+        "closing_odds": row[27],
+        "closing_line": row[28],
+        "closing_book": row[29],
+        "closed_at": row[30].isoformat() if hasattr(row[30], "isoformat") else row[30],
+        "clv_implied_delta_pct": row[31],
+        "line_clv": row[32],
+        "status": row[33],
+        "result": row[34],
+        "actual_home_score": row[35],
+        "actual_away_score": row[36],
+        "actual_total_runs": row[37],
+        "profit_units": row[38],
+        "profit_amount": row[39],
+        "notes": row[40],
+        "metadata": row[41],
+        "settled_at": row[42].isoformat() if hasattr(row[42], "isoformat") else row[42],
+        "created_at": row[43].isoformat() if hasattr(row[43], "isoformat") else row[43],
+        "updated_at": row[44].isoformat() if hasattr(row[44], "isoformat") else row[44],
+    }

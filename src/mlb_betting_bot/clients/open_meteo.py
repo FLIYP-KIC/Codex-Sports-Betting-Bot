@@ -18,7 +18,15 @@ class OpenMeteoClient:
             "latitude": latitude,
             "longitude": longitude,
             "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+            "hourly": (
+                "temperature_2m,relative_humidity_2m,precipitation_probability,"
+                "precipitation,wind_speed_10m,wind_direction_10m,"
+                "wind_gusts_10m,surface_pressure"
+            ),
             "timezone": "UTC",
+            "temperature_unit": "fahrenheit",
+            "wind_speed_unit": "mph",
+            "precipitation_unit": "inch",
             "start_date": forecast_date.isoformat(),
             "end_date": forecast_date.isoformat(),
         }

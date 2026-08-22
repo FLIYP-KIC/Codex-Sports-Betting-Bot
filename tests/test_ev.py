@@ -1,10 +1,13 @@
 from mlb_betting_bot.ev import (
+    american_for_ev_threshold_with_push,
     american_for_ev_threshold,
     american_from_decimal,
     decimal_from_american,
     ev_percent,
+    ev_percent_with_push,
     fair_american_from_probability,
     implied_probability_from_american,
+    fractional_kelly_with_push,
     no_vig_probabilities,
 )
 
@@ -43,3 +46,10 @@ def test_no_vig_probabilities() -> None:
     first, second = no_vig_probabilities((-110, -110))
     assert round(first, 4) == 0.5
     assert round(second, 4) == 0.5
+
+
+def test_push_aware_ev_and_kelly_do_not_treat_pushes_as_losses() -> None:
+    ev = ev_percent_with_push(0.50, 0.08, -110)
+    assert round(ev, 2) == 3.45
+    assert fractional_kelly_with_push(0.50, 0.08, -110) > 0
+    assert american_for_ev_threshold_with_push(0.50, 0.08, 0) == -119

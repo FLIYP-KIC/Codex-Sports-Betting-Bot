@@ -19,6 +19,127 @@ services:
       timeout: 5s
       retries: 5
 
+  migrate:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+    image: mlb-betting-bot:${MLB_BOT_IMAGE_TAG:-local}
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-mlb_bot}:${POSTGRES_PASSWORD:-mlb_bot}@postgres:5432/${POSTGRES_DB:-mlb_betting}
+      MLB_BOT_TIMEZONE: ${MLB_BOT_TIMEZONE:-America/Phoenix}
+      TZ: ${MLB_BOT_TIMEZONE:-America/Phoenix}
+    command: ["mlb-bot", "migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: &bot-logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  worker:
+    image: mlb-betting-bot:${MLB_BOT_IMAGE_TAG:-local}
+    restart: unless-stopped
+    user: "${LOCAL_UID:?Set LOCAL_UID to id -u}:${LOCAL_GID:?Set LOCAL_GID to id -g}"
+    env_file:
+      - path: ../.env
+        required: false
+    environment: &bot-environment
+      DATABASE_URL: postgresql://${POSTGRES_USER:-mlb_bot}:${POSTGRES_PASSWORD:-mlb_bot}@postgres:5432/${POSTGRES_DB:-mlb_betting}
+      MLB_BOT_DATA_DIR: /app/data
+      MLB_BOT_DUCKDB_PATH: /app/data/mlb_betting.duckdb
+      MLB_BOT_TIMEZONE: ${MLB_BOT_TIMEZONE:-America/Phoenix}
+      TZ: ${MLB_BOT_TIMEZONE:-America/Phoenix}
+      FIRECRAWL_API_URL: ${FIRECRAWL_DOCKER_API_URL:-http://host.docker.internal:3002}
+    command: ["mlb-bot", "serve", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "${WORKER_PORT:-8000}:8000"
+    volumes:
+      - ${MLB_BOT_DATA_HOST_PATH:-../data}:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging: *bot-logging
+
+  scheduler:
+    image: mlb-betting-bot:${MLB_BOT_IMAGE_TAG:-local}
+    restart: unless-stopped
+    user: "${LOCAL_UID:?Set LOCAL_UID to id -u}:${LOCAL_GID:?Set LOCAL_GID to id -g}"
+    env_file:
+      - path: ../.env
+        required: false
+    environment: *bot-environment
+    command: ["mlb-bot", "scheduler"]
+    volumes:
+      - ${MLB_BOT_DATA_HOST_PATH:-../data}:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, psycopg; connection = psycopg.connect(os.environ['DATABASE_URL']); scheduler = connection.execute(\"SELECT count(*) FROM information_schema.columns WHERE table_name = 'automation_runs' AND column_name IN ('run_key', 'scheduled_for', 'attempt', 'heartbeat_at', 'next_retry_at')\").fetchone(); notification = connection.execute(\"SELECT count(*) FROM information_schema.columns WHERE table_name = 'telegram_messages' AND column_name = 'notification_key'\").fetchone(); assert scheduler[0] == 5 and notification[0] == 1; connection.close()"
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging: *bot-logging
+
+  crawl4ai:
+    # 0.9.2 includes the secure-by-default 0.9 server plus stream cleanup fixes.
+    image: unclecode/crawl4ai:0.9.2
+    profiles: ["supplemental-crawler"]
+    restart: unless-stopped
+    user: "appuser"
+    environment:
+      CRAWL4AI_API_TOKEN: ${CRAWL4AI_API_TOKEN:-change-me-before-enabling-profile}
+    ports:
+      - "127.0.0.1:${CRAWL4AI_PORT:-11235}:11235"
+    shm_size: "1gb"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/lib/redis:uid=999,gid=999,mode=0700
+      - /var/lib/crawl4ai/outputs:uid=999,gid=999,mode=0700
+      - /home/appuser/.crawl4ai:uid=999,gid=999,mode=0700
+      - /home/appuser/.cache/url_seeder:uid=999,gid=999,mode=0700
+      - /home/appuser/.gunicorn:uid=999,gid=999,mode=0700
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:11235/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+        reservations:
+          memory: 1G
+    logging: *bot-logging
+
 volumes:
   postgres-data:
-

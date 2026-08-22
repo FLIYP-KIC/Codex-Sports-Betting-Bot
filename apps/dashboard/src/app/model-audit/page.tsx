@@ -17,6 +17,8 @@ export default async function ModelAuditPage() {
   const adjustedCounts = isRecord(tightening?.adjusted_selection_counts) ? tightening.adjusted_selection_counts : {};
   const dedupe = isRecord(tightening?.dedupe) ? tightening.dedupe : {};
   const latestFlags = collectReviewFlags(data.latestCard?.card.recommendations ?? []);
+  const runlineGate = data.runlinePromotion;
+  const passedRunlineChecks = runlineGate.checks.filter((check) => check.passed).length;
 
   return (
     <AppShell connectionStatus={data.connectionStatus}>
@@ -26,6 +28,15 @@ export default async function ModelAuditPage() {
         actions={<CommandLink href="/slate-performance">Slate Performance</CommandLink>}
       />
       {data.connectionStatus === "error" ? <Notice tone="negative">Database error: {data.error}</Notice> : null}
+      {runlineGate.overallPassed ? (
+        <Notice tone="info">
+          Full-game run-line prospective evidence passes all measured gates. The model remains shadow-only until an explicit policy promotion.
+        </Notice>
+      ) : (
+        <Notice>
+          Full-game run-line promotion is blocked: {passedRunlineChecks} of {runlineGate.checks.length} evidence gates pass. Watchlist status, zero stakes, and no wager placement remain enforced.
+        </Notice>
+      )}
 
       <div className="cc-metricGrid performance">
         <MetricCard label="Paper Record" value={`${paper.wins}-${paper.losses}-${paper.pushes}`} detail={`${formatPct(paper.hitRate * 100)} hit rate`} icon={ClipboardList} />
@@ -37,6 +48,52 @@ export default async function ModelAuditPage() {
       </div>
 
       <div className="cc-dashboardGrid">
+        <SectionCard
+          className="cc-span8"
+          title="Full-Game Run-Line Prospective Gate"
+          description="2026 shadow evidence only; every requirement must pass at the same evaluation."
+          actions={(
+            <StatusBadge tone={runlineGate.overallPassed ? "positive" : "negative"}>
+              {runlineGate.overallPassed ? "evidence passed" : "promotion blocked"}
+            </StatusBadge>
+          )}
+        >
+          <div className="cc-list">
+            {runlineGate.checks.map((check) => (
+              <div className="cc-listRow static" key={check.key}>
+                <span><StatusBadge tone={check.passed ? "positive" : "negative"}>{check.passed ? "pass" : "blocked"}</StatusBadge></span>
+                <strong>{check.label}: {check.current} <small>{check.detail}</small></strong>
+                <small>Requires {check.required}</small>
+              </div>
+            ))}
+          </div>
+        </SectionCard>
+
+        <SectionCard className="cc-span4" title="Run-Line Policy Lock" description="What the gate can—and cannot—change">
+          <div className="cc-list">
+            <div className="cc-listRow static">
+              <span><StatusBadge tone="paper">shadow</StatusBadge></span>
+              <strong>Standard full-game ±1.5 only</strong>
+              <small>All tracked run-line stakes stay at zero.</small>
+            </div>
+            <div className="cc-listRow static">
+              <span><StatusBadge tone="info">exact</StatusBadge></span>
+              <strong>{runlineGate.exactClosingCandidates} of {runlineGate.pricedCandidates} closes</strong>
+              <small>Closing odds plus the same signed run line are required.</small>
+            </div>
+            <div className="cc-listRow static">
+              <span><StatusBadge tone={runlineGate.calibrationStable ? "positive" : "warning"}>calibration</StatusBadge></span>
+              <strong>{runlineGate.calibrationStable ? "Prospectively evidenced" : "Evidence not stored"}</strong>
+              <small>{runlineGate.calibrationEvidenceSamples} timestamped prospective samples.</small>
+            </div>
+            <div className="cc-listRow static">
+              <span><StatusBadge tone="warning">manual</StatusBadge></span>
+              <strong>No automatic policy promotion</strong>
+              <small>Last evaluated {formatTime(runlineGate.evaluatedAt)}.</small>
+            </div>
+          </div>
+        </SectionCard>
+
         <SectionCard className="cc-span6" title="Latest Model Runs">
           <div className="cc-list">
             {data.modelRuns.map((run, index) => (

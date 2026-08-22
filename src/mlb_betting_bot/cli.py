@@ -90,6 +90,10 @@ from mlb_betting_bot.provider_intake import (
     collect_provider_intake,
 )
 from mlb_betting_bot.runline import build_runline_backtest_diagnostics
+from mlb_betting_bot.runline_model import (
+    build_runline_model_run_payload,
+    train_runline_model,
+)
 from mlb_betting_bot.scoring import score_daily_card_with_odds
 from mlb_betting_bot.slate_performance import build_slate_performance_report
 from mlb_betting_bot.storage import PostgresStore
@@ -776,6 +780,42 @@ def train_mart_model(
                 "metrics_artifact": str(result.metrics_artifact),
                 "predictions_artifact": str(result.predictions_artifact),
                 "metrics": result.metrics["windows"],
+            },
+            indent=2,
+        )
+    )
+
+
+@app.command("train-runline-model")
+def train_full_game_runline_model(
+    table_name: str = typer.Option("mart_mlb_game_backtest"),
+    artifact_root: str = typer.Option("data/artifacts/models"),
+    record_db: bool = typer.Option(True, "--record-db/--no-record-db"),
+) -> None:
+    """Train/evaluate the shadow-only full-game standard +/-1.5 model."""
+    settings = load_settings()
+    result = train_runline_model(
+        settings.duckdb_path,
+        table_name=table_name,
+        artifact_root=Path(artifact_root),
+    )
+    model_run_id = None
+    if record_db:
+        model_run_id = _store().insert_model_run(build_runline_model_run_payload(result))
+
+    typer.echo(
+        json.dumps(
+            {
+                "model_run_id": model_run_id,
+                "artifact_dir": str(result.artifact_dir),
+                "model_artifact": str(result.model_artifact),
+                "metrics_artifact": str(result.metrics_artifact),
+                "predictions_artifact": str(result.predictions_artifact),
+                "priced_backtest_artifact": str(result.priced_backtest_artifact),
+                "model_card_artifact": str(result.model_card_artifact),
+                "recommendation_mode": "shadow_watchlist",
+                "metrics": result.metrics["windows"],
+                "promotion_gate": result.metrics["promotion_gate"],
             },
             indent=2,
         )

@@ -8,6 +8,7 @@ from mlb_betting_bot.ev import ev_percent, fair_american_from_probability
 
 class MarketType(StrEnum):
     SIDE = "side"
+    RUNLINE = "runline"
     TOTAL = "total"
     PROP = "prop"
     PARLAY = "parlay"
@@ -44,7 +45,7 @@ class BetCandidate:
 
 
 def minimum_edge_threshold(market_type: MarketType, postseason: bool = False) -> float:
-    if market_type in (MarketType.SIDE, MarketType.TOTAL):
+    if market_type in (MarketType.SIDE, MarketType.RUNLINE, MarketType.TOTAL):
         return 3.5 if postseason else 3.0
     if market_type == MarketType.PROP:
         return 3.5 if postseason else 3.0

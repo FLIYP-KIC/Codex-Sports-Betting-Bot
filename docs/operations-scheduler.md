@@ -4,6 +4,21 @@ The production-style local stack runs Postgres, a signed FastAPI worker, and a
 single scheduler from Docker Compose. Codex is not the process manager for these
 services.
 
+## Odds API credit safety
+
+Every actionable Odds API fetch reserves its documented cost in
+`provider_credit_events` before network I/O. The current `h2h,spreads,totals`
+request for one region costs three credits. Response headers reconcile that
+planned cost with the subscription-wide used and remaining counters.
+
+`OUT_OF_USAGE_CREDITS`, `INVALID_KEY`, and `DEACTIVATED_KEY` open a circuit for
+the current monthly billing period. Further jobs fail locally without contacting
+the provider. Inspect the current state with `uv run mlb-bot odds-credit-status`;
+the command never makes a network request.
+
+The defaults are 12 credits per day, 500 per month, and a protected 12-credit
+reserve. Environment overrides are hard ceilings, not consumption targets.
+
 Do not leave a separate host/Codex 08:00 daily-card automation enabled after
 starting the container scheduler. That external automation does not share the
 scheduler run key and can create a duplicate card and Telegram message. Disable

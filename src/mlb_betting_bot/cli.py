@@ -74,6 +74,7 @@ from mlb_betting_bot.modern_odds import (
     run_historical_backfill,
 )
 from mlb_betting_bot.odds import TheOddsAPIClient
+from mlb_betting_bot.odds_quota import fetch_mlb_odds_with_quota, quota_policy_from_settings
 from mlb_betting_bot.orchestration import (
     SchedulerConfig,
     run_scheduler_cycle as execute_scheduler_cycle,
@@ -1001,7 +1002,11 @@ def ingest_odds_snapshot(
         raise typer.BadParameter("THE_ODDS_API_KEY is required")
     store = _store()
     normalized_markets = tuple(_normalize_odds_markets(markets))
-    response = TheOddsAPIClient(settings.the_odds_api_key).fetch_mlb_odds_with_usage(
+    response = fetch_mlb_odds_with_quota(
+        client=TheOddsAPIClient(settings.the_odds_api_key),
+        store=store,
+        policy=quota_policy_from_settings(settings),
+        category="manual_snapshot",
         markets=normalized_markets,
     )
     target_date = _parse_date_option(card_date, "date") if card_date else None
@@ -1079,7 +1084,11 @@ def collect_closing_lines(
     if fetch:
         if not settings.the_odds_api_key:
             raise typer.BadParameter("THE_ODDS_API_KEY is required when --fetch is enabled")
-        response = TheOddsAPIClient(settings.the_odds_api_key).fetch_mlb_odds_with_usage(
+        response = fetch_mlb_odds_with_quota(
+            client=TheOddsAPIClient(settings.the_odds_api_key),
+            store=store,
+            policy=quota_policy_from_settings(settings),
+            category="closing_lines",
             markets=normalized_markets,
         )
         events = _events_matching_games(response.events, cohort_games)
@@ -1438,6 +1447,23 @@ def probe_supplemental_providers(
                 error=payload.get("error"),
             )
     typer.echo(json.dumps({"recorded": record, "providers": result}, indent=2, default=str))
+
+
+@app.command("odds-credit-status")
+def odds_credit_status() -> None:
+    """Show the locally reconciled Odds API allowance without network I/O."""
+
+    settings = load_settings()
+    store = _store()
+    status = store.fetch_provider_credit_summary(
+        provider="the_odds_api",
+        as_of=datetime.now(timezone.utc),
+    )
+    status["configured_monthly_limit"] = settings.the_odds_api_monthly_budget
+    status["configured_daily_limit"] = settings.the_odds_api_daily_budget
+    status["protected_reserve"] = settings.the_odds_api_protected_reserve
+    status["network_request_made"] = False
+    typer.echo(json.dumps(status, indent=2, default=str))
 
 
 @app.command("run-daily")
@@ -2624,8 +2650,13 @@ def _fetch_current_odds(
 ) -> tuple[list[dict] | None, dict[str, int | None] | None]:
     if not settings.the_odds_api_key:
         return None, None
-    response = TheOddsAPIClient(settings.the_odds_api_key).fetch_mlb_odds_with_usage(
+    response = fetch_mlb_odds_with_quota(
+        client=TheOddsAPIClient(settings.the_odds_api_key),
+        store=store,
+        policy=quota_policy_from_settings(settings),
+        category=snapshot_role,
         markets=("h2h", "spreads", "totals"),
+        requested_at=fetched_at,
     )
     raw_payload_id = store.save_raw_payload(
         provider="the_odds_api",

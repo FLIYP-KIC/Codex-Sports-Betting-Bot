@@ -21,6 +21,7 @@ from mlb_betting_bot.ingestion import ingest_mlb_schedule
 from mlb_betting_bot.mart_model import MART_TARGET
 from mlb_betting_bot.market_snapshots import build_odds_snapshot_records, summarize_odds_snapshots
 from mlb_betting_bot.odds import TheOddsAPIClient
+from mlb_betting_bot.odds_quota import fetch_mlb_odds_with_quota, quota_policy_from_settings
 from mlb_betting_bot.paper import attach_paper_tracking
 from mlb_betting_bot.polymarket import attach_polymarket_references_to_card, ingest_polymarket_mlb
 from mlb_betting_bot.pregame_context import refresh_pregame_context
@@ -173,8 +174,13 @@ async def score_daily(request: Request) -> dict[str, Any]:
     odds_usage = None
     snapshot_role = str(payload.get("stage") or "morning")
     if payload.get("use_odds", True) and settings.the_odds_api_key:
-        odds_response = TheOddsAPIClient(settings.the_odds_api_key).fetch_mlb_odds_with_usage(
+        odds_response = fetch_mlb_odds_with_quota(
+            client=TheOddsAPIClient(settings.the_odds_api_key),
+            store=store,
+            policy=quota_policy_from_settings(settings),
+            category=snapshot_role,
             markets=("h2h", "spreads", "totals"),
+            requested_at=timestamp,
         )
         odds_events = odds_response.events
         odds_usage = odds_response.usage

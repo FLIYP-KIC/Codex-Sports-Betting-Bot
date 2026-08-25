@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import json
+from io import BytesIO
 from urllib.error import HTTPError, URLError
 
 import pytest
 
 from mlb_betting_bot.clients.provider_http import ProviderHTTPError
-from mlb_betting_bot.odds import _RejectRedirects, TheOddsAPIClient, TheOddsAPIRequestError
+from mlb_betting_bot.odds import (
+    _RejectRedirects,
+    TheOddsAPIClient,
+    TheOddsAPIRequestError,
+    expected_usage_credits,
+)
 
 
 class _Response:
@@ -115,3 +121,39 @@ def test_odds_client_rejects_oversized_response() -> None:
 
     with pytest.raises(ProviderHTTPError, match="exceeded"):
         client.fetch_mlb_odds_with_usage()
+
+
+def test_odds_client_preserves_redacted_quota_error_and_headers() -> None:
+    error = HTTPError(
+        "https://api.the-odds-api.com/v4/sports/baseball_mlb/odds?apiKey=secret",
+        401,
+        "Unauthorized",
+        {
+            "x-requests-remaining": "2",
+            "x-requests-used": "498",
+            "x-requests-last": "0",
+        },
+        BytesIO(b'{"error":"OUT_OF_USAGE_CREDITS","message":"secret"}'),
+    )
+    client = TheOddsAPIClient("secret", opener=lambda *_args, **_kwargs: (_ for _ in ()).throw(error))
+
+    with pytest.raises(TheOddsAPIRequestError) as raised:
+        client.fetch_mlb_odds_with_usage()
+
+    assert raised.value.code == "OUT_OF_USAGE_CREDITS"
+    assert raised.value.terminal is True
+    assert raised.value.usage == {
+        "requests_remaining": 2,
+        "requests_used": 498,
+        "requests_last": 0,
+    }
+    assert "secret" not in str(raised.value)
+
+
+def test_expected_usage_credits_counts_markets_regions_and_bookmaker_groups() -> None:
+    assert expected_usage_credits(markets=("h2h", "spreads", "totals")) == 3
+    assert expected_usage_credits(markets=("h2h", "totals"), regions="us,eu") == 4
+    assert expected_usage_credits(
+        markets=("h2h", "spreads"),
+        bookmakers=tuple(f"book-{index}" for index in range(11)),
+    ) == 4

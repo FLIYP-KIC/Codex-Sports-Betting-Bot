@@ -57,6 +57,10 @@ class Settings:
     openweather_api_key: str | None = field(repr=False)
     polymarket_enabled: bool
     polymarket_us_gateway_url: str
+    the_odds_api_monthly_budget: int = 500
+    the_odds_api_daily_budget: int = 12
+    the_odds_api_protected_reserve: int = 12
+    the_odds_api_consumer_id: str = "mlb-betting-bot"
     balldontlie_api_key: str | None = field(default=None, repr=False)
     balldontlie_api_url: str = "https://api.balldontlie.io/mlb/v1"
     balldontlie_enabled: bool = True
@@ -98,6 +102,14 @@ class Settings:
             supabase_log_table=os.getenv("SUPABASE_LOG_TABLE", "bot_data_log"),
             supabase_sync_enabled=_bool_env("SUPABASE_SYNC_ENABLED", False),
             the_odds_api_key=os.getenv("THE_ODDS_API_KEY") or None,
+            the_odds_api_monthly_budget=_int_env("THE_ODDS_API_MONTHLY_BUDGET", 500),
+            the_odds_api_daily_budget=_int_env("THE_ODDS_API_DAILY_BUDGET", 12),
+            the_odds_api_protected_reserve=_int_env(
+                "THE_ODDS_API_PROTECTED_RESERVE", 12
+            ),
+            the_odds_api_consumer_id=os.getenv(
+                "THE_ODDS_API_CONSUMER_ID", "mlb-betting-bot"
+            ),
             sportsdataio_api_key=os.getenv("SPORTSDATAIO_API_KEY") or None,
             odds_api_io_key=os.getenv("ODDS_API_IO_KEY") or None,
             sharpapi_key=os.getenv("SHARPAPI_KEY") or None,

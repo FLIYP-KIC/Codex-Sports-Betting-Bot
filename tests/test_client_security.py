@@ -16,6 +16,7 @@ from mlb_betting_bot.clients.provider_http import (
     request_json,
 )
 from mlb_betting_bot.clients.sharpapi import SharpAPIClient
+from mlb_betting_bot.clients.sportsgameodds import SportsGameOddsClient
 from mlb_betting_bot.clients.sportsdataio import SportsDataIOTrialClient
 from mlb_betting_bot.clients.supabase import SupabaseClient
 from mlb_betting_bot.config import Settings
@@ -36,6 +37,7 @@ def test_settings_repr_redacts_every_credential(monkeypatch) -> None:
         "SPORTSDATAIO_API_KEY",
         "ODDS_API_IO_KEY",
         "SHARPAPI_KEY",
+        "SPORTSGAMEODDS_API_KEY",
         "KAGGLE_KEY",
         "VISUAL_CROSSING_API_KEY",
         "OPENWEATHER_API_KEY",
@@ -58,6 +60,7 @@ def test_settings_repr_redacts_every_credential(monkeypatch) -> None:
         BallDontLieClient(SENTINEL),
         APISportsClient(SENTINEL),
         SharpAPIClient(SENTINEL),
+        SportsGameOddsClient(SENTINEL),
         SportsDataIOTrialClient(SENTINEL),
         FirecrawlClient("http://127.0.0.1:3002", api_key=SENTINEL),
         Crawl4AIClient("http://127.0.0.1:11235", api_token=SENTINEL),

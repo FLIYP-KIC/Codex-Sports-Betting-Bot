@@ -44,6 +44,7 @@ Kaggle connection checks passed June 4, 2026:
 | SportsDataIO | `SPORTSDATAIO_API_KEY` | MLB stats, injuries, projected/confirmed lineups, odds products | More complete but plan-gated. |
 | Odds-API.io | `ODDS_API_IO_KEY` | Alternative odds feed | Validate U.S. book and prop coverage before relying on it. |
 | SharpAPI | `SHARPAPI_KEY` | Shadow MLB moneyline, run-line, and total pricing | Free books are normalized only as complete main-market pairs; never actionable before promotion. |
+| SportsGameOdds | `SPORTSGAMEODDS_API_KEY` | Independent free-tier MLB shadow odds | Object-metered and limited to three bounded pulls/day; complete main-market pairs only. |
 
 ## Historical Odds Archives
 

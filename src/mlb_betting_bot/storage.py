@@ -1011,6 +1011,123 @@ class PostgresStore:
             "circuit_opened_at": circuit[2].isoformat() if circuit and circuit[2] else None,
         }
 
+    def claim_provider_object_request(
+        self,
+        *,
+        provider: str,
+        consumer_id: str,
+        category: str,
+        expected_objects: int,
+        monthly_object_limit: int,
+        daily_request_limit: int,
+        requested_at: datetime,
+    ) -> dict[str, Any]:
+        """Reserve a bounded event-object response before requesting it."""
+
+        billing_period = requested_at.date().replace(day=1)
+        with self._connect() as conn:
+            conn.execute("LOCK TABLE provider_object_usage IN SHARE ROW EXCLUSIVE MODE")
+            period_objects = int(
+                conn.execute(
+                    """
+                    SELECT coalesce(sum(
+                        CASE WHEN status = 'success'
+                             THEN coalesce(actual_objects, expected_objects)
+                             ELSE expected_objects END
+                    ), 0)
+                    FROM provider_object_usage
+                    WHERE provider = %s AND billing_period = %s
+                      AND status IN ('planned', 'success')
+                    """,
+                    (provider, billing_period),
+                ).fetchone()[0]
+            )
+            daily_requests = int(
+                conn.execute(
+                    """
+                    SELECT count(*)
+                    FROM provider_object_usage
+                    WHERE provider = %s AND consumer_id = %s
+                      AND requested_at::date = %s
+                      AND status IN ('planned', 'success')
+                    """,
+                    (provider, consumer_id, requested_at.date()),
+                ).fetchone()[0]
+            )
+            allowed, reason = provider_object_request_allowed(
+                period_objects=period_objects,
+                daily_requests=daily_requests,
+                expected_objects=expected_objects,
+                monthly_object_limit=monthly_object_limit,
+                daily_request_limit=daily_request_limit,
+            )
+            if not allowed and reason == "monthly_object_limit":
+                return {
+                    "allowed": False,
+                    "reason": reason,
+                    "objects_used": period_objects,
+                }
+            if not allowed:
+                return {
+                    "allowed": False,
+                    "reason": reason,
+                    "requests_used": daily_requests,
+                }
+            row = conn.execute(
+                """
+                INSERT INTO provider_object_usage (
+                    provider, consumer_id, category, billing_period,
+                    expected_objects, monthly_object_limit, daily_request_limit,
+                    status, requested_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, 'planned', %s)
+                RETURNING id
+                """,
+                (
+                    provider,
+                    consumer_id,
+                    category,
+                    billing_period,
+                    expected_objects,
+                    monthly_object_limit,
+                    daily_request_limit,
+                    requested_at,
+                ),
+            ).fetchone()
+        return {
+            "allowed": True,
+            "request_id": str(row[0]),
+            "objects_used": period_objects,
+            "objects_remaining_after_reservation": max(
+                0, monthly_object_limit - period_objects - expected_objects
+            ),
+        }
+
+    def finish_provider_object_request(
+        self,
+        request_id: str,
+        *,
+        status: str,
+        actual_objects: int | None,
+        error_code: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        if status not in {"success", "error"}:
+            raise ValueError("provider object request status must be success or error")
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                UPDATE provider_object_usage
+                SET status = %s, actual_objects = %s, error_code = %s,
+                    metadata = %s::jsonb, finished_at = now()
+                WHERE id = %s
+                RETURNING id
+                """,
+                (status, actual_objects, error_code, _json(metadata or {}), request_id),
+            ).fetchone()
+        if row is None:
+            raise ValueError("provider object request was not found")
+
     def fetch_provider_intake_summary(self, game_date: date) -> dict[str, Any]:
         with self._connect() as conn:
             observations = conn.execute(
@@ -2260,6 +2377,23 @@ def provider_request_allowed(
         and total_used + requested <= usable_limit
         and category_used + requested <= category_limit
     )
+
+
+def provider_object_request_allowed(
+    *,
+    period_objects: int,
+    daily_requests: int,
+    expected_objects: int,
+    monthly_object_limit: int,
+    daily_request_limit: int,
+) -> tuple[bool, str | None]:
+    if expected_objects <= 0:
+        return False, "invalid_object_reservation"
+    if period_objects + expected_objects > monthly_object_limit:
+        return False, "monthly_object_limit"
+    if daily_requests >= daily_request_limit:
+        return False, "daily_request_limit"
+    return True, None
 
 
 def _json(value: Any) -> str:

@@ -96,6 +96,7 @@ from mlb_betting_bot.provider_intake import (
     capability_probe,
     collect_provider_intake,
     sharpapi_quotes_to_odds_events,
+    sportsgameodds_quotes_to_odds_events,
 )
 from mlb_betting_bot.runline import build_runline_backtest_diagnostics
 from mlb_betting_bot.runline_model import (
@@ -1584,9 +1585,8 @@ def run_daily(
             primary_error = f"{type(exc).__name__}: {exc}"
 
     if not odds_events:
-        auxiliary_events = sharpapi_quotes_to_odds_events(
-            list(provider_intake.get("auxiliary_odds") or [])
-        )
+        auxiliary_quotes = list(provider_intake.get("auxiliary_odds") or [])
+        auxiliary_events = sharpapi_quotes_to_odds_events(auxiliary_quotes)
         if auxiliary_events:
             odds_events = auxiliary_events
             pricing_provider = "sharpapi"
@@ -1596,6 +1596,24 @@ def run_daily(
                     "provider_usage"
                 ),
                 "source": "sharpapi_shadow",
+                "primary_error": primary_error,
+                "network_request_made": True,
+                "primary_network_request_made": False,
+            }
+
+    if not odds_events:
+        auxiliary_events = sportsgameodds_quotes_to_odds_events(
+            list(provider_intake.get("auxiliary_odds") or [])
+        )
+        if auxiliary_events:
+            odds_events = auxiliary_events
+            pricing_provider = "sportsgameodds"
+            result["odds"] = {
+                "events": len(auxiliary_events),
+                "usage": (provider_intake.get("providers") or {}).get(
+                    "sportsgameodds", {}
+                ).get("quota"),
+                "source": "sportsgameodds_shadow",
                 "primary_error": primary_error,
                 "network_request_made": True,
                 "primary_network_request_made": False,

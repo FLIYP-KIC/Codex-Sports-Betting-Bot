@@ -13,6 +13,7 @@ source coverage, reconciliation results, quota use, and errors on each card.
 | BALLDONTLIE | Daily teams, a bounded player page, and game corroboration | Injuries, lineups, stats, or odds on the free tier |
 | API-Sports | Schedule/status corroboration, standings snapshot, auxiliary odds | Canonical scores or silent primary-odds fallback |
 | SharpAPI | 60-second delayed DraftKings/FanDuel full-game main-market shadow pricing | Closing history or actionable fallback before promotion |
+| SportsGameOdds | Object-metered independent full-game main-market shadow pricing | Actionable fallback before promotion |
 | SportsDataIO trial | Authentication and response-shape contract test | Any real observation, feature, recommendation, or display value |
 | Firecrawl | Primary crawler for allowlisted public context | Authenticated, paywalled, robots-disallowed, or sportsbook pages |
 | Crawl4AI | JavaScript-rendering fallback after Firecrawl failure | Broad discovery or unreviewed domains |
@@ -47,6 +48,15 @@ rows; run lines must be exactly ±1.5. Moneyline, total, and run-line markets mu
 have complete complementary outcomes before they can price a shadow card. Its
 delay and per-minute quota headers are recorded. SharpAPI-priced recommendations
 are forcibly zero-stake watchlist entries until a separate promotion policy passes.
+
+SportsGameOdds is disabled by the absence of `SPORTSGAMEODDS_API_KEY`. When
+configured, it makes at most three bounded event requests per day and reserves up
+to 30 returned events before each request against the 2,500-object monthly free
+allowance. It requests only MLB full-game moneyline, standard spread, and total
+odd IDs with alternate lines disabled. A response cursor is reported as
+truncation rather than automatically spending another page. SportsGameOdds is
+tertiary to SharpAPI and also forces every priced recommendation to zero-stake
+watchlist status.
 
 ## Reconciliation and safety
 

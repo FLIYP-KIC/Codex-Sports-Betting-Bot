@@ -33,15 +33,21 @@ in Postgres:
 | Phase | Default | Work |
 |---|---:|---|
 | Morning | 08:00 local | Refresh schedule, game context, weather, and odds; score and send the initial card |
-| Lineup refresh | T-60 | Refresh context/weather/odds and rescore without another Telegram send |
-| Final card refresh | T-30 | Refresh context/weather/odds and rescore without another Telegram send |
-| Closing line | T-5 | Fetch near-close odds and update CLV |
+| Lineup refresh | T-60 | Refresh context, weather, and supplemental odds; rescore without another Telegram send |
+| Final card refresh | T-30 | Refresh context, weather, and supplemental odds; rescore without another Telegram send |
+| Closing line | T-5 | Fetch only markets with pending tracked bets and update CLV |
 | Nightly | 03:00 next day | Settle results and produce the nightly learning report |
 
 Starts within 30 minutes are grouped into one cohort, which keeps the data
 fresh while limiting odds-provider calls. T-60 and T-30 jobs catch up after a
 restart only if their cohort has not begun. T-5 jobs expire at first pitch.
 Morning and nightly jobs catch up later in their valid local day.
+
+The primary Odds API is requested by the scheduler only for stages listed in
+`THE_ODDS_API_SCHEDULED_STAGES` (default: `morning`). Cohort-relative T-60 and
+T-30 jobs still run the supplemental provider intake. T-5 collection makes no
+network request when the cohort has no paper or actual bet missing a closing
+line, and otherwise requests only the necessary market families.
 
 Every scheduled pass claims a unique Postgres run key. A second scheduler skips
 the claimed job, and a crashed lease can be reclaimed. Failed work retries up to

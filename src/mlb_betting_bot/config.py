@@ -61,6 +61,7 @@ class Settings:
     the_odds_api_daily_budget: int = 12
     the_odds_api_protected_reserve: int = 12
     the_odds_api_consumer_id: str = "mlb-betting-bot"
+    the_odds_api_scheduled_stages: tuple[str, ...] = ("morning",)
     balldontlie_api_key: str | None = field(default=None, repr=False)
     balldontlie_api_url: str = "https://api.balldontlie.io/mlb/v1"
     balldontlie_enabled: bool = True
@@ -110,6 +111,8 @@ class Settings:
             the_odds_api_consumer_id=os.getenv(
                 "THE_ODDS_API_CONSUMER_ID", "mlb-betting-bot"
             ),
+            the_odds_api_scheduled_stages=_csv_env("THE_ODDS_API_SCHEDULED_STAGES")
+            or ("morning",),
             sportsdataio_api_key=os.getenv("SPORTSDATAIO_API_KEY") or None,
             odds_api_io_key=os.getenv("ODDS_API_IO_KEY") or None,
             sharpapi_key=os.getenv("SHARPAPI_KEY") or None,

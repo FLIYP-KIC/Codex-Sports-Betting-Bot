@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -1078,10 +1078,28 @@ def collect_closing_lines(
         if not selected_game_pks or int(game["mlb_game_pk"]) in selected_game_pks
     ]
     normalized_markets = tuple(_normalize_odds_markets(markets))
+    paper_bets = [
+        bet
+        for bet in store.fetch_paper_bets(target_date)
+        if not selected_game_pks or int(bet["mlb_game_pk"]) in selected_game_pks
+    ]
+    actual_bets = [
+        bet
+        for bet in store.fetch_actual_bets(target_date)
+        if not selected_game_pks or int(bet["mlb_game_pk"]) in selected_game_pks
+    ]
+    pending_bets = [
+        bet for bet in [*paper_bets, *actual_bets] if bet.get("closing_odds") is None
+    ]
+    needed_markets = _odds_markets_for_bets(pending_bets)
+    fetch_markets = tuple(
+        market for market in normalized_markets if market in needed_markets
+    )
+    fetch_performed = bool(fetch and fetch_markets)
     records: list[dict[str, Any]] = []
     raw_payload_id = None
     usage = None
-    if fetch:
+    if fetch_performed:
         if not settings.the_odds_api_key:
             raise typer.BadParameter("THE_ODDS_API_KEY is required when --fetch is enabled")
         response = fetch_mlb_odds_with_quota(
@@ -1089,7 +1107,7 @@ def collect_closing_lines(
             store=store,
             policy=quota_policy_from_settings(settings),
             category="closing_lines",
-            markets=normalized_markets,
+            markets=fetch_markets,
         )
         events = _events_matching_games(response.events, cohort_games)
         usage = response.usage
@@ -1099,7 +1117,7 @@ def collect_closing_lines(
                 endpoint="/v4/sports/baseball_mlb/odds",
                 params={
                     "regions": "us",
-                    "markets": ",".join(normalized_markets),
+                    "markets": ",".join(fetch_markets),
                     "odds_format": "american",
                     "snapshot_role": "closing",
                 },
@@ -1115,21 +1133,13 @@ def collect_closing_lines(
         if write:
             store.insert_odds_snapshots(records)
 
-    snapshots = records if fetch else store.fetch_odds_snapshots_for_date(target_date)
+    snapshots = records if fetch_performed else (
+        store.fetch_odds_snapshots_for_date(target_date) if not fetch else []
+    )
     if selected_game_pks:
         snapshots = [
             row for row in snapshots if _snapshot_matches_games(row, cohort_games)
         ]
-    paper_bets = [
-        bet
-        for bet in store.fetch_paper_bets(target_date)
-        if not selected_game_pks or int(bet["mlb_game_pk"]) in selected_game_pks
-    ]
-    actual_bets = [
-        bet
-        for bet in store.fetch_actual_bets(target_date)
-        if not selected_game_pks or int(bet["mlb_game_pk"]) in selected_game_pks
-    ]
     paper_updates = _closing_updates_for_bets(paper_bets, snapshots)
     actual_updates = _closing_updates_for_bets(actual_bets, snapshots)
     paper_updated = store.update_paper_bet_closing_lines(paper_updates) if write else 0
@@ -1138,7 +1148,10 @@ def collect_closing_lines(
         "date": target_date.isoformat(),
         "write": write,
         "fetch": fetch,
+        "fetch_performed": fetch_performed,
         "markets": normalized_markets,
+        "fetch_markets": fetch_markets,
+        "pending_bets": len(pending_bets),
         "game_pks": sorted(selected_game_pks),
         "raw_payload_id": raw_payload_id,
         "snapshots": len(snapshots),
@@ -1554,6 +1567,26 @@ def run_daily(
         result["odds"] = {
             "events": len(odds_events) if odds_events is not None else 0,
             "usage": odds_usage,
+            "source": "live_primary",
+            "network_request_made": True,
+        }
+    else:
+        cached_odds = store.fetch_latest_raw_payload(
+            provider="the_odds_api",
+            endpoint="/v4/sports/baseball_mlb/odds",
+            fetched_after=datetime.combine(card_day, time.min, tzinfo=timezone.utc),
+        )
+        cached_payload = cached_odds.get("payload") if cached_odds else {}
+        cached_events = cached_payload.get("events") if isinstance(cached_payload, dict) else None
+        odds_events = cached_events if isinstance(cached_events, list) else None
+        result["odds"] = {
+            "events": len(odds_events) if odds_events is not None else 0,
+            "usage": cached_payload.get("usage") if isinstance(cached_payload, dict) else None,
+            "source": "cached_primary" if cached_odds else "unavailable",
+            "fetched_at": (
+                cached_odds["fetched_at"].isoformat() if cached_odds else None
+            ),
+            "network_request_made": False,
         }
 
     model_run_id, model_artifact = resolve_trained_model(store, enabled=use_trained_model)
@@ -1847,13 +1880,15 @@ class _CliSchedulerOperations:
         notify: bool,
         notification_key: str | None = None,
     ) -> dict[str, Any]:
+        settings = load_settings()
+        use_primary_odds = stage in settings.the_odds_api_scheduled_stages
         run_daily(
             card_date=card_date.isoformat(),
             ingest_start_date=None,
             ingest_end_date=None,
             send_telegram=notify,
             sync_supabase=None,
-            use_odds=True,
+            use_odds=use_primary_odds,
             use_trained_model=True,
             use_polymarket=True,
             refresh_context=True,
@@ -1865,6 +1900,7 @@ class _CliSchedulerOperations:
             "card_date": card_date.isoformat(),
             "notify": notify,
             "notification_key": notification_key,
+            "primary_odds_requested": use_primary_odds,
         }
 
     def collect_closing_lines(
@@ -1988,6 +2024,22 @@ def _normalize_odds_markets(values: list[str]) -> list[str]:
                 raise typer.BadParameter("markets supports h2h,totals,spreads")
             normalized.append(market)
     return normalized or ["h2h", "spreads", "totals"]
+
+
+def _odds_markets_for_bets(bets: list[dict[str, Any]]) -> set[str]:
+    mapping = {
+        "side": "h2h",
+        "moneyline": "h2h",
+        "runline": "spreads",
+        "spread": "spreads",
+        "total": "totals",
+        "totals": "totals",
+    }
+    return {
+        mapping[market_type]
+        for bet in bets
+        if (market_type := str(bet.get("market_type") or "").lower()) in mapping
+    }
 
 
 def _active_ev_policy(store: PostgresStore):

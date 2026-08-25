@@ -40,7 +40,39 @@ class PostgresStore:
                 """,
                 (provider, endpoint, _json(params), _json(payload)),
             ).fetchone()
-            return int(row[0])
+        return int(row[0])
+
+    def fetch_latest_raw_payload(
+        self,
+        *,
+        provider: str,
+        endpoint: str,
+        fetched_after: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        clauses = ["provider = %s", "endpoint = %s"]
+        params: list[Any] = [provider, endpoint]
+        if fetched_after is not None:
+            clauses.append("fetched_at >= %s")
+            params.append(fetched_after)
+        with self._connect() as conn:
+            row = conn.execute(
+                f"""
+                SELECT id, params, payload, fetched_at
+                FROM raw_provider_payloads
+                WHERE {' AND '.join(clauses)}
+                ORDER BY fetched_at DESC
+                LIMIT 1
+                """,  # noqa: S608 - clauses are fixed literals
+                params,
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "id": int(row[0]),
+            "params": row[1] or {},
+            "payload": row[2] or {},
+            "fetched_at": row[3],
+        }
 
     def upsert_games(self, games: Iterable[dict[str, Any]]) -> int:
         count = 0

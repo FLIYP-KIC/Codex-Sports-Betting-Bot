@@ -1,6 +1,7 @@
 # Codex Sports Betting Bot
 
-MLB-first sports betting research and bet-selection scaffold.
+Multi-sport sports betting research and bet-selection platform, with an operating
+MLB path and an NFL zero-stake research foundation.
 
 This repository is designed to separate the parts that should stay deterministic
 (data ingestion, feature generation, model calibration, EV math, bankroll limits,
@@ -9,12 +10,14 @@ model-backed edge exists).
 
 ## Current Scope
 
-- Sport: MLB
-- Implemented decision markets: full-game moneyline and totals; standard full-game
-  `+/-1.5` run lines remain forced zero-stake shadow/watchlist entries.
-- Disabled/not built: first-three, first-five, alternate run lines, props, team totals,
-  NRFI/YRFI, and SGPs.
-- Role: bet selection and research automation, not automatic wager placement
+- MLB: full-game moneyline and totals; standard full-game `+/-1.5` run lines remain
+  forced zero-stake shadow/watchlist entries.
+- NFL: nflverse historical ingestion, leakage-safe team/game features, and a
+  probability-first moneyline/spread/total game distribution model. NFL output is
+  forced zero-stake shadow research until its documented promotion gates pass.
+- NFL player props: canonical storage is ready, but projection, point-in-time
+  availability, and price evaluation are intentionally deferred.
+- Role: selection and simulated tracking only. The repository never places wagers.
 
 ## Key Documents
 
@@ -22,6 +25,7 @@ model-backed edge exists).
 - [Data source catalog](docs/data-source-catalog.md)
 - [Historical data pipeline](docs/historical-data-pipeline.md)
 - [Architecture](docs/architecture.md)
+- [NFL model foundation](docs/nfl-model-foundation.md)
 - [Prediction model v0.3](docs/model-v0.3.md)
 - [Pregame context and weather](docs/pregame-context.md)
 - [Modern odds and Statcast roadmap](docs/odds-statcast-roadmap.md)
@@ -84,6 +88,49 @@ docker ps --filter name=mlb-betting-postgres
 
 The dashboard will persist cards once Postgres is running and migrations have
 created the local tables.
+
+## NFL Research Pipeline
+
+The NFL adapter uses the public
+[nflverse-data releases](https://github.com/nflverse/nflverse-data/releases) for
+schedules and play-by-play. Downloads are checksum-manifested under ignored local
+`data/`; no sportsbook API is contacted by these commands.
+
+```bash
+nfl-bot sources
+nfl-bot fetch-nflverse schedules --output-dir data/nflverse
+
+for season in {2016..2025}; do
+  nfl-bot fetch-nflverse pbp --season "$season" --output-dir data/nflverse
+done
+
+nfl-bot materialize-nflverse \
+  --schedules-file data/nflverse/schedules/games.parquet \
+  --pbp-file data/nflverse/pbp/2016/play_by_play_2016.parquet \
+  --pbp-file data/nflverse/pbp/2017/play_by_play_2017.parquet \
+  --pbp-file data/nflverse/pbp/2018/play_by_play_2018.parquet \
+  --pbp-file data/nflverse/pbp/2019/play_by_play_2019.parquet \
+  --pbp-file data/nflverse/pbp/2020/play_by_play_2020.parquet \
+  --pbp-file data/nflverse/pbp/2021/play_by_play_2021.parquet \
+  --pbp-file data/nflverse/pbp/2022/play_by_play_2022.parquet \
+  --pbp-file data/nflverse/pbp/2023/play_by_play_2023.parquet \
+  --pbp-file data/nflverse/pbp/2024/play_by_play_2024.parquet \
+  --pbp-file data/nflverse/pbp/2025/play_by_play_2025.parquet \
+  --duckdb-path data/nfl/nfl_betting.duckdb
+
+nfl-bot build-feature-mart \
+  --duckdb-path data/nfl/nfl_betting.duckdb \
+  --start-season 2016 \
+  --end-season 2025
+
+nfl-bot train-game-model \
+  --duckdb-path data/nfl/nfl_betting.duckdb \
+  --output-dir data/artifacts/models
+```
+
+See [the NFL foundation document](docs/nfl-model-foundation.md) for the cutoff
+rules, market semantics, evaluation design, current evidence, and phased route to
+player props and prospective paper tracking.
 
 Connect an existing, secured Firecrawl instance only after it is version-pinned,
 authenticated, and published on loopback or an internal network. Set

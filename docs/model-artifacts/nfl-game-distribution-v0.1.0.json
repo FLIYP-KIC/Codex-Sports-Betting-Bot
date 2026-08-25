@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "artifact_id": "nfl-game-distribution-ensemble/20260825T014528Z",
+  "audit_date": "2026-08-25",
+  "source_provenance": {
+    "exact_generation_commit": null,
+    "generated_from_uncommitted_worktree": true,
+    "base_commit": "1da0e62bc4932647012e146d45ce2bb230d6b2e2"
+  },
+  "model_name": "nfl-game-distribution-ensemble",
+  "model_version": "0.1.0",
+  "target": "joint_full_game_home_margin_and_total_distribution",
+  "recommendation_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "data_source": "nflverse/nflverse-data release Parquet assets",
+  "data_window": {
+    "start_season": 2016,
+    "end_season": 2025,
+    "rows_in_feature_mart": 2639
+  },
+  "split": {
+    "train_end_season": 2023,
+    "train_games": 2095,
+    "calibration_season": 2024,
+    "calibration_games": 272,
+    "holdout_season": 2025,
+    "holdout_games": 272
+  },
+  "feature_version": "nfl-game-pregame-v0.1.0",
+  "input_provenance": {
+    "canonical_training_frame_sha256": "c4a5cb6f7f7c5542325d85b233f26c92535e57fbba807015c1bbf147d6dfcc58"
+  },
+  "simulation_samples": 3000,
+  "holdout_metrics": {
+    "margin_mae": 9.874832107843137,
+    "margin_rmse": 12.579977779105738,
+    "total_mae": 10.678182598039214,
+    "total_rmse": 13.4066764145662,
+    "moneyline_multiclass_brier": 0.4309262099673203,
+    "moneyline_log_loss": 0.6562461712290839,
+    "moneyline_home_ece": 0.09355759803921573,
+    "spread_multiclass_brier": 0.5140042050653595,
+    "total_line_multiclass_brier": 0.5313753366013072
+  },
+  "promotion": {
+    "eligible": false,
+    "blockers": [
+      "no timestamp-matched historical price evaluation",
+      "no prospective 2026 calibration or closing-line-value evidence",
+      "QB, injury, inactive, depth-chart, and live weather features are not connected"
+    ]
+  },
+  "files": {
+    "model.joblib": {
+      "bytes": 1056947,
+      "sha256": "375373abaf1112272dd086f391857820a4c3dbe6be6993dfe8395b269f922d74",
+      "committed": false,
+      "trusted_local_artifact_only": true
+    }
+  },
+  "reproduction_command": "nfl-bot train-game-model --duckdb-path data/nfl/nfl_betting.duckdb --output-dir data/artifacts/models --simulation-samples 3000",
+  "generated_at_utc": "2026-08-25T01:45:28Z"
+}

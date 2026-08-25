@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "codex-sports-betting-bot"
 version = "0.2.0"
-description = "MLB-first sports betting research and bet-selection scaffold"
+description = "Multi-sport betting research and simulated-tracking platform"
 requires-python = ">=3.11"
 dependencies = [
   "duckdb>=1.0",
@@ -26,6 +26,7 @@ dependencies = [
 
 [project.scripts]
 mlb-bot = "mlb_betting_bot.cli:app"
+nfl-bot = "nfl_betting_bot.cli:app"
 
 [project.optional-dependencies]
 dev = [

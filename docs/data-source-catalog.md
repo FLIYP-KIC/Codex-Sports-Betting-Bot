@@ -1,7 +1,20 @@
-# MLB Data Source Catalog
+# Sports Data Source Catalog
 
-Sources checked June 4, 2026. Use licensing and provider terms before production
-use, especially for scraped or redistributable data.
+MLB sources checked June 4, 2026; NFL sources checked August 25, 2026. Use licensing
+and provider terms before production use, especially for scraped or redistributable
+data.
+
+## Free or Open NFL Data
+
+| Source | Auth | Primary Use | Notes |
+| --- | --- | --- | --- |
+| [nflverse-data](https://github.com/nflverse/nflverse-data/releases) | None | Historical schedules, results, lines, play-by-play, weekly player stats, rosters, player IDs | Primary NFL research source. Release asset URLs, download manifests, schema validation, and 2016-2025 materialization are implemented. |
+
+The current NFL model uses schedules and play-by-play. Historical lines in the
+schedule release are diagnostic labels, not timestamp-matched decision prices.
+NFLverse player, roster, and ID releases are registered for the player-prop phase,
+but live injury, inactive, depth-chart, weather, and sportsbook snapshots still need
+separate point-in-time sources.
 
 ## Free or Open Baseball Data
 

@@ -73,8 +73,12 @@ from mlb_betting_bot.modern_odds import (
     materialize_modern_odds_records,
     run_historical_backfill,
 )
-from mlb_betting_bot.odds import TheOddsAPIClient
-from mlb_betting_bot.odds_quota import fetch_mlb_odds_with_quota, quota_policy_from_settings
+from mlb_betting_bot.odds import TheOddsAPIClient, TheOddsAPIRequestError
+from mlb_betting_bot.odds_quota import (
+    OddsQuotaBlocked,
+    fetch_mlb_odds_with_quota,
+    quota_policy_from_settings,
+)
 from mlb_betting_bot.orchestration import (
     SchedulerConfig,
     run_scheduler_cycle as execute_scheduler_cycle,
@@ -91,6 +95,7 @@ from mlb_betting_bot.provider_intake import (
     apply_provider_diagnostics_to_card,
     capability_probe,
     collect_provider_intake,
+    sharpapi_quotes_to_odds_events,
 )
 from mlb_betting_bot.runline import build_runline_backtest_diagnostics
 from mlb_betting_bot.runline_model import (
@@ -1556,21 +1561,47 @@ def run_daily(
     result["supplemental_context"] = supplemental_context
 
     odds_events: list[dict] | None = None
+    pricing_provider = "unavailable"
+    primary_error: str | None = None
     if use_odds:
-        odds_events, odds_usage = _fetch_current_odds(
-            settings,
-            store,
-            card_date=card_day,
-            snapshot_role=provider_stage,
-            fetched_at=timestamp,
+        try:
+            odds_events, odds_usage = _fetch_current_odds(
+                settings,
+                store,
+                card_date=card_day,
+                snapshot_role=provider_stage,
+                fetched_at=timestamp,
+            )
+            pricing_provider = "the_odds_api"
+            result["odds"] = {
+                "events": len(odds_events) if odds_events is not None else 0,
+                "usage": odds_usage,
+                "source": "live_primary",
+                "network_request_made": True,
+                "primary_network_request_made": True,
+            }
+        except (OddsQuotaBlocked, TheOddsAPIRequestError) as exc:
+            primary_error = f"{type(exc).__name__}: {exc}"
+
+    if not odds_events:
+        auxiliary_events = sharpapi_quotes_to_odds_events(
+            list(provider_intake.get("auxiliary_odds") or [])
         )
-        result["odds"] = {
-            "events": len(odds_events) if odds_events is not None else 0,
-            "usage": odds_usage,
-            "source": "live_primary",
-            "network_request_made": True,
-        }
-    else:
+        if auxiliary_events:
+            odds_events = auxiliary_events
+            pricing_provider = "sharpapi"
+            result["odds"] = {
+                "events": len(auxiliary_events),
+                "usage": (provider_intake.get("providers") or {}).get("sharpapi", {}).get(
+                    "provider_usage"
+                ),
+                "source": "sharpapi_shadow",
+                "primary_error": primary_error,
+                "network_request_made": True,
+                "primary_network_request_made": False,
+            }
+
+    if not odds_events:
         cached_odds = store.fetch_latest_raw_payload(
             provider="the_odds_api",
             endpoint="/v4/sports/baseball_mlb/odds",
@@ -1579,6 +1610,7 @@ def run_daily(
         cached_payload = cached_odds.get("payload") if cached_odds else {}
         cached_events = cached_payload.get("events") if isinstance(cached_payload, dict) else None
         odds_events = cached_events if isinstance(cached_events, list) else None
+        pricing_provider = "the_odds_api_cached" if cached_odds else "unavailable"
         result["odds"] = {
             "events": len(odds_events) if odds_events is not None else 0,
             "usage": cached_payload.get("usage") if isinstance(cached_payload, dict) else None,
@@ -1586,8 +1618,12 @@ def run_daily(
             "fetched_at": (
                 cached_odds["fetched_at"].isoformat() if cached_odds else None
             ),
+            "primary_error": primary_error,
             "network_request_made": False,
+            "primary_network_request_made": False,
         }
+
+    provider_intake["pricing_provider"] = pricing_provider
 
     model_run_id, model_artifact = resolve_trained_model(store, enabled=use_trained_model)
     runline_model_run_id, runline_model_artifact = resolve_runline_model(
@@ -1630,6 +1666,11 @@ def run_daily(
         provider_intake,
         shadow_mode=settings.supplemental_provider_shadow_mode,
     )
+    if pricing_provider not in {"the_odds_api"}:
+        card = force_non_actionable_for_operational_failure(
+            card,
+            reason=f"unpromoted_pricing_provider:{pricing_provider}",
+        )
     if refresh_failed:
         card = force_non_actionable_for_operational_failure(
             card,

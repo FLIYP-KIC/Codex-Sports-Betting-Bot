@@ -20,14 +20,19 @@ from mlb_betting_bot.daily import resolve_runline_model, runline_model_echo
 from mlb_betting_bot.ingestion import ingest_mlb_schedule
 from mlb_betting_bot.mart_model import MART_TARGET
 from mlb_betting_bot.market_snapshots import build_odds_snapshot_records, summarize_odds_snapshots
-from mlb_betting_bot.odds import TheOddsAPIClient
-from mlb_betting_bot.odds_quota import fetch_mlb_odds_with_quota, quota_policy_from_settings
+from mlb_betting_bot.odds import TheOddsAPIClient, TheOddsAPIRequestError
+from mlb_betting_bot.odds_quota import (
+    OddsQuotaBlocked,
+    fetch_mlb_odds_with_quota,
+    quota_policy_from_settings,
+)
 from mlb_betting_bot.paper import attach_paper_tracking
 from mlb_betting_bot.polymarket import attach_polymarket_references_to_card, ingest_polymarket_mlb
 from mlb_betting_bot.pregame_context import refresh_pregame_context
 from mlb_betting_bot.provider_intake import (
     apply_provider_diagnostics_to_card,
     collect_provider_intake,
+    sharpapi_quotes_to_odds_events,
 )
 from mlb_betting_bot.scoring import score_daily_card_with_odds
 from mlb_betting_bot.security import (
@@ -172,44 +177,60 @@ async def score_daily(request: Request) -> dict[str, Any]:
     provider_intake["supplemental_context"] = supplemental_context
     odds_events = None
     odds_usage = None
+    pricing_provider = "unavailable"
+    primary_error = None
     snapshot_role = str(payload.get("stage") or "morning")
     if payload.get("use_odds", True) and settings.the_odds_api_key:
-        odds_response = fetch_mlb_odds_with_quota(
-            client=TheOddsAPIClient(settings.the_odds_api_key),
-            store=store,
-            policy=quota_policy_from_settings(settings),
-            category=snapshot_role,
-            markets=("h2h", "spreads", "totals"),
-            requested_at=timestamp,
-        )
-        odds_events = odds_response.events
-        odds_usage = odds_response.usage
-        raw_payload_id = store.save_raw_payload(
-            provider="the_odds_api",
-            endpoint="/v4/sports/baseball_mlb/odds",
-            params={
-                "regions": "us",
-                "markets": "h2h,spreads,totals",
-                "odds_format": "american",
-                "snapshot_role": snapshot_role,
-            },
-            payload={"events": odds_events, "usage": odds_usage},
-        )
-        records = build_odds_snapshot_records(
-            odds_events,
-            provider="the_odds_api",
-            raw_payload_id=raw_payload_id,
-            canonical_games=canonical_games,
-            snapshot_role=snapshot_role,
-            fetched_at=timestamp,
-        )
-        store.insert_odds_snapshots(records)
-        store.insert_source_health_run(
-            source="the_odds_api",
-            category="odds",
-            status="success",
-            metrics={"summary": summarize_odds_snapshots(records), "usage": odds_usage},
-        )
+        try:
+            odds_response = fetch_mlb_odds_with_quota(
+                client=TheOddsAPIClient(settings.the_odds_api_key),
+                store=store,
+                policy=quota_policy_from_settings(settings),
+                category=snapshot_role,
+                markets=("h2h", "spreads", "totals"),
+                requested_at=timestamp,
+            )
+            odds_events = odds_response.events
+            odds_usage = odds_response.usage
+            pricing_provider = "the_odds_api"
+            raw_payload_id = store.save_raw_payload(
+                provider="the_odds_api",
+                endpoint="/v4/sports/baseball_mlb/odds",
+                params={
+                    "regions": "us",
+                    "markets": "h2h,spreads,totals",
+                    "odds_format": "american",
+                    "snapshot_role": snapshot_role,
+                },
+                payload={"events": odds_events, "usage": odds_usage},
+            )
+            records = build_odds_snapshot_records(
+                odds_events,
+                provider="the_odds_api",
+                raw_payload_id=raw_payload_id,
+                canonical_games=canonical_games,
+                snapshot_role=snapshot_role,
+                fetched_at=timestamp,
+            )
+            store.insert_odds_snapshots(records)
+            store.insert_source_health_run(
+                source="the_odds_api",
+                category="odds",
+                status="success",
+                metrics={
+                    "summary": summarize_odds_snapshots(records),
+                    "usage": odds_usage,
+                },
+            )
+        except (OddsQuotaBlocked, TheOddsAPIRequestError) as exc:
+            primary_error = f"{type(exc).__name__}: {exc}"
+    if not odds_events:
+        odds_events = sharpapi_quotes_to_odds_events(
+            list(provider_intake.get("auxiliary_odds") or [])
+        ) or None
+        if odds_events:
+            pricing_provider = "sharpapi"
+    provider_intake["pricing_provider"] = pricing_provider
     model_run_id, model_artifact = _resolve_trained_model(store)
     runline_model_run_id, runline_model_artifact = resolve_runline_model(store, enabled=True)
     games = store.fetch_games(None, card_date)
@@ -240,6 +261,11 @@ async def score_daily(request: Request) -> dict[str, Any]:
         provider_intake,
         shadow_mode=settings.supplemental_provider_shadow_mode,
     )
+    if pricing_provider != "the_odds_api":
+        card = force_non_actionable_for_operational_failure(
+            card,
+            reason=f"unpromoted_pricing_provider:{pricing_provider}",
+        )
     if (pregame_refresh or {}).get("status") == "failed":
         card = force_non_actionable_for_operational_failure(
             card,
@@ -264,6 +290,8 @@ async def score_daily(request: Request) -> dict[str, Any]:
     result = {
         "card": card,
         "odds_usage": odds_usage,
+        "pricing_provider": pricing_provider,
+        "primary_error": primary_error,
         "model": _model_echo(model_run_id, model_artifact),
         "runline_model": runline_model_echo(
             runline_model_run_id,

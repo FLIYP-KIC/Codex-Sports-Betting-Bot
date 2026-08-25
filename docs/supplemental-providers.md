@@ -12,7 +12,7 @@ source coverage, reconciliation results, quota use, and errors on each card.
 | The Odds API | Primary sportsbook prices | Supplemental identity |
 | BALLDONTLIE | Daily teams, a bounded player page, and game corroboration | Injuries, lineups, stats, or odds on the free tier |
 | API-Sports | Schedule/status corroboration, standings snapshot, auxiliary odds | Canonical scores or silent primary-odds fallback |
-| SharpAPI | 60-second delayed DraftKings/FanDuel full-game run-line reference | Primary pricing, closing history, or actionable fallback |
+| SharpAPI | 60-second delayed DraftKings/FanDuel full-game main-market shadow pricing | Closing history or actionable fallback before promotion |
 | SportsDataIO trial | Authentication and response-shape contract test | Any real observation, feature, recommendation, or display value |
 | Firecrawl | Primary crawler for allowlisted public context | Authenticated, paywalled, robots-disallowed, or sportsbook pages |
 | Crawl4AI | JavaScript-rendering fallback after Firecrawl failure | Broad discovery or unreviewed domains |
@@ -41,9 +41,12 @@ BALLDONTLIE and SportsDataIO contract checks use the same persistent ledger with
 configurable daily caps (`BALLDONTLIE_DAILY_BUDGET` and
 `SPORTSDATAIO_DAILY_BUDGET`). The capability probe tests only the approved
 free/contract endpoints and charges every attempted request to that ledger.
-SharpAPI is limited to one bounded MLB `run_line` snapshot per workflow stage,
-filters out live, alternate, stale, non-full-game, and non-±1.5 rows, and records
-the provider's delay and per-minute quota headers. Its quotes remain auxiliary.
+SharpAPI requests the bounded `main` market group with cursor pagination capped
+by `SHARPAPI_MAX_PAGES`. It filters out live, alternate, stale, and non-full-game
+rows; run lines must be exactly ±1.5. Moneyline, total, and run-line markets must
+have complete complementary outcomes before they can price a shadow card. Its
+delay and per-minute quota headers are recorded. SharpAPI-priced recommendations
+are forcibly zero-stake watchlist entries until a separate promotion policy passes.
 
 ## Reconciliation and safety
 

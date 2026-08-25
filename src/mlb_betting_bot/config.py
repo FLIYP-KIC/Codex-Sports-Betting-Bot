@@ -83,6 +83,7 @@ class Settings:
     sharpapi_api_url: str = "https://api.sharpapi.io"
     sharpapi_enabled: bool = True
     sharpapi_daily_budget: int = 24
+    sharpapi_max_pages: int = 2
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -156,6 +157,7 @@ class Settings:
             sharpapi_api_url=os.getenv("SHARPAPI_API_URL", "https://api.sharpapi.io"),
             sharpapi_enabled=_bool_env("SHARPAPI_ENABLED", True),
             sharpapi_daily_budget=_int_env("SHARPAPI_DAILY_BUDGET", 24),
+            sharpapi_max_pages=_int_env("SHARPAPI_MAX_PAGES", 2),
         )
 
     def configured_providers(self) -> list[str]:

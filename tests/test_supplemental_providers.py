@@ -19,9 +19,11 @@ from mlb_betting_bot.provider_intake import (
     apply_provider_diagnostics_to_card,
     capability_probe,
     normalize_api_sports_odds,
+    normalize_sharpapi_main_odds,
     normalize_sharpapi_runlines,
     reconcile_game_observations,
     resolve_api_sports_league,
+    sharpapi_quotes_to_odds_events,
 )
 from mlb_betting_bot.storage import provider_request_allowed
 
@@ -57,7 +59,7 @@ def test_sharpapi_probe_reserves_retry_budget_before_network_call() -> None:
         sharpapi_client=SharpAPIClient("secret", retries=1, transport=transport),
     )
 
-    assert claims[0]["requests"] == 2
+    assert claims[0]["requests"] == 4
     assert result["sharpapi"]["status"] == "skipped_quota"
     assert network_called is False
 
@@ -155,6 +157,36 @@ def test_sharpapi_uses_free_runline_filters_and_parses_usage_headers() -> None:
         "reset_epoch": 123,
         "data_delay_seconds": 60,
     }
+
+
+def test_sharpapi_main_market_fetch_uses_bounded_cursor_pagination() -> None:
+    seen_urls = []
+
+    def transport(request, timeout):
+        seen_urls.append(request.full_url)
+        if len(seen_urls) == 1:
+            return ProviderResponse(
+                {
+                    "data": [{"id": "one"}],
+                    "pagination": {"has_more": True, "next_cursor": "cursor-2"},
+                },
+                {"x-data-delay": "60"},
+                200,
+            )
+        return ProviderResponse(
+            {"data": [{"id": "two"}], "pagination": {"has_more": False}},
+            {"x-data-delay": "60"},
+            200,
+        )
+
+    response = SharpAPIClient("secret", transport=transport).fetch_mlb_main_odds(
+        max_pages=2
+    )
+
+    assert [row["id"] for row in SharpAPIClient.rows(response)] == ["one", "two"]
+    assert "market=main" in seen_urls[0]
+    assert "cursor=cursor-2" in seen_urls[1]
+    assert response.payload["pagination"]["pages_fetched"] == 2
 
 
 def test_api_sports_resolves_mlb_league_and_season_from_discovery() -> None:
@@ -274,6 +306,71 @@ def test_sharpapi_normalizes_only_main_full_game_standard_runline() -> None:
     }
     assert all(quote["mlb_game_pk"] == 10 for quote in quotes)
     assert all(quote["provider"] == "sharpapi" for quote in quotes)
+
+
+def test_sharpapi_normalizes_main_moneyline_total_and_builds_complete_events() -> None:
+    timestamp = datetime(2026, 8, 17, 20, tzinfo=timezone.utc)
+    canonical = [_canonical(start_time="2026-08-17T23:05:00Z")]
+    base = {
+        "event_id": "sharp-event",
+        "event_uuid": "canonical-sharp-event",
+        "sportsbook": "draftkings",
+        "home_team": "Home Club",
+        "away_team": "Away Club",
+        "market_segment": "full_game",
+        "is_main_line": True,
+        "is_alternate_line": False,
+        "event_start_time": "2026-08-17T23:05:00Z",
+        "timestamp": "2026-08-17T19:59:00Z",
+        "is_live": False,
+        "is_active": True,
+    }
+    rows = [
+        base | {"market_type": "moneyline", "selection": "Home Club", "odds_american": -120, "line": None},
+        base | {"market_type": "moneyline", "selection": "Away Club", "odds_american": 110, "line": None},
+        base | {"market_type": "total_runs", "selection": "Over", "odds_american": -105, "line": 8.5},
+        base | {"market_type": "total_runs", "selection": "Under", "odds_american": -115, "line": 8.5},
+        base | {"market_type": "run_line", "selection": "Home Club", "odds_american": 145, "line": -1.5},
+        base | {"market_type": "run_line", "selection": "Away Club", "odds_american": -165, "line": 1.5},
+    ]
+
+    quotes = normalize_sharpapi_main_odds(
+        rows,
+        canonical,
+        timestamp,
+        raw_payload_id=9,
+    )
+    events = sharpapi_quotes_to_odds_events(quotes)
+
+    assert {quote["market"] for quote in quotes} == {"h2h", "spreads", "totals"}
+    assert len(events) == 1
+    assert {market["key"] for market in events[0]["bookmakers"][0]["markets"]} == {
+        "h2h",
+        "spreads",
+        "totals",
+    }
+
+
+def test_sharpapi_event_builder_rejects_single_sided_market() -> None:
+    event_rows = [
+        {
+            "provider": "sharpapi",
+            "provider_event_id": "event",
+            "mlb_game_pk": 10,
+            "mapping_status": "matched",
+            "book_key": "draftkings",
+            "book": "DraftKings",
+            "market": "totals",
+            "selection": "Over",
+            "line": 8.5,
+            "odds": -110,
+            "home_team": "Home Club",
+            "away_team": "Away Club",
+            "commence_time": "2026-08-17T23:05:00Z",
+        }
+    ]
+
+    assert sharpapi_quotes_to_odds_events(event_rows) == []
 
 
 def test_sportsdataio_probe_keeps_only_contract_shape() -> None:
@@ -491,6 +588,37 @@ def test_runline_card_receives_exact_sharpapi_auxiliary_reference() -> None:
         "provider": "sharpapi",
         "fetched_at": "2026-08-17T20:00:00Z",
     }
+
+
+def test_unpromoted_sharpapi_pricing_is_forced_to_watchlist() -> None:
+    card = {
+        "recommendations": [
+            {
+                "mlb_game_pk": 10,
+                "selection_status": "tracked",
+                "adjusted_selection_status": "tracked",
+                "stake": 10.0,
+                "stake_units": 0.1,
+                "calibration": {"odds_age_minutes": 1, "max_odds_age_minutes": 15},
+            }
+        ]
+    }
+    intake = {
+        "mode": "shadow",
+        "pricing_provider": "sharpapi",
+        "providers": {"sharpapi": {"status": "success"}},
+        "errors": [],
+        "summary": {"coverage": 1.0, "conflicts": 0, "conflict_game_pks": []},
+        "canonical_refresh": {"games": 1},
+    }
+
+    result = apply_provider_diagnostics_to_card(card, intake, shadow_mode=True)
+    recommendation = result["recommendations"][0]
+
+    assert recommendation["actionable"] is False
+    assert recommendation["adjusted_selection_status"] == "watchlist"
+    assert recommendation["stake_units"] == 0.0
+    assert "unpromoted_auxiliary_pricing" in recommendation["review_flags"]
 
 
 def test_provider_conflict_is_scoped_to_the_affected_game() -> None:

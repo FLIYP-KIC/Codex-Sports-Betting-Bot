@@ -249,8 +249,13 @@ mlb-bot ingest-weather-forecast --date 2026-06-09 --write
 mlb-bot score-daily --card-date 2026-06-09 --refresh-context
 mlb-bot ingest-game-context --date 2026-06-09 --write --schedule-only
 mlb-bot audit-source-health
+mlb-bot odds-credit-status
 mlb-bot backtest-runline
 ```
+
+`odds-credit-status` reads the local Postgres ledger and never contacts an odds
+provider. See the [bet-ready odds operations runbook](docs/bet-ready-odds-operations.md)
+for quota controls, fallback order, promotion gates, and the active GitHub PR stack.
 
 Nightly learning and adaptation workflow:
 
@@ -341,7 +346,8 @@ pnpm typecheck
 
 ## Current V1 Behavior
 
-- Produces moneyline and game-total model leans only.
+- Produces moneyline and game-total model leans plus zero-stake full-game standard
+  run-line shadow projections.
 - Does not place wagers.
 - Uses the latest trained mart model for daily cards when available.
 - Calculates EV for moneyline and totals when The Odds API prices are available.

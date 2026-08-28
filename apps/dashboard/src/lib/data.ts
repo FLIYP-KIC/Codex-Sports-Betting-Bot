@@ -42,6 +42,7 @@ export type DashboardData = {
   };
   evPolicy: EvPolicyRow | null;
   dataHealth: DataHealthRow[];
+  providerQuota: ProviderQuotaRow[];
   actual: {
     summary: ActualSummary;
     today: ActualBetRow[];
@@ -77,6 +78,21 @@ export type DataHealthRow = {
   metrics: Record<string, unknown>;
   error: string | null;
   checked_at: string;
+};
+
+export type ProviderQuotaRow = {
+  provider: string;
+  quotaType: "credits" | "objects";
+  billingPeriod: string;
+  used: number;
+  remaining: number;
+  limit: number;
+  reserve: number;
+  lastCost: number | null;
+  lastStatus: string;
+  circuitState: "open" | "closed" | "not_applicable";
+  circuitReason: string | null;
+  lastRequestedAt: string | null;
 };
 
 export type PerformanceData = {
@@ -419,6 +435,7 @@ export async function getDashboardData(windowKey: WindowKey = "3d"): Promise<Das
       polymarketCoverage,
       evPolicy,
       dataHealth,
+      providerQuota,
       closingLineCoverage,
       runlinePromotion
     ] = await Promise.all([
@@ -524,6 +541,70 @@ export async function getDashboardData(windowKey: WindowKey = "3d"): Promise<Das
         ORDER BY source, category, checked_at DESC
       `),
       db.query(`
+        WITH latest_credit AS (
+          SELECT DISTINCT ON (provider)
+                 provider,
+                 billing_period,
+                 COALESCE(reported_used, 0)::float AS used,
+                 COALESCE(reported_remaining, GREATEST(monthly_limit - COALESCE(reported_used, 0), 0))::float AS remaining,
+                 monthly_limit::float AS quota_limit,
+                 protected_reserve::float AS reserve,
+                 reported_last::float AS last_cost,
+                 status AS last_status,
+                 requested_at AS last_requested_at
+          FROM provider_credit_events
+          WHERE billing_period = date_trunc('month', now())::date
+          ORDER BY provider, requested_at DESC
+        ),
+        credit_rows AS (
+          SELECT lc.provider,
+                 'credits'::text AS quota_type,
+                 lc.billing_period,
+                 lc.used,
+                 lc.remaining,
+                 lc.quota_limit,
+                 lc.reserve,
+                 lc.last_cost,
+                 lc.last_status,
+                 COALESCE(pc.state, 'closed') AS circuit_state,
+                 pc.reason_code AS circuit_reason,
+                 lc.last_requested_at
+          FROM latest_credit lc
+          LEFT JOIN provider_credit_circuits pc
+            ON pc.provider = lc.provider
+           AND pc.billing_period = lc.billing_period
+        ),
+        object_rows AS (
+          SELECT provider,
+                 'objects'::text AS quota_type,
+                 billing_period,
+                 COALESCE(sum(CASE
+                   WHEN status = 'success' THEN COALESCE(actual_objects, expected_objects)
+                   WHEN status = 'planned' THEN expected_objects
+                   ELSE 0
+                 END), 0)::float AS used,
+                 GREATEST(max(monthly_object_limit) - COALESCE(sum(CASE
+                   WHEN status = 'success' THEN COALESCE(actual_objects, expected_objects)
+                   WHEN status = 'planned' THEN expected_objects
+                   ELSE 0
+                 END), 0), 0)::float AS remaining,
+                 max(monthly_object_limit)::float AS quota_limit,
+                 0::float AS reserve,
+                 (array_agg(COALESCE(actual_objects, expected_objects)::float ORDER BY requested_at DESC))[1] AS last_cost,
+                 (array_agg(status ORDER BY requested_at DESC))[1] AS last_status,
+                 'not_applicable'::text AS circuit_state,
+                 NULL::text AS circuit_reason,
+                 max(requested_at) AS last_requested_at
+          FROM provider_object_usage
+          WHERE billing_period = date_trunc('month', now())::date
+          GROUP BY provider, billing_period
+        )
+        SELECT * FROM credit_rows
+        UNION ALL
+        SELECT * FROM object_rows
+        ORDER BY provider
+      `),
+      db.query(`
         SELECT
           (SELECT count(*)::int FROM paper_bets) AS paper_total,
           (SELECT count(*)::int
@@ -569,6 +650,7 @@ export async function getDashboardData(windowKey: WindowKey = "3d"): Promise<Das
       },
       evPolicy: evPolicy.rows[0] ? toEvPolicyRow(evPolicy.rows[0]) : null,
       dataHealth: dataHealth.rows.map(toDataHealthRow),
+      providerQuota: providerQuota.rows.map(toProviderQuotaRow),
       actual: {
         summary: buildActualSummary(actualSummary.rows[0] ?? {}),
         today: todayActualBets.rows.map(toActualBetRow),
@@ -1303,6 +1385,7 @@ function emptyData(
     },
     evPolicy: null,
     dataHealth: [],
+    providerQuota: [],
     actual: {
       summary: emptyActualSummary(),
       today: [],
@@ -2156,6 +2239,27 @@ function toDataHealthRow(row: Record<string, unknown>): DataHealthRow {
     metrics: isRecord(row.metrics) ? row.metrics : {},
     error: nullableString(row.error),
     checked_at: dateString(row.checked_at)
+  };
+}
+
+function toProviderQuotaRow(row: Record<string, unknown>): ProviderQuotaRow {
+  const quotaType = row.quota_type === "objects" ? "objects" : "credits";
+  const circuitState = row.circuit_state === "open" || row.circuit_state === "closed"
+    ? row.circuit_state
+    : "not_applicable";
+  return {
+    provider: String(row.provider ?? ""),
+    quotaType,
+    billingPeriod: dateString(row.billing_period),
+    used: numberOrZero(row.used),
+    remaining: numberOrZero(row.remaining),
+    limit: numberOrZero(row.quota_limit),
+    reserve: numberOrZero(row.reserve),
+    lastCost: nullableNumber(row.last_cost),
+    lastStatus: String(row.last_status ?? "unknown"),
+    circuitState,
+    circuitReason: nullableString(row.circuit_reason),
+    lastRequestedAt: nullableDateString(row.last_requested_at)
   };
 }
 

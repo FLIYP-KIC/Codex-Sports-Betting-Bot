@@ -1,0 +1,182 @@
+# NFL model foundation
+
+## Decision and operating mode
+
+This slice establishes the reusable multi-sport core and the first NFL research
+model. It does not promote NFL recommendations or enable staking. Every NFL output
+is `zero_stake_shadow` with `stake_units = 0` until timestamp-aligned market prices,
+point-in-time availability data, subgroup calibration, CLV, and prospective 2026
+evidence pass an explicit model-policy review.
+
+The implementation follows the platform research principles of probability-first
+output, sport-specialized features, hybrid models, coherent simulation, chronological
+evaluation, calibration-aware review, and model promotion independent of headline
+ROI.
+
+## Data source and provenance
+
+Historical schedules and play-by-play come from public
+[nflverse-data releases](https://github.com/nflverse/nflverse-data/releases):
+
+- schedules: `schedules/games.parquet`;
+- play-by-play: `pbp/play_by_play_{season}.parquet`;
+- registered future adapters: weekly player stats, seasonal rosters, and player IDs.
+
+The downloader accepts only HTTPS GitHub asset URLs from an explicit dataset
+registry. It streams to an atomic temporary file, enforces a 750 MB limit, records
+SHA-256, source URL, byte count, season, and UTC fetch time in a local manifest, and
+writes an attribution note. Raw data, DuckDB files, predictions, and serialized
+models live below ignored `data/` paths and are never committed.
+
+`nflverse` is a historical/statistical source, not a sportsbook price or reliable
+real-time inactive feed. Current-week odds, injuries, practice participation,
+official inactives, depth-chart changes, projected usage, and weather forecasts must
+be captured separately with their actual publication and observation timestamps.
+
+## Data flow
+
+```mermaid
+flowchart LR
+    A["nflverse Parquet releases"] --> B["checksum-manifested local files"]
+    B --> C["DuckDB raw_nflverse tables"]
+    C --> D["stg_nfl_games"]
+    C --> E["strict-prior rolling team state"]
+    D --> F["mart_nfl_game_backtest"]
+    E --> F
+    F --> G["Elo + ridge + histogram GBM"]
+    G --> H["empirical joint residual simulation"]
+    H --> I["moneyline probabilities"]
+    H --> J["spread win/push/loss probabilities"]
+    H --> K["total over/push/under probabilities"]
+```
+
+## Canonical platform contracts
+
+Migration `015_sports_platform_foundation.sql` adds sport-aware canonical storage
+without replacing the operating MLB schema:
+
+- events and participants, keyed by sport;
+- provider identity mappings with validity windows;
+- timestamped availability and depth-chart snapshots;
+- open/intermediate/close market quotes with explicit line and price;
+- immutable feature snapshots with `as_of` and source-cutoff timestamps;
+- distribution-oriented predictions with model, feature, cutoff, and artifact
+  provenance.
+
+The shared Python core defines `Sport`, `MarketKind`, `SnapshotRole`, `EventRef`,
+`MarketQuote`, and `SportAdapter`. MLB's existing odds math now imports from the
+shared pricing implementation through a backward-compatible module, so existing
+callers do not change.
+
+## Pregame feature contract
+
+Feature version: `nfl-game-pregame-v0.1.0`.
+
+The backtest mart contains completed regular-season games only. For a target game,
+team state is computed only from games with `game_date` strictly before the target
+date. Same-day and future games never contribute. Exponentially weighted features
+use a span of eight prior games, and each raw team-game observation is shifted before
+the rolling calculation.
+
+Feature families include:
+
+- dynamic Elo with offseason regression and explicit home advantage;
+- rest differential, neutral site, roof, and surface;
+- prior offense and defense EPA and success rate;
+- prior pass/rush EPA, explosive-play, turnover, and sack rates;
+- neutral-situation pass rate, play/drive volume, and points for/against.
+
+Final injury status, official inactives, realized game weather, closing outcomes,
+same-game statistics, and finalized starting-QB fields are not features. Games with
+no prior team history are marked by `prior_games = 0` and use documented neutral
+priors; no missing value is filled from a later game.
+
+## Model and markets
+
+The v0.1 game model predicts home margin and game total with two components per
+target:
+
+1. ridge regression supplies a stable small-sample linear baseline;
+2. histogram gradient boosting supplies nonlinear tabular interactions.
+
+Component weights are selected on the calibration season from a fixed candidate
+grid. The later holdout is touched once. Calibration residual pairs retain empirical
+margin/total correlation and are sampled to create a joint home/away score
+distribution. The same simulated draws produce:
+
+- `ML`: home, tie, and away probability;
+- `SP`: home cover, push, and away cover probability at the supplied line;
+- `O/U`: over, push, and under probability at the supplied total.
+
+This preserves pushes and NFL ties instead of silently forcing every market into a
+binary result. Price conversion, no-vig normalization, EV, and fractional Kelly are
+available in the shared core, but this model does not select or size bets without a
+timestamp-matched quote dataset.
+
+Player props require a different target layer. The next prop slice should model
+opportunity first (active probability, starter probability, routes/snaps/carries or
+attempts), then efficiency and a count/yardage/reception distribution. Those draws
+must be coupled to the game environment before pricing QB, rush, receiving, and TD
+markets. A thin point estimate is not sufficient.
+
+## Evaluation evidence
+
+The reproducible 2016–2025 smoke run used:
+
+- training: seasons through 2023, 2,095 games;
+- calibration: 2024, 272 games;
+- untouched holdout: 2025, 272 games;
+- joint residual simulation: 3,000 samples per game for the recorded run.
+
+| Metric | 2024 calibration | 2025 holdout |
+|---|---:|---:|
+| Margin MAE | 9.904 | 9.875 |
+| Margin RMSE | 12.960 | 12.580 |
+| Total MAE | 9.803 | 10.678 |
+| Total RMSE | 12.723 | 13.407 |
+| Moneyline multiclass Brier | 0.417 | 0.431 |
+| Moneyline log loss | 0.638 | 0.656 |
+| Moneyline home ECE (10 bins) | 0.070 | 0.094 |
+| Spread multiclass Brier | 0.532 | 0.514 |
+| Total multiclass Brier | 0.523 | 0.531 |
+
+These are predictive diagnostics, not evidence of a betting edge. The schedule's
+closing spread and total are labels for diagnostic scoring only and never model
+features. There is no ROI claim in this slice because using a final line as if it
+were the price observed at the decision cutoff would be an invalid backtest.
+
+The sanitized artifact manifest is stored at
+[`docs/model-artifacts/nfl-game-distribution-v0.1.0.json`](model-artifacts/nfl-game-distribution-v0.1.0.json).
+
+## Reproduction
+
+Run the commands in the README's NFL section. The final training command writes:
+
+- `model.joblib`;
+- `metrics.json`;
+- `holdout_predictions.csv`;
+- `provenance.json` with model and input-table hashes.
+
+Inspect `metrics.promotion` before any downstream use. V0.1 always reports
+`eligible: false`, `stake_units: 0`, and its unresolved blockers.
+
+## Phased route to the complete NFL system
+
+1. Add scheduled nflverse refresh jobs, schema-drift alerts, provider identity
+   mappings, and per-season checksum inventory.
+2. Capture open, 72h, 24h, 90m, 30m, 5m, and close odds snapshots for NFL ML,
+   spreads, totals, and supported props without using live requests in tests.
+3. Add point-in-time QB, practice, injury, inactive, depth-chart, weather, coaching,
+   travel, and offensive-line inputs with cutoff audits.
+4. Run expanding walk-forward folds and benchmark against Elo-only, market no-vig,
+   linear-only, tree-only, and blended challengers. Add calibration bins, ECE,
+   prediction-interval coverage, and team/week/line-range subgroups.
+5. Build opportunity-first player distributions and couple them to the game
+   simulation. Validate every prop family independently.
+6. Start prospective 2026 paper tracking at fixed decision cutoffs; measure
+   availability, calibration, edge decay, CLV, drawdown, and realized ROI.
+7. Propose model/policy promotion in a separate reviewed PR only after sample-size,
+   calibration, provenance, and prospective-evidence gates pass.
+
+No phase adds automatic wager placement. Human-reviewed simulated tracking is the
+repository boundary.

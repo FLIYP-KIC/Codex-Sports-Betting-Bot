@@ -158,6 +158,7 @@ def apply_provider_diagnostics_to_card(
     conflict_game_pks = {int(value) for value in summary.get("conflict_game_pks") or []}
     context_result = intake.get("supplemental_context") or {}
     canonical_refresh = intake.get("canonical_refresh") or {}
+    pricing_provider = str(intake.get("pricing_provider") or "the_odds_api")
     canonical_fresh = (
         canonical_refresh.get("status") != "failed"
         and int(canonical_refresh.get("games") or 0) > 0
@@ -191,6 +192,7 @@ def apply_provider_diagnostics_to_card(
         rec["data_provenance"] = {
             "canonical": "mlb_stats_api",
             "primary_odds": "the_odds_api",
+            "pricing_provider": pricing_provider,
             "canonical_fresh": canonical_fresh,
             "primary_odds_fresh": primary_odds_fresh,
             "supplemental_coverage": summary.get("coverage", 0),
@@ -222,6 +224,14 @@ def apply_provider_diagnostics_to_card(
                 rec["stake"] = 0.0
                 rec["stake_units"] = 0.0
                 rec["tightening_rationale"] = "Supplemental providers disagree with canonical game context."
+        if pricing_provider not in {"the_odds_api"}:
+            rec["review_flags"] = sorted(
+                set([*(rec.get("review_flags") or []), "unpromoted_auxiliary_pricing"])
+            )
+            rec["selection_status"] = "watchlist"
+            rec["adjusted_selection_status"] = "watchlist"
+            rec["stake"] = 0.0
+            rec["stake_units"] = 0.0
         freshness_flags = []
         if not canonical_fresh:
             freshness_flags.append("stale_canonical_data")
@@ -355,15 +365,18 @@ def capability_probe(
             store,
             provider="sharpapi",
             usage_date=probe_date,
-            requests=int(getattr(client, "retries", 0)) + 1,
+            requests=int(getattr(settings, "sharpapi_max_pages", 2))
+            * (int(getattr(client, "retries", 0)) + 1),
             requests_limit=settings.sharpapi_daily_budget,
         )
         if quota is not None and not quota["allowed"]:
             result["sharpapi"] = {"status": "skipped_quota", "quota": quota}
         else:
             endpoints = {
-                "run_line_odds": _probe_endpoint(
-                    client.fetch_mlb_run_lines,
+                "main_market_odds": _probe_endpoint(
+                    lambda: client.fetch_mlb_main_odds(
+                        max_pages=int(getattr(settings, "sharpapi_max_pages", 2))
+                    ),
                     row_parser=lambda payload: (
                         payload.get("data", []) if isinstance(payload, dict) else []
                     ),
@@ -375,7 +388,7 @@ def capability_probe(
                 "permitted_endpoints": _permitted_endpoints(endpoints),
                 "endpoints": endpoints,
                 "quota": quota,
-                "role": "auxiliary_delayed_runline",
+                "role": "auxiliary_delayed_main_markets",
             }
     else:
         result["sharpapi"] = {"status": "missing_key"}
@@ -692,7 +705,8 @@ def _collect_sharpapi(settings, store, client, canonical, timestamp, stage, erro
         provider="sharpapi",
         usage_date=timestamp.astimezone(timezone.utc).date(),
         category=category,
-        requests=int(getattr(client, "retries", 1)) + 1,
+        requests=int(getattr(settings, "sharpapi_max_pages", 2))
+        * (int(getattr(client, "retries", 1)) + 1),
         requests_limit=settings.sharpapi_daily_budget,
         recovery_reserve=0,
         category_limit=settings.sharpapi_daily_budget,
@@ -700,19 +714,21 @@ def _collect_sharpapi(settings, store, client, canonical, timestamp, stage, erro
     if not claim["allowed"]:
         return {"status": "skipped_quota", "quota": claim}, []
     try:
-        response = client.fetch_mlb_run_lines()
+        response = client.fetch_mlb_main_odds(
+            max_pages=int(getattr(settings, "sharpapi_max_pages", 2))
+        )
         raw_id = store.save_raw_payload(
             "sharpapi",
             "/api/v1/odds",
             {
                 "league": "mlb",
-                "market": "run_line",
+                "market": "main",
                 "is_live": False,
                 "free_tier": True,
             },
             response.payload,
         )
-        quotes = normalize_sharpapi_runlines(
+        quotes = normalize_sharpapi_main_odds(
             SharpAPIClient.rows(response),
             canonical,
             timestamp,
@@ -727,11 +743,12 @@ def _collect_sharpapi(settings, store, client, canonical, timestamp, stage, erro
             "provider_usage": usage,
             "data_delay_seconds": usage.get("data_delay_seconds"),
             "books": sorted({quote["book_key"] for quote in quotes}),
-            "role": "auxiliary_delayed_runline",
+            "markets": sorted({quote["market"] for quote in quotes}),
+            "role": "auxiliary_delayed_main_markets",
         }
         store.insert_source_health_run(
             source="sharpapi",
-            category="supplemental_runline_odds",
+            category="supplemental_main_market_odds",
             status="success",
             metrics=metrics,
         )
@@ -741,7 +758,7 @@ def _collect_sharpapi(settings, store, client, canonical, timestamp, stage, erro
         errors.append({"provider": "sharpapi", "error": error})
         store.insert_source_health_run(
             source="sharpapi",
-            category="supplemental_runline_odds",
+            category="supplemental_main_market_odds",
             status="error",
             metrics={"quota": claim},
             error=error,
@@ -896,19 +913,27 @@ def normalize_api_sports_odds(rows, observations, timestamp, raw_payload_id):
     return records
 
 
-def normalize_sharpapi_runlines(
+def normalize_sharpapi_main_odds(
     rows: list[dict[str, Any]],
     canonical_games: list[dict[str, Any]],
     timestamp: datetime,
     *,
     raw_payload_id: int | None,
 ) -> list[dict[str, Any]]:
-    """Normalize only free-tier, pregame, full-game, main ±1.5 run lines."""
+    """Normalize free-tier pregame full-game main moneyline, run line, and total."""
     from mlb_betting_bot.modern_odds import match_event_to_mlb_game
 
     records: list[dict[str, Any]] = []
+    market_map = {
+        "moneyline": "h2h",
+        "run_line": "spreads",
+        "total_runs": "totals",
+        "total": "totals",
+    }
+    canonical_by_pk = {int(game["mlb_game_pk"]): game for game in canonical_games}
     for row in rows:
-        if str(row.get("market_type") or "").lower() != "run_line":
+        market = market_map.get(str(row.get("market_type") or "").lower())
+        if market is None:
             continue
         if str(row.get("market_segment") or "full_game").lower() != "full_game":
             continue
@@ -920,7 +945,13 @@ def normalize_sharpapi_runlines(
             continue
         line = _float(row.get("line"))
         odds = _integer(row.get("odds_american"))
-        if line is None or abs(line) != 1.5 or odds is None or abs(odds) < 100:
+        if odds is None or abs(odds) < 100:
+            continue
+        if market == "spreads" and (line is None or abs(line) != 1.5):
+            continue
+        if market == "totals" and (line is None or line <= 0):
+            continue
+        if market == "h2h" and line is not None:
             continue
         event = {
             "id": row.get("event_uuid") or row.get("event_id"),
@@ -935,13 +966,22 @@ def normalize_sharpapi_runlines(
         provider_event_id = str(row.get("event_uuid") or row.get("event_id") or "")
         book_key = str(row.get("sportsbook") or "").lower()
         selection = str(row.get("selection") or "")
+        normalized_selection = selection.strip().lower()
+        team_selections = {
+            str(row.get("home_team") or "").strip().lower(),
+            str(row.get("away_team") or "").strip().lower(),
+        }
+        if market in {"h2h", "spreads"} and normalized_selection not in team_selections:
+            continue
+        if market == "totals" and normalized_selection not in {"over", "under"}:
+            continue
         fingerprint = _fingerprint(
             "sharpapi",
             provider_event_id,
             book_key,
-            "spreads",
+            market,
             selection,
-            f"{line:g}",
+            f"{line:g}" if line is not None else "",
             str(odds),
             provider_time.isoformat(timespec="minutes"),
         )
@@ -949,7 +989,9 @@ def normalize_sharpapi_runlines(
             {
                 "provider": "sharpapi",
                 "provider_event_id": provider_event_id,
-                "game_date": str(row.get("event_start_time") or "")[:10] or None,
+                "game_date": str(
+                    canonical_by_pk[int(mapping["mlb_game_pk"])].get("game_date") or ""
+                ),
                 "commence_time": row.get("event_start_time"),
                 "home_team": row.get("home_team"),
                 "away_team": row.get("away_team"),
@@ -957,7 +999,7 @@ def normalize_sharpapi_runlines(
                 if isinstance(row.get("sportsbook_ref"), dict)
                 else row.get("sportsbook"),
                 "book_key": book_key,
-                "market": "spreads",
+                "market": market,
                 "selection": selection,
                 "line": line,
                 "odds": odds,
@@ -975,6 +1017,107 @@ def normalize_sharpapi_runlines(
             }
         )
     return records
+
+
+def normalize_sharpapi_runlines(
+    rows: list[dict[str, Any]],
+    canonical_games: list[dict[str, Any]],
+    timestamp: datetime,
+    *,
+    raw_payload_id: int | None,
+) -> list[dict[str, Any]]:
+    """Backward-compatible standard run-line-only view."""
+
+    return [
+        quote
+        for quote in normalize_sharpapi_main_odds(
+            rows,
+            canonical_games,
+            timestamp,
+            raw_payload_id=raw_payload_id,
+        )
+        if quote["market"] == "spreads"
+    ]
+
+
+def sharpapi_quotes_to_odds_events(
+    quotes: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Build pricing-compatible events from complete SharpAPI book/market pairs."""
+
+    grouped: dict[tuple[int, str], list[dict[str, Any]]] = {}
+    for quote in quotes:
+        if quote.get("provider") != "sharpapi" or quote.get("mapping_status") != "matched":
+            continue
+        key = (int(quote["mlb_game_pk"]), str(quote.get("book_key") or ""))
+        grouped.setdefault(key, []).append(quote)
+
+    events: dict[int, dict[str, Any]] = {}
+    for (game_pk, book_key), book_quotes in grouped.items():
+        markets: list[dict[str, Any]] = []
+        for market_key in ("h2h", "spreads", "totals"):
+            rows = [quote for quote in book_quotes if quote.get("market") == market_key]
+            valid = _complete_sharpapi_market(rows, market_key)
+            if not valid:
+                continue
+            markets.append(
+                {
+                    "key": market_key,
+                    "last_update": max(
+                        str(row.get("provider_snapshot_at") or row.get("last_update") or "")
+                        for row in valid
+                    ),
+                    "outcomes": [
+                        {
+                            "name": row["selection"],
+                            "price": row["odds"],
+                            **({"point": row["line"]} if row.get("line") is not None else {}),
+                        }
+                        for row in valid
+                    ],
+                }
+            )
+        if not markets:
+            continue
+        first = book_quotes[0]
+        event = events.setdefault(
+            game_pk,
+            {
+                "id": str(first.get("provider_event_id") or f"sharpapi-{game_pk}"),
+                "mlb_game_pk": game_pk,
+                "commence_time": first.get("commence_time"),
+                "home_team": first.get("home_team"),
+                "away_team": first.get("away_team"),
+                "bookmakers": [],
+            },
+        )
+        event["bookmakers"].append(
+            {
+                "key": book_key,
+                "title": first.get("book") or book_key,
+                "markets": markets,
+            }
+        )
+    return list(events.values())
+
+
+def _complete_sharpapi_market(
+    rows: list[dict[str, Any]],
+    market: str,
+) -> list[dict[str, Any]]:
+    if len(rows) != 2:
+        return []
+    if market == "totals":
+        selections = {str(row.get("selection") or "").lower() for row in rows}
+        lines = {_float(row.get("line")) for row in rows}
+        return rows if selections == {"over", "under"} and len(lines) == 1 else []
+    selections = {str(row.get("selection") or "").lower() for row in rows}
+    if len(selections) != 2:
+        return []
+    if market == "spreads":
+        lines = sorted(_float(row.get("line")) for row in rows)
+        return rows if lines == [-1.5, 1.5] else []
+    return rows
 
 
 def _normalize_balldontlie_game(row, card_date, timestamp, raw_id):

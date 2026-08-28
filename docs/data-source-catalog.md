@@ -56,7 +56,7 @@ Kaggle connection checks passed June 4, 2026:
 | The Odds API | `THE_ODDS_API_KEY` | U.S. sportsbook odds, game markets, some props depending plan | Good first odds provider for MVP. |
 | SportsDataIO | `SPORTSDATAIO_API_KEY` | MLB stats, injuries, projected/confirmed lineups, odds products | More complete but plan-gated. |
 | Odds-API.io | `ODDS_API_IO_KEY` | Alternative odds feed | Validate U.S. book and prop coverage before relying on it. |
-| SharpAPI | `SHARPAPI_KEY` | Alternative MLB odds feed | Evaluate coverage, latency, and settlement data. |
+| SharpAPI | `SHARPAPI_KEY` | Shadow MLB moneyline, run-line, and total pricing | Free books are normalized only as complete main-market pairs; never actionable before promotion. |
 
 ## Historical Odds Archives
 

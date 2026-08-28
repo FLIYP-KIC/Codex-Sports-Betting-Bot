@@ -13,6 +13,7 @@ from mlb_betting_bot.clients.mlb_stats import MLBStatsClient, normalize_schedule
 from mlb_betting_bot.config import Settings
 from mlb_betting_bot.mart_model import MART_TARGET
 from mlb_betting_bot.odds import TheOddsAPIClient
+from mlb_betting_bot.odds_quota import fetch_mlb_odds_with_quota, quota_policy_from_settings
 from mlb_betting_bot.paper import attach_paper_tracking
 from mlb_betting_bot.polymarket import attach_polymarket_references_to_card, ingest_polymarket_mlb
 from mlb_betting_bot.runline_model import RUNLINE_TARGET
@@ -47,9 +48,20 @@ def build_daily_preview(
     odds_events: list[dict[str, Any]] | None = None
     odds_usage: dict[str, int | None] | None = None
     if use_odds and (odds_client or settings.the_odds_api_key):
-        response = (odds_client or TheOddsAPIClient(str(settings.the_odds_api_key))).fetch_mlb_odds_with_usage(
-            markets=("h2h", "spreads", "totals"),
-        )
+        resolved_client = odds_client or TheOddsAPIClient(str(settings.the_odds_api_key))
+        if hasattr(store, "claim_provider_credit_request"):
+            response = fetch_mlb_odds_with_quota(
+                client=resolved_client,
+                store=store,
+                policy=quota_policy_from_settings(settings),
+                category="preview",
+                markets=("h2h", "spreads", "totals"),
+                requested_at=timestamp,
+            )
+        else:
+            response = resolved_client.fetch_mlb_odds_with_usage(
+                markets=("h2h", "spreads", "totals"),
+            )
         odds_events = response.events
         odds_usage = response.usage
 

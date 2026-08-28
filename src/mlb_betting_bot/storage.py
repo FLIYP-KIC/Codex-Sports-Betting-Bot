@@ -784,6 +784,201 @@ class PostgresStore:
                 "recovery_reserve": recovery_reserve,
             }
 
+    def claim_provider_credit_request(
+        self,
+        *,
+        provider: str,
+        consumer_id: str,
+        category: str,
+        endpoint: str,
+        markets: tuple[str, ...],
+        regions: str,
+        bookmakers: tuple[str, ...],
+        expected_credits: int,
+        monthly_limit: int,
+        daily_limit: int,
+        protected_reserve: int,
+        requested_at: datetime,
+    ) -> dict[str, Any]:
+        """Atomically reserve provider credits before any network request."""
+
+        billing_period = requested_at.date().replace(day=1)
+        usage_date = requested_at.date()
+        with self._connect() as conn:
+            conn.execute("LOCK TABLE provider_credit_events IN SHARE ROW EXCLUSIVE MODE")
+            circuit = conn.execute(
+                """
+                SELECT state, reason_code
+                FROM provider_credit_circuits
+                WHERE provider = %s AND billing_period = %s
+                """,
+                (provider, billing_period),
+            ).fetchone()
+            if circuit and circuit[0] == "open":
+                return {
+                    "allowed": False,
+                    "reason": f"circuit_open:{circuit[1] or 'terminal_error'}",
+                }
+
+            latest = conn.execute(
+                """
+                SELECT reported_used, reported_remaining
+                FROM provider_credit_events
+                WHERE provider = %s AND billing_period = %s
+                  AND reported_remaining IS NOT NULL
+                ORDER BY requested_at DESC, finished_at DESC NULLS LAST
+                LIMIT 1
+                """,
+                (provider, billing_period),
+            ).fetchone()
+            daily_reserved = int(
+                conn.execute(
+                    """
+                    SELECT coalesce(sum(expected_credits), 0)
+                    FROM provider_credit_events
+                    WHERE provider = %s AND consumer_id = %s
+                      AND requested_at::date = %s
+                      AND status IN ('planned', 'success')
+                    """,
+                    (provider, consumer_id, usage_date),
+                ).fetchone()[0]
+            )
+            if daily_reserved + expected_credits > daily_limit:
+                return {"allowed": False, "reason": "daily_credit_limit"}
+
+            if latest:
+                reported_used = int(latest[0]) if latest[0] is not None else None
+                reported_remaining = int(latest[1]) if latest[1] is not None else None
+                if reported_used is not None and reported_used + expected_credits > monthly_limit:
+                    return {"allowed": False, "reason": "monthly_credit_limit"}
+                if (
+                    reported_remaining is not None
+                    and reported_remaining - expected_credits < protected_reserve
+                ):
+                    return {"allowed": False, "reason": "protected_reserve"}
+
+            row = conn.execute(
+                """
+                INSERT INTO provider_credit_events (
+                    provider, consumer_id, category, endpoint, markets, regions,
+                    bookmakers, expected_credits, monthly_limit, daily_limit,
+                    protected_reserve, billing_period, status, requested_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'planned', %s)
+                RETURNING id
+                """,
+                (
+                    provider,
+                    consumer_id,
+                    category,
+                    endpoint,
+                    list(markets),
+                    regions,
+                    list(bookmakers),
+                    expected_credits,
+                    monthly_limit,
+                    daily_limit,
+                    protected_reserve,
+                    billing_period,
+                    requested_at,
+                ),
+            ).fetchone()
+        return {
+            "allowed": True,
+            "request_id": str(row[0]),
+            "expected_credits": expected_credits,
+        }
+
+    def finish_provider_credit_request(
+        self,
+        request_id: str,
+        *,
+        status: str,
+        http_status: int | None,
+        error_code: str | None,
+        usage: dict[str, int | None],
+        terminal: bool,
+    ) -> None:
+        if status not in {"success", "error"}:
+            raise ValueError("provider credit request status must be success or error")
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                UPDATE provider_credit_events
+                SET status = %s, http_status = %s, error_code = %s,
+                    reported_last = %s, reported_used = %s,
+                    reported_remaining = %s, finished_at = now()
+                WHERE id = %s
+                RETURNING provider, billing_period
+                """,
+                (
+                    status,
+                    http_status,
+                    error_code,
+                    usage.get("requests_last"),
+                    usage.get("requests_used"),
+                    usage.get("requests_remaining"),
+                    request_id,
+                ),
+            ).fetchone()
+            if row is None:
+                raise ValueError("provider credit request was not found")
+            provider, billing_period = row
+            if terminal:
+                conn.execute(
+                    """
+                    INSERT INTO provider_credit_circuits (
+                        provider, billing_period, state, reason_code, opened_at, updated_at
+                    )
+                    VALUES (%s, %s, 'open', %s, now(), now())
+                    ON CONFLICT (provider, billing_period) DO UPDATE SET
+                        state = 'open', reason_code = EXCLUDED.reason_code,
+                        opened_at = now(), updated_at = now()
+                    """,
+                    (provider, billing_period, error_code or "terminal_http_error"),
+                )
+
+    def fetch_provider_credit_summary(
+        self,
+        *,
+        provider: str,
+        as_of: datetime,
+    ) -> dict[str, Any]:
+        billing_period = as_of.date().replace(day=1)
+        with self._connect() as conn:
+            latest = conn.execute(
+                """
+                SELECT reported_used, reported_remaining, reported_last,
+                       requested_at, error_code, status
+                FROM provider_credit_events
+                WHERE provider = %s AND billing_period = %s
+                ORDER BY requested_at DESC, finished_at DESC NULLS LAST
+                LIMIT 1
+                """,
+                (provider, billing_period),
+            ).fetchone()
+            circuit = conn.execute(
+                """
+                SELECT state, reason_code, opened_at
+                FROM provider_credit_circuits
+                WHERE provider = %s AND billing_period = %s
+                """,
+                (provider, billing_period),
+            ).fetchone()
+        return {
+            "provider": provider,
+            "billing_period": billing_period.isoformat(),
+            "reported_used": latest[0] if latest else None,
+            "reported_remaining": latest[1] if latest else None,
+            "reported_last": latest[2] if latest else None,
+            "last_requested_at": latest[3].isoformat() if latest else None,
+            "last_error_code": latest[4] if latest else None,
+            "last_status": latest[5] if latest else None,
+            "circuit_state": circuit[0] if circuit else "closed",
+            "circuit_reason": circuit[1] if circuit else None,
+            "circuit_opened_at": circuit[2].isoformat() if circuit and circuit[2] else None,
+        }
+
     def fetch_provider_intake_summary(self, game_date: date) -> dict[str, Any]:
         with self._connect() as conn:
             observations = conn.execute(

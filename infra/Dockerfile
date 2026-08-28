@@ -17,19 +17,17 @@ RUN apt-get update \
     && groupadd --gid 1000 mlbbot \
     && useradd --uid 1000 --gid mlbbot --create-home mlbbot
 
-# The Python 3.14 base currently ships vulnerable global build-tool metadata.
-# Runtime dependencies live in the locked /app/.venv, so remove the unused
-# global copies rather than weakening the image vulnerability gate.
-RUN python -m pip uninstall --yes msgpack setuptools
-
 WORKDIR /app
 
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 COPY infra/postgres/migrations ./infra/postgres/migrations
 # Install the exact production graph audited in CI. The project itself is copied
-# into the image rather than editable-mounted at runtime.
+# into the image rather than editable-mounted at runtime. The base image's unused
+# global pip includes a third-party vendor SBOM that reports build-time packages
+# as installed, so remove pip after the locked application environment is complete.
 RUN uv sync --frozen --no-dev --no-editable \
+    && python -m pip uninstall --yes pip \
     && rm -f /bin/uv /bin/uvx \
     && rm -rf /root/.cache/uv
 

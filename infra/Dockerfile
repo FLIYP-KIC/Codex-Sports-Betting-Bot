@@ -17,6 +17,11 @@ RUN apt-get update \
     && groupadd --gid 1000 mlbbot \
     && useradd --uid 1000 --gid mlbbot --create-home mlbbot
 
+# The Python 3.14 base currently ships vulnerable global build-tool metadata.
+# Runtime dependencies live in the locked /app/.venv, so remove the unused
+# global copies rather than weakening the image vulnerability gate.
+RUN python -m pip uninstall --yes msgpack setuptools
+
 WORKDIR /app
 
 COPY pyproject.toml uv.lock README.md ./

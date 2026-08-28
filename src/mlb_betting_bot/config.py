@@ -62,6 +62,12 @@ class Settings:
     the_odds_api_protected_reserve: int = 12
     the_odds_api_consumer_id: str = "mlb-betting-bot"
     the_odds_api_scheduled_stages: tuple[str, ...] = ("morning",)
+    sportsgameodds_api_key: str | None = field(default=None, repr=False)
+    sportsgameodds_api_url: str = "https://api.sportsgameodds.com/v2"
+    sportsgameodds_enabled: bool = True
+    sportsgameodds_monthly_object_budget: int = 2500
+    sportsgameodds_daily_request_budget: int = 3
+    sportsgameodds_max_events: int = 30
     balldontlie_api_key: str | None = field(default=None, repr=False)
     balldontlie_api_url: str = "https://api.balldontlie.io/mlb/v1"
     balldontlie_enabled: bool = True
@@ -114,6 +120,18 @@ class Settings:
             ),
             the_odds_api_scheduled_stages=_csv_env("THE_ODDS_API_SCHEDULED_STAGES")
             or ("morning",),
+            sportsgameodds_api_key=os.getenv("SPORTSGAMEODDS_API_KEY") or None,
+            sportsgameodds_api_url=os.getenv(
+                "SPORTSGAMEODDS_API_URL", "https://api.sportsgameodds.com/v2"
+            ),
+            sportsgameodds_enabled=_bool_env("SPORTSGAMEODDS_ENABLED", True),
+            sportsgameodds_monthly_object_budget=_int_env(
+                "SPORTSGAMEODDS_MONTHLY_OBJECT_BUDGET", 2500
+            ),
+            sportsgameodds_daily_request_budget=_int_env(
+                "SPORTSGAMEODDS_DAILY_REQUEST_BUDGET", 3
+            ),
+            sportsgameodds_max_events=_int_env("SPORTSGAMEODDS_MAX_EVENTS", 30),
             sportsdataio_api_key=os.getenv("SPORTSDATAIO_API_KEY") or None,
             odds_api_io_key=os.getenv("ODDS_API_IO_KEY") or None,
             sharpapi_key=os.getenv("SHARPAPI_KEY") or None,
@@ -174,6 +192,8 @@ class Settings:
             providers.append("Odds-API.io")
         if self.sharpapi_enabled and self.sharpapi_key:
             providers.append("SharpAPI")
+        if self.sportsgameodds_enabled and self.sportsgameodds_api_key:
+            providers.append("SportsGameOdds")
         if self.kaggle_username and self.kaggle_key:
             providers.append("Kaggle")
         if self.visual_crossing_api_key:

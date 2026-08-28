@@ -9,6 +9,7 @@ from typing import Any
 from mlb_betting_bot.clients.api_sports import APISportsClient
 from mlb_betting_bot.clients.balldontlie import BallDontLieClient
 from mlb_betting_bot.clients.sharpapi import SharpAPIClient
+from mlb_betting_bot.clients.sportsgameodds import SportsGameOddsClient
 from mlb_betting_bot.clients.sportsdataio import SportsDataIOTrialClient
 
 
@@ -30,6 +31,7 @@ def collect_provider_intake(
     balldontlie_client: BallDontLieClient | None = None,
     api_sports_client: APISportsClient | None = None,
     sharpapi_client: SharpAPIClient | None = None,
+    sportsgameodds_client: SportsGameOddsClient | None = None,
     sportsdataio_client: SportsDataIOTrialClient | None = None,
     as_of: datetime | None = None,
 ) -> dict[str, Any]:
@@ -107,6 +109,32 @@ def collect_provider_intake(
         result["auxiliary_odds"].extend(quotes)
     else:
         result["providers"]["sharpapi"] = {"status": "skipped_missing_config"}
+
+    if getattr(settings, "sportsgameodds_enabled", True) and getattr(
+        settings, "sportsgameodds_api_key", None
+    ):
+        client = sportsgameodds_client or SportsGameOddsClient(
+            settings.sportsgameodds_api_key,
+            getattr(
+                settings,
+                "sportsgameodds_api_url",
+                "https://api.sportsgameodds.com/v2",
+            ),
+        )
+        provider_result, quotes = _collect_sportsgameodds(
+            settings,
+            store,
+            client,
+            card_date,
+            canonical_games,
+            timestamp,
+            stage,
+            result["errors"],
+        )
+        result["providers"]["sportsgameodds"] = provider_result
+        result["auxiliary_odds"].extend(quotes)
+    else:
+        result["providers"]["sportsgameodds"] = {"status": "skipped_missing_config"}
 
     if (
         stage == "morning"
@@ -264,6 +292,7 @@ def capability_probe(
     balldontlie_client: BallDontLieClient | None = None,
     api_sports_client: APISportsClient | None = None,
     sharpapi_client: SharpAPIClient | None = None,
+    sportsgameodds_client: SportsGameOddsClient | None = None,
     sportsdataio_client: SportsDataIOTrialClient | None = None,
 ) -> dict[str, Any]:
     probe_date = datetime.now(timezone.utc).date()
@@ -392,6 +421,33 @@ def capability_probe(
             }
     else:
         result["sharpapi"] = {"status": "missing_key"}
+    if getattr(settings, "sportsgameodds_api_key", None):
+        client = sportsgameodds_client or SportsGameOddsClient(
+            settings.sportsgameodds_api_key,
+            getattr(
+                settings,
+                "sportsgameodds_api_url",
+                "https://api.sportsgameodds.com/v2",
+            ),
+        )
+        usage = _probe_endpoint(
+            client.fetch_usage,
+            row_parser=lambda payload: (
+                [payload.get("data")]
+                if isinstance(payload, dict) and isinstance(payload.get("data"), dict)
+                else []
+            ),
+            usage_parser=SportsGameOddsClient.usage_metadata,
+        )
+        result["sportsgameodds"] = {
+            "status": usage["status"],
+            "permitted_endpoints": ["usage"] if usage["status"] == "success" else [],
+            "endpoints": {"usage": usage},
+            "role": "shadow_main_market_pricing",
+            "event_objects_consumed": 0,
+        }
+    else:
+        result["sportsgameodds"] = {"status": "missing_key"}
     if settings.sportsdataio_api_key and settings.sportsdataio_contract_test_enabled:
         quota = _probe_quota(
             store,
@@ -766,6 +822,97 @@ def _collect_sharpapi(settings, store, client, canonical, timestamp, stage, erro
         return {"status": "error", "error": error, "quota": claim}, []
 
 
+def _collect_sportsgameodds(
+    settings,
+    store,
+    client,
+    card_date,
+    canonical,
+    timestamp,
+    stage,
+    errors,
+):
+    max_events = int(getattr(settings, "sportsgameodds_max_events", 30))
+    claim = store.claim_provider_object_request(
+        provider="sportsgameodds",
+        consumer_id="mlb-betting-bot",
+        category="morning" if stage == "morning" else "pregame",
+        expected_objects=max_events,
+        monthly_object_limit=int(
+            getattr(settings, "sportsgameodds_monthly_object_budget", 2500)
+        ),
+        daily_request_limit=int(
+            getattr(settings, "sportsgameodds_daily_request_budget", 3)
+        ),
+        requested_at=timestamp,
+    )
+    if not claim["allowed"]:
+        return {"status": "skipped_quota", "quota": claim}, []
+    request_id = str(claim["request_id"])
+    try:
+        response = client.fetch_mlb_events(card_date, limit=max_events)
+        rows = SportsGameOddsClient.rows(response)
+        next_cursor = SportsGameOddsClient.next_cursor(response)
+        store.finish_provider_object_request(
+            request_id,
+            status="success",
+            actual_objects=len(rows),
+            metadata={"next_cursor_present": bool(next_cursor)},
+        )
+        raw_id = store.save_raw_payload(
+            "sportsgameodds",
+            "/v2/events",
+            {
+                "leagueID": "MLB",
+                "main_markets_only": True,
+                "max_events": max_events,
+                "free_tier": True,
+            },
+            response.payload,
+        )
+        quotes = normalize_sportsgameodds_main_odds(
+            rows,
+            canonical,
+            timestamp,
+            raw_payload_id=raw_id,
+        )
+        if quotes:
+            store.insert_odds_snapshots(quotes)
+        metrics = {
+            "events": len(rows),
+            "auxiliary_quotes": len(quotes),
+            "quota": claim,
+            "books": sorted({quote["book_key"] for quote in quotes}),
+            "markets": sorted({quote["market"] for quote in quotes}),
+            "truncated": bool(next_cursor),
+            "role": "shadow_main_market_pricing",
+        }
+        store.insert_source_health_run(
+            source="sportsgameodds",
+            category="supplemental_main_market_odds",
+            status="success",
+            metrics=metrics,
+        )
+        return {"status": "success", **metrics}, quotes
+    except Exception as exc:  # noqa: BLE001 - provider isolation
+        error = _error(exc)
+        store.finish_provider_object_request(
+            request_id,
+            status="error",
+            actual_objects=None,
+            error_code=type(exc).__name__,
+        )
+        errors.append({"provider": "sportsgameodds", "error": error})
+        store.insert_source_health_run(
+            source="sportsgameodds",
+            category="supplemental_main_market_odds",
+            status="error",
+            metrics={"quota": claim},
+            error=error,
+        )
+        return {"status": "error", "error": error, "quota": claim}, []
+
+
 def _probe_sportsdataio(store, client, errors, claim):
     try:
         contract = client.probe_contract()
@@ -1043,11 +1190,19 @@ def normalize_sharpapi_runlines(
 def sharpapi_quotes_to_odds_events(
     quotes: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Build pricing-compatible events from complete SharpAPI book/market pairs."""
+    return _auxiliary_quotes_to_odds_events(quotes, provider="sharpapi")
+
+
+def _auxiliary_quotes_to_odds_events(
+    quotes: list[dict[str, Any]],
+    *,
+    provider: str,
+) -> list[dict[str, Any]]:
+    """Build pricing-compatible events from complete provider book/market pairs."""
 
     grouped: dict[tuple[int, str], list[dict[str, Any]]] = {}
     for quote in quotes:
-        if quote.get("provider") != "sharpapi" or quote.get("mapping_status") != "matched":
+        if quote.get("provider") != provider or quote.get("mapping_status") != "matched":
             continue
         key = (int(quote["mlb_game_pk"]), str(quote.get("book_key") or ""))
         grouped.setdefault(key, []).append(quote)
@@ -1057,7 +1212,7 @@ def sharpapi_quotes_to_odds_events(
         markets: list[dict[str, Any]] = []
         for market_key in ("h2h", "spreads", "totals"):
             rows = [quote for quote in book_quotes if quote.get("market") == market_key]
-            valid = _complete_sharpapi_market(rows, market_key)
+            valid = _complete_auxiliary_market(rows, market_key)
             if not valid:
                 continue
             markets.append(
@@ -1083,7 +1238,7 @@ def sharpapi_quotes_to_odds_events(
         event = events.setdefault(
             game_pk,
             {
-                "id": str(first.get("provider_event_id") or f"sharpapi-{game_pk}"),
+                "id": str(first.get("provider_event_id") or f"{provider}-{game_pk}"),
                 "mlb_game_pk": game_pk,
                 "commence_time": first.get("commence_time"),
                 "home_team": first.get("home_team"),
@@ -1101,7 +1256,7 @@ def sharpapi_quotes_to_odds_events(
     return list(events.values())
 
 
-def _complete_sharpapi_market(
+def _complete_auxiliary_market(
     rows: list[dict[str, Any]],
     market: str,
 ) -> list[dict[str, Any]]:
@@ -1118,6 +1273,150 @@ def _complete_sharpapi_market(
         lines = sorted(_float(row.get("line")) for row in rows)
         return rows if lines == [-1.5, 1.5] else []
     return rows
+
+
+def normalize_sportsgameodds_main_odds(
+    rows: list[dict[str, Any]],
+    canonical_games: list[dict[str, Any]],
+    timestamp: datetime,
+    *,
+    raw_payload_id: int | None,
+) -> list[dict[str, Any]]:
+    """Normalize only active full-game MLB main markets from individual books."""
+
+    from mlb_betting_bot.modern_odds import match_event_to_mlb_game
+
+    records: list[dict[str, Any]] = []
+    canonical_by_pk = {int(game["mlb_game_pk"]): game for game in canonical_games}
+    for event in rows:
+        status = event.get("status") if isinstance(event.get("status"), dict) else {}
+        if bool(status.get("started")) or bool(status.get("ended")):
+            continue
+        teams = event.get("teams") if isinstance(event.get("teams"), dict) else {}
+        home_team = _sportsgameodds_team_name(teams.get("home"))
+        away_team = _sportsgameodds_team_name(teams.get("away"))
+        start_time = status.get("startsAt") or event.get("startTime")
+        mapping = match_event_to_mlb_game(
+            {
+                "id": event.get("eventID"),
+                "commence_time": start_time,
+                "home_team": home_team,
+                "away_team": away_team,
+            },
+            canonical_games,
+            tolerance_minutes=90,
+        )
+        if mapping["status"] != "matched":
+            continue
+        odds = event.get("odds") if isinstance(event.get("odds"), dict) else {}
+        for value in odds.values():
+            if not isinstance(value, dict) or str(value.get("periodID")) != "game":
+                continue
+            if bool(value.get("started")) or bool(value.get("ended")):
+                continue
+            market, selection = _sportsgameodds_market_selection(
+                value,
+                home_team=home_team,
+                away_team=away_team,
+            )
+            if market is None or selection is None:
+                continue
+            by_book = value.get("byBookmaker")
+            if not isinstance(by_book, dict):
+                continue
+            for book_key, book_value in by_book.items():
+                if not isinstance(book_value, dict) or book_value.get("available") is not True:
+                    continue
+                american = _integer(book_value.get("odds"))
+                line = _sportsgameodds_line(market, book_value)
+                if american is None or abs(american) < 100:
+                    continue
+                if market == "spreads" and (line is None or abs(line) != 1.5):
+                    continue
+                if market == "totals" and (line is None or line <= 0):
+                    continue
+                provider_time = _datetime(book_value.get("lastUpdatedAt")) or timestamp
+                provider_event_id = str(event.get("eventID") or "")
+                fingerprint = _fingerprint(
+                    "sportsgameodds",
+                    provider_event_id,
+                    str(book_key),
+                    market,
+                    selection,
+                    f"{line:g}" if line is not None else "",
+                    str(american),
+                    provider_time.isoformat(timespec="minutes"),
+                )
+                game_pk = int(mapping["mlb_game_pk"])
+                records.append(
+                    {
+                        "provider": "sportsgameodds",
+                        "provider_event_id": provider_event_id,
+                        "game_date": str(canonical_by_pk[game_pk].get("game_date") or ""),
+                        "commence_time": start_time,
+                        "home_team": home_team,
+                        "away_team": away_team,
+                        "book": str(book_key),
+                        "book_key": str(book_key).lower(),
+                        "market": market,
+                        "selection": selection,
+                        "line": line,
+                        "odds": american,
+                        "last_update": provider_time,
+                        "fetched_at": timestamp,
+                        "raw_payload_id": raw_payload_id,
+                        "raw": {"odd": value, "book": book_value},
+                        "mlb_game_pk": game_pk,
+                        "provider_snapshot_at": provider_time,
+                        "requested_snapshot_at": timestamp,
+                        "snapshot_role": "supplemental",
+                        "mapping_status": "matched",
+                        "mapping_reason": (
+                            "oriented teams and unique start time within 90 minutes"
+                        ),
+                        "record_fingerprint": fingerprint,
+                    }
+                )
+    return records
+
+
+def sportsgameodds_quotes_to_odds_events(
+    quotes: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    return _auxiliary_quotes_to_odds_events(quotes, provider="sportsgameodds")
+
+
+def _sportsgameodds_team_name(value: Any) -> str:
+    if not isinstance(value, dict):
+        return ""
+    names = value.get("names") if isinstance(value.get("names"), dict) else {}
+    return str(names.get("long") or value.get("name") or "")
+
+
+def _sportsgameodds_market_selection(
+    value: dict[str, Any],
+    *,
+    home_team: str,
+    away_team: str,
+) -> tuple[str | None, str | None]:
+    bet_type = str(value.get("betTypeID") or "")
+    entity = str(value.get("statEntityID") or "")
+    side = str(value.get("sideID") or "")
+    if bet_type == "ml" and side in {"home", "away"}:
+        return "h2h", home_team if side == "home" else away_team
+    if bet_type == "sp" and side in {"home", "away"}:
+        return "spreads", home_team if side == "home" else away_team
+    if bet_type == "ou" and entity == "all" and side in {"over", "under"}:
+        return "totals", side.title()
+    return None, None
+
+
+def _sportsgameodds_line(market: str, book_value: dict[str, Any]) -> float | None:
+    if market == "spreads":
+        return _float(book_value.get("spread"))
+    if market == "totals":
+        return _float(book_value.get("overUnder"))
+    return None
 
 
 def _normalize_balldontlie_game(row, card_date, timestamp, raw_id):

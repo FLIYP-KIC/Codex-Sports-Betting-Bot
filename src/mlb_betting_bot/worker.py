@@ -33,6 +33,7 @@ from mlb_betting_bot.provider_intake import (
     apply_provider_diagnostics_to_card,
     collect_provider_intake,
     sharpapi_quotes_to_odds_events,
+    sportsgameodds_quotes_to_odds_events,
 )
 from mlb_betting_bot.scoring import score_daily_card_with_odds
 from mlb_betting_bot.security import (
@@ -225,11 +226,16 @@ async def score_daily(request: Request) -> dict[str, Any]:
         except (OddsQuotaBlocked, TheOddsAPIRequestError) as exc:
             primary_error = f"{type(exc).__name__}: {exc}"
     if not odds_events:
-        odds_events = sharpapi_quotes_to_odds_events(
+        auxiliary_quotes = list(provider_intake.get("auxiliary_odds") or [])
+        odds_events = sharpapi_quotes_to_odds_events(auxiliary_quotes) or None
+        if odds_events:
+            pricing_provider = "sharpapi"
+    if not odds_events:
+        odds_events = sportsgameodds_quotes_to_odds_events(
             list(provider_intake.get("auxiliary_odds") or [])
         ) or None
         if odds_events:
-            pricing_provider = "sharpapi"
+            pricing_provider = "sportsgameodds"
     provider_intake["pricing_provider"] = pricing_provider
     model_run_id, model_artifact = _resolve_trained_model(store)
     runline_model_run_id, runline_model_artifact = resolve_runline_model(store, enabled=True)

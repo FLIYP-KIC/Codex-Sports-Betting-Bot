@@ -27,7 +27,7 @@ COPY infra/postgres/migrations ./infra/postgres/migrations
 # global pip includes a third-party vendor SBOM that reports build-time packages
 # as installed, so remove pip after the locked application environment is complete.
 RUN uv sync --frozen --no-dev --no-editable \
-    && python -m pip uninstall --yes pip \
+    && /usr/local/bin/python -m pip uninstall --yes pip \
     && rm -f /bin/uv /bin/uvx \
     && rm -rf /root/.cache/uv
 

@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "sport_key": "nfl",
+  "source_key": "nws_noaa",
+  "source_url": "https://api.weather.gov/gridpoints/LOX/154,44/forecast/hourly",
+  "records": [
+    {
+      "record_id": "LOX-154-44-20260909T000000Z",
+      "family": "weather",
+      "published_at": "2026-09-09T00:00:00Z",
+      "observed_at": "2026-09-09T00:01:00Z",
+      "provider_updated_at": "2026-09-09T00:00:00Z",
+      "valid_from": "2026-09-10T00:00:00Z",
+      "valid_to": "2026-09-10T01:00:00Z",
+      "event": {
+        "provider_event_id": "nws-2026-w1-sea-la",
+        "commence_time": "2026-09-10T00:20:00Z",
+        "home_team": "Los Angeles Rams",
+        "away_team": "Seattle Seahawks"
+      },
+      "team": {"provider_id": "LAR", "name": "Los Angeles Rams"},
+      "player": null,
+      "venue": {
+        "provider_id": "LOX-154-44",
+        "name": "SoFi Stadium grid point",
+        "canonical_key": "LAX01"
+      },
+      "facts": {
+        "forecast_issued_at": "2026-09-09T00:00:00Z",
+        "forecast_valid_at": "2026-09-10T00:20:00Z",
+        "temperature_f": 72.0,
+        "wind_mph": 8.0,
+        "precipitation_probability": 0.05
+      }
+    }
+  ]
+}

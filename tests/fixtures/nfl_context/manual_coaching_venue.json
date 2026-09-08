@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "sport_key": "nfl",
+  "source_key": "nfl_context_manual",
+  "source_url": "repo://docs/nfl-context/2026-week-1",
+  "records": [
+    {
+      "record_id": "2026-la-head-coach-v1",
+      "family": "coaching",
+      "published_at": "2026-08-01T00:00:00Z",
+      "observed_at": "2026-08-01T00:00:00Z",
+      "provider_updated_at": null,
+      "valid_from": "2026-03-01T00:00:00Z",
+      "valid_to": "2027-02-28T23:59:59Z",
+      "event": {
+        "provider_event_id": "manual-2026-w1-sea-la",
+        "commence_time": "2026-09-10T00:20:00Z",
+        "home_team": "Los Angeles Rams",
+        "away_team": "Seattle Seahawks"
+      },
+      "team": {"provider_id": "LA", "name": "Los Angeles Rams"},
+      "player": null,
+      "venue": null,
+      "facts": {
+        "role": "head_coach",
+        "coach_name": "Fixture Coach",
+        "prior_sample_end_at": "2026-01-05T23:59:59Z"
+      }
+    },
+    {
+      "record_id": "2026-sofi-venue-v1",
+      "family": "venue",
+      "published_at": "2026-08-01T00:00:00Z",
+      "observed_at": "2026-08-01T00:00:00Z",
+      "provider_updated_at": null,
+      "valid_from": "2026-03-01T00:00:00Z",
+      "valid_to": "2027-02-28T23:59:59Z",
+      "event": {
+        "provider_event_id": "manual-2026-w1-sea-la",
+        "commence_time": "2026-09-10T00:20:00Z",
+        "home_team": "Los Angeles Rams",
+        "away_team": "Seattle Seahawks"
+      },
+      "team": {"provider_id": "LA", "name": "Los Angeles Rams"},
+      "player": null,
+      "venue": {
+        "provider_id": "manual-sofi",
+        "name": "SoFi Stadium",
+        "canonical_key": "LAX01"
+      },
+      "facts": {
+        "timezone": "America/Los_Angeles",
+        "latitude": 33.9535,
+        "longitude": -118.3392,
+        "roof": "fixed",
+        "surface": "artificial"
+      }
+    }
+  ]
+}

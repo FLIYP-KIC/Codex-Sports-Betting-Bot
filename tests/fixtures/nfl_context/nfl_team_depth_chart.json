@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "sport_key": "nfl",
+  "source_key": "nfl_team_publications",
+  "source_url": "https://www.nfl.com/teams/los-angeles-rams/roster",
+  "records": [
+    {
+      "record_id": "2026-w1-la-qb-depth-1",
+      "family": "depth_chart",
+      "published_at": "2026-09-07T18:00:00Z",
+      "observed_at": "2026-09-07T18:02:00Z",
+      "provider_updated_at": "2026-09-07T18:00:00Z",
+      "valid_from": "2026-09-07T18:00:00Z",
+      "valid_to": "2026-09-10T04:00:00Z",
+      "event": {
+        "provider_event_id": "club-2026-w1-sea-la",
+        "commence_time": "2026-09-10T00:20:00Z",
+        "home_team": "Los Angeles Rams",
+        "away_team": "Seattle Seahawks"
+      },
+      "team": {"provider_id": "LAR", "name": "Los Angeles Rams"},
+      "player": {"provider_id": "club-matthew-stafford", "name": "Matthew Stafford"},
+      "venue": null,
+      "facts": {
+        "position": "QB",
+        "depth_rank": 1,
+        "starter_probability": 0.85,
+        "source_confidence": 0.8
+      }
+    }
+  ]
+}

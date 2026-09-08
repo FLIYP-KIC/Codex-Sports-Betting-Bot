@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "sport_key": "nfl",
+  "source_key": "nfl_official_reports",
+  "source_url": "https://operations.nfl.com/calendar-events/nfl-important-dates",
+  "records": [
+    {
+      "record_id": "2026-w1-la-stafford-qb-status-1",
+      "family": "qb_status",
+      "published_at": "2026-09-08T20:00:00Z",
+      "observed_at": "2026-09-08T20:01:00Z",
+      "provider_updated_at": "2026-09-08T20:00:00Z",
+      "valid_from": "2026-09-08T20:00:00Z",
+      "valid_to": "2026-09-10T04:00:00Z",
+      "event": {
+        "provider_event_id": "official-2026-w1-sea-la",
+        "commence_time": "2026-09-10T00:20:00Z",
+        "home_team": "Los Angeles Rams",
+        "away_team": "Seattle Seahawks"
+      },
+      "team": {"provider_id": "LAR", "name": "Los Angeles Rams"},
+      "player": {"provider_id": "official-matthew-stafford", "name": "Matthew Stafford"},
+      "venue": null,
+      "facts": {"status": "expected_starter", "starter_probability": 0.9}
+    },
+    {
+      "record_id": "2026-w1-la-stafford-practice-1",
+      "family": "practice",
+      "published_at": "2026-09-08T20:00:00Z",
+      "observed_at": "2026-09-08T20:01:00Z",
+      "provider_updated_at": "2026-09-08T20:00:00Z",
+      "valid_from": "2026-09-08T16:00:00Z",
+      "valid_to": "2026-09-10T04:00:00Z",
+      "event": {
+        "provider_event_id": "official-2026-w1-sea-la",
+        "commence_time": "2026-09-10T00:20:00Z",
+        "home_team": "Los Angeles Rams",
+        "away_team": "Seattle Seahawks"
+      },
+      "team": {"provider_id": "LAR", "name": "Los Angeles Rams"},
+      "player": {"provider_id": "official-matthew-stafford", "name": "Matthew Stafford"},
+      "venue": null,
+      "facts": {"participation": "limited", "body_area": "hamstring"}
+    },
+    {
+      "record_id": "2026-w1-la-stafford-injury-1",
+      "family": "injury",
+      "published_at": "2026-09-08T20:00:00Z",
+      "observed_at": "2026-09-08T20:01:00Z",
+      "provider_updated_at": "2026-09-08T20:00:00Z",
+      "valid_from": "2026-09-08T20:00:00Z",
+      "valid_to": "2026-09-10T04:00:00Z",
+      "event": {
+        "provider_event_id": "official-2026-w1-sea-la",
+        "commence_time": "2026-09-10T00:20:00Z",
+        "home_team": "Los Angeles Rams",
+        "away_team": "Seattle Seahawks"
+      },
+      "team": {"provider_id": "LAR", "name": "Los Angeles Rams"},
+      "player": {"provider_id": "official-matthew-stafford", "name": "Matthew Stafford"},
+      "venue": null,
+      "facts": {"game_status": "questionable", "body_area": "hamstring"}
+    },
+    {
+      "record_id": "2026-w1-la-stafford-inactive-1",
+      "family": "inactive",
+      "published_at": "2026-09-09T22:50:00Z",
+      "observed_at": "2026-09-09T22:51:00Z",
+      "provider_updated_at": "2026-09-09T22:50:00Z",
+      "valid_from": "2026-09-09T22:50:00Z",
+      "valid_to": "2026-09-10T04:00:00Z",
+      "event": {
+        "provider_event_id": "official-2026-w1-sea-la",
+        "commence_time": "2026-09-10T00:20:00Z",
+        "home_team": "Los Angeles Rams",
+        "away_team": "Seattle Seahawks"
+      },
+      "team": {"provider_id": "LAR", "name": "Los Angeles Rams"},
+      "player": {"provider_id": "official-matthew-stafford", "name": "Matthew Stafford"},
+      "venue": null,
+      "facts": {"is_active": true}
+    }
+  ]
+}

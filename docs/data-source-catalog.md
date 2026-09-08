@@ -13,8 +13,23 @@ data.
 The current NFL model uses schedules and play-by-play. Historical lines in the
 schedule release are diagnostic labels, not timestamp-matched decision prices.
 NFLverse player, roster, and ID releases are registered for the player-prop phase,
-but live injury, inactive, depth-chart, weather, and sportsbook snapshots still need
-separate point-in-time sources.
+and nflverse GSIS IDs seed the canonical player mapping used by context records.
+
+## Point-in-Time NFL Context
+
+| Source | Access | Approved Use | Phase 3 controls |
+| --- | --- | --- | --- |
+| [nflverse-data](https://github.com/nflverse/nflverse-data) | Public release assets | Roster windows and canonical GSIS identity | CC-BY-4.0 attribution for the repository; retain asset hashes and review upstream NFL-data terms. Not a live inactive source. |
+| [NFL Football Operations](https://operations.nfl.com/calendar-events/nfl-important-dates) and linked official publications | Manual reviewed capture only | QB status, practice participation, injury/game status, and official inactives | Automated scraping is disabled. Every row requires source URL plus publication, observation, and fetch times. |
+| NFL club publications reached through [NFL.com](https://www.nfl.com/teams/) | Manual reviewed capture only | Timestamped depth charts and roster notices | Per-document source review; automated scraping is disabled; source confidence is required. |
+| [NOAA/NWS API](https://www.weather.gov/documentation/services-web-api) | Public API; identifiable User-Agent required | Pregame forecast snapshots | Store forecast issue and valid times separately. Tests and CI use fixtures only; realized weather cannot replace a forecast. |
+| Version-controlled manual registry | Repository-reviewed facts | Coaching and venue validity windows | Append-only evidence, publication/observation/fetch times, and explicit validity windows. |
+
+Migration `018_nfl_context_snapshots.sql` registers these decisions and stores
+immutable accepted records, quarantines, and versioned identity overrides. The Phase
+3.1 adapter accepts injected payloads only: it has no HTTP transport and spends no
+provider credits. Travel/rest and offensive-line continuity are derived in Phase 3.2
+from the canonical schedule plus point-in-time availability/depth facts.
 
 ## Free or Open Baseball Data
 

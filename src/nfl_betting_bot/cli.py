@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import json
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 import typer
 
 from mlb_betting_bot.config import load_settings
 from mlb_betting_bot.storage import PostgresStore
+from nfl_betting_bot.context import (
+    NFLContextResponse,
+    ingest_nfl_context_snapshot,
+    list_nfl_context_sources,
+)
 from nfl_betting_bot.features import build_nfl_game_feature_mart, feature_mart_payload
 from nfl_betting_bot.historical import (
     materialization_payload,
@@ -39,6 +45,59 @@ app = typer.Typer(
 def sources() -> None:
     """List the approved nflverse release-asset contracts."""
     typer.echo(json.dumps(list_nflverse_datasets(), indent=2))
+
+
+@app.command("context-sources")
+def context_sources() -> None:
+    """List reviewed Phase 3 context contracts without provider I/O."""
+
+    typer.echo(
+        json.dumps(
+            {
+                "sources": list_nfl_context_sources(),
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+        )
+    )
+
+
+@app.command("ingest-context-fixture")
+def ingest_context_fixture(
+    fixture_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    fetched_at: datetime = typer.Option(..., help="Timezone-aware local capture timestamp."),
+    endpoint: str = typer.Option(
+        "/fixtures/nfl-context/manual.json",
+        help="Credential-free provenance path stored with the raw payload.",
+    ),
+) -> None:
+    """Persist an injected context fixture; this command performs no provider request."""
+
+    if fetched_at.tzinfo is None or fetched_at.utcoffset() is None:
+        raise typer.BadParameter("--fetched-at must include a timezone")
+    payload = json.loads(fixture_file.read_text())
+    if not isinstance(payload, dict) or not isinstance(payload.get("source_key"), str):
+        raise typer.BadParameter("fixture must contain a source_key")
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    result = ingest_nfl_context_snapshot(
+        NFLContextResponse(payload=payload, fetched_at=fetched_at),
+        store=PostgresStore(settings.database_url),
+        source_key=payload["source_key"],
+        endpoint=endpoint,
+    )
+    typer.echo(
+        json.dumps(
+            {
+                **result.__dict__,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+        )
+    )
 
 
 @app.command("fetch-nflverse")

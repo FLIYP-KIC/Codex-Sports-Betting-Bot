@@ -149,7 +149,7 @@ class PostgresStore:
             rows = conn.execute(
                 """
                 SELECT id, provider, provider_event_id, scheduled_start,
-                       home_participant_key, away_participant_key,
+                       home_participant_key, away_participant_key, venue_key,
                        sport_key || ':' || provider || ':' || provider_event_id AS canonical_key
                 FROM canonical_sports_events
                 WHERE sport_key = %s
@@ -167,7 +167,8 @@ class PostgresStore:
                 "scheduled_start": row[3],
                 "home_participant_key": row[4],
                 "away_participant_key": row[5],
-                "canonical_key": row[6],
+                "venue_key": row[6],
+                "canonical_key": row[7],
             }
             for row in rows
         ]
@@ -309,6 +310,207 @@ class PostgresStore:
                 ).fetchone()
                 inserted += row is not None
         return inserted
+
+    def insert_nfl_context_snapshots(self, records: Iterable[dict[str, Any]]) -> int:
+        inserted = 0
+        with self._connect() as conn:
+            for record in records:
+                row = conn.execute(
+                    """
+                    INSERT INTO nfl_context_snapshots (
+                        sport_key, source_key, context_family, provider_record_id,
+                        canonical_event_id, provider_event_id, provider_event_start,
+                        canonical_event_start, team_key, participant_key, venue_key,
+                        provider_team_id, provider_team_name,
+                        provider_participant_id, provider_participant_name,
+                        provider_venue_id, provider_venue_name, published_at,
+                        observed_at, fetched_at, provider_updated_at, valid_from,
+                        valid_to, source_confidence, raw_provider_payload_id,
+                        raw_record_sha256, facts
+                    )
+                    VALUES (
+                        %(sport_key)s, %(source_key)s, %(context_family)s,
+                        %(provider_record_id)s, %(canonical_event_id)s,
+                        %(provider_event_id)s, %(provider_event_start)s,
+                        %(canonical_event_start)s, %(team_key)s,
+                        %(participant_key)s, %(venue_key)s, %(provider_team_id)s,
+                        %(provider_team_name)s, %(provider_participant_id)s,
+                        %(provider_participant_name)s, %(provider_venue_id)s,
+                        %(provider_venue_name)s, %(published_at)s, %(observed_at)s,
+                        %(fetched_at)s, %(provider_updated_at)s, %(valid_from)s,
+                        %(valid_to)s, %(source_confidence)s,
+                        %(raw_provider_payload_id)s, %(raw_record_sha256)s,
+                        %(facts)s::jsonb
+                    )
+                    ON CONFLICT DO NOTHING
+                    RETURNING id
+                    """,
+                    {**record, "facts": _json(record.get("facts") or {})},
+                ).fetchone()
+                inserted += row is not None
+        return inserted
+
+    def insert_nfl_context_ingest_quarantine(self, records: Iterable[dict[str, Any]]) -> int:
+        inserted = 0
+        with self._connect() as conn:
+            for record in records:
+                row = conn.execute(
+                    """
+                    INSERT INTO nfl_context_ingest_quarantine (
+                        sport_key, source_key, context_family, provider_record_id,
+                        provider_event_id, provider_entity_id, provider_entity_name,
+                        reason_code, published_at, observed_at, fetched_at,
+                        provider_event_start, raw_provider_payload_id, details
+                    )
+                    VALUES (
+                        %(sport_key)s, %(source_key)s, %(context_family)s,
+                        %(provider_record_id)s, %(provider_event_id)s,
+                        %(provider_entity_id)s, %(provider_entity_name)s,
+                        %(reason_code)s, %(published_at)s, %(observed_at)s,
+                        %(fetched_at)s, %(provider_event_start)s,
+                        %(raw_provider_payload_id)s, %(details)s::jsonb
+                    )
+                    ON CONFLICT DO NOTHING
+                    RETURNING id
+                    """,
+                    {**record, "details": _json(record.get("details") or {})},
+                ).fetchone()
+                inserted += row is not None
+        return inserted
+
+    def append_nfl_context_identity_overrides(self, records: Iterable[dict[str, Any]]) -> int:
+        inserted = 0
+        with self._connect() as conn:
+            for record in records:
+                row = conn.execute(
+                    """
+                    INSERT INTO nfl_context_identity_overrides (
+                        source_key, entity_type, provider_id, canonical_key,
+                        mapping_status, valid_from, valid_to, published_at,
+                        observed_at, fetched_at, evidence, raw_provider_payload_id
+                    )
+                    VALUES (
+                        %(source_key)s, %(entity_type)s, %(provider_id)s,
+                        %(canonical_key)s, %(mapping_status)s, %(valid_from)s,
+                        %(valid_to)s, %(published_at)s, %(observed_at)s,
+                        %(fetched_at)s, %(evidence)s::jsonb,
+                        %(raw_provider_payload_id)s
+                    )
+                    ON CONFLICT DO NOTHING
+                    RETURNING id
+                    """,
+                    {**record, "evidence": _json(record.get("evidence") or {})},
+                ).fetchone()
+                inserted += row is not None
+        return inserted
+
+    def fetch_nfl_context_identity_overrides(
+        self,
+        *,
+        source_key: str,
+        entity_type: str,
+        provider_id: str,
+        observed_at: datetime,
+    ) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT ON (canonical_key)
+                       canonical_key, mapping_status, evidence, observed_at
+                FROM nfl_context_identity_overrides
+                WHERE source_key = %s
+                  AND entity_type = %s
+                  AND provider_id = %s
+                  AND published_at <= %s
+                  AND observed_at <= %s
+                  AND fetched_at <= %s
+                  AND (valid_from IS NULL OR valid_from <= %s)
+                  AND (valid_to IS NULL OR valid_to >= %s)
+                ORDER BY canonical_key, observed_at DESC, id DESC
+                """,
+                (
+                    source_key,
+                    entity_type,
+                    provider_id,
+                    observed_at,
+                    observed_at,
+                    observed_at,
+                    observed_at,
+                    observed_at,
+                ),
+            ).fetchall()
+        return [
+            {
+                "canonical_key": row[0],
+                "mapping_status": row[1],
+                "evidence": row[2] or {},
+                "observed_at": row[3],
+            }
+            for row in rows
+        ]
+
+    def fetch_nfl_context_snapshots_as_of(
+        self,
+        *,
+        canonical_event_id: str,
+        as_of: datetime,
+        valid_at: datetime,
+    ) -> list[dict[str, Any]]:
+        """Read only records knowable by the cutoff and applicable at valid_at."""
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, source_key, context_family, provider_record_id,
+                       canonical_event_id, provider_event_id, provider_event_start,
+                       canonical_event_start, team_key, participant_key, venue_key,
+                       published_at, observed_at, fetched_at, provider_updated_at,
+                       valid_from, valid_to, source_confidence,
+                       raw_provider_payload_id, raw_record_sha256, facts
+                FROM nfl_context_snapshots
+                WHERE canonical_event_id = %s
+                  AND published_at <= %s
+                  AND observed_at <= %s
+                  AND fetched_at <= %s
+                  AND (provider_updated_at IS NULL OR provider_updated_at <= %s)
+                  AND (valid_from IS NULL OR valid_from <= %s)
+                  AND (valid_to IS NULL OR valid_to >= %s)
+                ORDER BY context_family, observed_at, fetched_at, id
+                """,
+                (
+                    canonical_event_id,
+                    as_of,
+                    as_of,
+                    as_of,
+                    as_of,
+                    valid_at,
+                    valid_at,
+                ),
+            ).fetchall()
+        fields = (
+            "id",
+            "source_key",
+            "context_family",
+            "provider_record_id",
+            "canonical_event_id",
+            "provider_event_id",
+            "provider_event_start",
+            "canonical_event_start",
+            "team_key",
+            "participant_key",
+            "venue_key",
+            "published_at",
+            "observed_at",
+            "fetched_at",
+            "provider_updated_at",
+            "valid_from",
+            "valid_to",
+            "source_confidence",
+            "raw_provider_payload_id",
+            "raw_record_sha256",
+            "facts",
+        )
+        return [dict(zip(fields, row, strict=True)) for row in rows]
 
     def upsert_games(self, games: Iterable[dict[str, Any]]) -> int:
         count = 0

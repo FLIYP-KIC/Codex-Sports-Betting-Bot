@@ -81,7 +81,9 @@ The implemented adapters are injected-only. NFL and club publications remain man
 reviewed captures, NWS acquisition is not wired to HTTP, and no paid context source
 or sportsbook request is made by this layer.
 
-## Pregame feature contract
+## Pregame feature contracts
+
+### Historical baseline v0.1
 
 Feature version: `nfl-game-pregame-v0.1.0`.
 
@@ -103,6 +105,32 @@ Final injury status, official inactives, realized game weather, closing outcomes
 same-game statistics, and finalized starting-QB fields are not features. Games with
 no prior team history are marked by `prior_games = 0` and use documented neutral
 priors; no missing value is filled from a later game.
+
+### Point-in-time integration v0.2
+
+Feature version: `nfl-game-pregame-v0.2.0`. Migration
+`019_nfl_pregame_feature_snapshots.sql` adds immutable provenance and exact-cutoff
+checks to the shared feature table. Each v0.2 row records the canonical kickoff,
+baseline/context/market/source cutoffs, explicit missingness, deterministic feature
+and source-manifest hashes, and `zero_stake_shadow` operating mode.
+
+The builder starts from the exact v0.1 nflverse baseline and adds only records
+knowable at the requested role. It integrates QB/starter probabilities, roster and
+availability counts, depth-chart and offensive-line continuity, prior-only coaching
+tendencies, venue and forecast weather, canonical-schedule travel/rest, and complete
+per-book moneyline/spread/total pairs. Game-market probabilities are normalized
+without vig and aggregated across books. Mismatched teams, non-approved price
+providers, wrong roles, future timestamps, incomplete pairs, realized weather,
+future schedule changes, and postgame-corrected baselines are excluded or rejected.
+
+Missing families receive documented neutral values and explicit flags. Nflverse
+schedule spread and total fields are never market features or entry prices. The
+fixture command reproduces a snapshot without credentials or network access:
+
+```bash
+nfl-bot build-pregame-feature-fixture \
+  --fixture-file tests/fixtures/nfl_features/pregame_t24_minimal.json
+```
 
 ## Model and markets
 

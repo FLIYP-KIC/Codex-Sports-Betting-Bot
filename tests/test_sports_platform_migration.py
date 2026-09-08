@@ -78,3 +78,36 @@ def test_nfl_context_migration_is_immutable_temporal_and_source_governed() -> No
     assert "validate_nfl_context_snapshot_insert" in sql
     assert "reject_nfl_context_mutation" in sql
     assert "drop table" not in sql
+
+
+def test_nfl_pregame_feature_migration_is_role_exact_and_immutable() -> None:
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "infra"
+        / "postgres"
+        / "migrations"
+        / "019_nfl_pregame_feature_snapshots.sql"
+    )
+    sql = path.read_text().lower()
+    assert "nfl-game-pregame-v0.2.0" in sql
+    assert "canonical_event_start" in sql
+    assert "context_source_cutoff" in sql
+    assert "market_source_cutoff" in sql
+    assert "baseline_source_cutoff" in sql
+    assert "source_manifest_sha256" in sql
+    assert "feature_sha256" in sql
+    assert "source_manifest_sha256 is not null" in sql
+    assert "feature_sha256 is not null" in sql
+    assert "operating_mode = 'zero_stake_shadow'" in sql
+    assert "nflverse_schedule_lines_used_as_prices" in sql
+    assert "source_cutoff >= baseline_source_cutoff" in sql
+    assert "source_cutoff >= context_source_cutoff" in sql
+    assert "source_cutoff >= market_source_cutoff" in sql
+    assert "when 't72' then as_of = canonical_event_start - interval '72 hours'" in sql
+    assert "when 't24' then as_of = canonical_event_start - interval '24 hours'" in sql
+    assert "when 't90' then as_of = canonical_event_start - interval '90 minutes'" in sql
+    assert "when 't30' then as_of = canonical_event_start - interval '30 minutes'" in sql
+    assert "when 't5' then as_of = canonical_event_start - interval '5 minutes'" in sql
+    assert "validate_nfl_feature_snapshot_insert" in sql
+    assert "reject_nfl_feature_snapshot_mutation" in sql
+    assert "drop table" not in sql

@@ -31,6 +31,12 @@ immutable accepted records, quarantines, and versioned identity overrides. The P
 provider credits. Travel/rest and offensive-line continuity are derived in Phase 3.2
 from the canonical schedule plus point-in-time availability/depth facts.
 
+Phase 3.2 adds no source or transport. Its feature builder reads only injected or
+already-persisted cutoff-safe records, verifies the Phase 1 nflverse feature version,
+uses exact-role sportsbook quotes for game-market consensus, and records a source
+manifest plus deterministic hashes. Nflverse schedule lines remain diagnostic labels
+and are never accepted as entry prices or market features.
+
 ## Free or Open Baseball Data
 
 | Source | Auth | Primary Use | Notes |

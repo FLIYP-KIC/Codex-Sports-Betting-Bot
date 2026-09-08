@@ -43,6 +43,12 @@ rejects nflverse schedule lines as prices or features, and records zero provider
 requests and zero paid credits in its artifact manifest. Synthetic test frames prove
 the evaluation and leakage contracts but are not historical performance evidence.
 
+Phase 4.2 reads only the local sanitized artifact set produced by Phase 4.1. Its
+model-card verifier performs no acquisition, loads no executable model, and records
+zero provider requests and paid credits. Declaring an artifact
+`real_timestamp_matched` is an explicit review input and never inferred from a
+fixture or from nflverse diagnostic lines.
+
 ## Free or Open Baseball Data
 
 | Source | Auth | Primary Use | Notes |

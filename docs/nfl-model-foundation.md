@@ -176,6 +176,13 @@ A real timestamp-matched v0.2 artifact set and independent Phase 4.2 model-card
 review are still required. The evaluator therefore always reports ineligible,
 zero-stake output.
 
+Phase 4.2 adds that independent verifier and a fail-closed readiness card. It
+reproduces file and canonical-data hashes, reviews one-to-one identities and frozen
+embargoed folds, verifies model features and calibration provenance, and recalculates
+the predeclared gates instead of trusting stored booleans. The current card remains
+blocked because no real timestamp-matched v0.2 artifact set exists. It loads no
+serialized model, spends no provider credits, and cannot authorize staking.
+
 ### Phase 1 smoke evidence
 
 The reproducible 2016–2025 smoke run used:

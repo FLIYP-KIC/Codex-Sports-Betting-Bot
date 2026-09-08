@@ -30,6 +30,11 @@ from nfl_betting_bot.modeling import (
     save_nfl_training_artifacts,
     train_nfl_game_distribution_model,
 )
+from nfl_betting_bot.model_card import (
+    NFL_MODEL_CARD_EVIDENCE_KINDS,
+    review_nfl_walk_forward_artifacts,
+    save_nfl_model_card,
+)
 from nfl_betting_bot.nflverse import (
     download_nflverse_asset,
     list_nflverse_datasets,
@@ -48,9 +53,7 @@ from nfl_betting_bot.walk_forward import (
 from sports_betting_core.domain import SnapshotRole
 
 
-app = typer.Typer(
-    help="NFL research, nflverse ingestion, and zero-stake shadow model commands."
-)
+app = typer.Typer(help="NFL research, nflverse ingestion, and zero-stake shadow model commands.")
 
 
 @app.command("sources")
@@ -295,6 +298,58 @@ def walk_forward_benchmarks(
                 "candidate_ranking": result.metrics["candidate_ranking"],
                 "gate_results": result.metrics["gate_results"],
                 "artifacts": files.__dict__,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+        )
+    )
+
+
+@app.command("model-card-review")
+def model_card_review(
+    artifact_dir: Path = typer.Option(..., exists=True, file_okay=False),
+    output_file: Path = typer.Option(..., dir_okay=False),
+    evidence_kind: str = typer.Option(
+        ...,
+        help="synthetic_fixture or real_timestamp_matched; never inferred automatically.",
+    ),
+    selected_benchmark: str = typer.Option("phase3_context_blend"),
+    reviewer: str = typer.Option("automated-artifact-review"),
+    reviewed_at: str = typer.Option(..., help="Timezone-aware ISO 8601 review timestamp."),
+    expected_source_commit: str | None = typer.Option(None),
+) -> None:
+    """Verify Phase 4 evidence and write a fail-closed zero-stake model card."""
+
+    if evidence_kind not in NFL_MODEL_CARD_EVIDENCE_KINDS:
+        raise typer.BadParameter(
+            "--evidence-kind must be one of: " + ", ".join(NFL_MODEL_CARD_EVIDENCE_KINDS)
+        )
+    try:
+        parsed_reviewed_at = datetime.fromisoformat(reviewed_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise typer.BadParameter("--reviewed-at must be an ISO 8601 timestamp") from exc
+    if parsed_reviewed_at.tzinfo is None or parsed_reviewed_at.utcoffset() is None:
+        raise typer.BadParameter("--reviewed-at must include a timezone")
+    review = review_nfl_walk_forward_artifacts(
+        artifact_dir,
+        evidence_kind=evidence_kind,
+        selected_benchmark=selected_benchmark,
+        reviewer=reviewer,
+        reviewed_at=parsed_reviewed_at,
+        expected_source_commit=expected_source_commit,
+    )
+    saved = save_nfl_model_card(review, output_file)
+    typer.echo(
+        json.dumps(
+            {
+                "model_card": saved.__dict__,
+                "evidence_kind": evidence_kind,
+                "selected_benchmark": selected_benchmark,
+                "phase5_game_environment_dependency": review.card[
+                    "phase5_game_environment_dependency"
+                ],
+                "promotion": review.card["promotion"],
                 "provider_requests_made": 0,
                 "paid_credits_used": 0,
             },

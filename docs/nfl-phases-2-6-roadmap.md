@@ -339,6 +339,31 @@ exact stored prices exist, and issue a model-card decision that remains ineligib
 unless every predeclared provenance, calibration, coverage, stability, and sample
 gate passes.
 
+### Phase 4.2 delivered contract
+
+The model-card PR adds an independent artifact and governance review without
+manufacturing a performance result:
+
+- every artifact file, canonical feature frame, prediction frame, and split manifest
+  is re-hashed and cross-checked through provenance;
+- frozen event identities, cutoff-role isolation, test rows, season boundaries, and
+  both embargo gaps are independently verified;
+- learned model features are rechecked for prohibited market inputs and every
+  calibration family/class must declare isotonic or an evidenced identity fallback;
+- all aggregate, availability, subgroup-calibration, and interval gates are
+  recalculated from raw metrics, so stored gate flags cannot self-approve;
+- evidence must be explicitly classified as synthetic or real timestamp-matched,
+  and model-card outputs are create-once, zero-stake, and load no executable model;
+- exact-price economics remain separate, and missing economic evidence is reported
+  as missing rather than replaced by an nflverse schedule line;
+- the committed readiness card records that no real v0.2 artifact set is currently
+  available and therefore selects no benchmark and approves no game model.
+
+Phase 5.1 can proceed with nflverse-based player opportunity research because it
+does not require market prices or an approved coupled game environment. Phase 5.2
+must not claim a validated Phase 4 game dependency until the model card is regenerated
+from real timestamp-matched evidence and its predeclared gates pass.
+
 ## Phase 5 — opportunity-first player distributions
 
 ### Goal
@@ -407,13 +432,12 @@ models and decision policies. This is paper tracking only.
 - A separate human-reviewed policy PR is required for any state beyond zero-stake
   shadow/paper tracking. Phase 6 itself cannot promote or automate wagering.
 
-## Phase 4.2 handoff dependency
+## Phase 5.1 handoff dependency
 
-Phase 4.2 should start only after the Phase 4.1 PR and final `main` CI are green. Its
-inputs are a real immutable v0.2 evaluation export plus the Phase 4.1 split,
-prediction, metric, and provenance artifacts. The recommended next PR is
-`codex/nfl-phase4-model-card`, limited to artifact verification, independent-holdout
-review, explicit gate decisions, economic diagnostics backed only by exact stored
-quotes, and residual-risk documentation. It must not manufacture evidence from the
-synthetic fixtures, relax a predeclared gate after seeing results, promote on ROI
-alone, spend provider credits, or change the zero-stake boundary.
+Phase 5.1 should start only after the Phase 4.2 PR and final `main` CI are green. The
+recommended next PR is `codex/nfl-phase5-opportunity-models`, limited to canonical
+player-game labels, active/starter and team play-volume distributions, position-aware
+opportunity targets, chronological evaluation, coverage/error decomposition, and
+zero-stake artifacts. Use nflverse weekly/player/roster data as the primary source.
+Do not add sportsbook acquisition, prop selection, coupled market pricing, real
+wagering, or a wager-placement path in that PR.

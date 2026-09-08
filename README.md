@@ -30,6 +30,10 @@ model-backed edge exists).
   baseline with only cutoff-visible context, exact-role game-market consensus,
   travel/rest, offensive-line continuity, and explicit missingness. The v0.2 path
   remains zero-stake and excludes nflverse schedule lines as prices.
+- NFL evaluation: offline expanding walk-forward folds compare seven game and market
+  benchmarks by cutoff role, freeze embargoed split manifests and artifact hashes,
+  and report calibration, interval, and subgroup diagnostics. Phase 4.1 cannot
+  promote a model and always emits zero stake.
 - Role: selection and simulated tracking only. The repository never places wagers.
 
 ## Key Documents
@@ -40,6 +44,7 @@ model-backed edge exists).
 - [Architecture](docs/architecture.md)
 - [NFL model foundation](docs/nfl-model-foundation.md)
 - [NFL phases 2–6 execution roadmap](docs/nfl-phases-2-6-roadmap.md)
+- [NFL walk-forward benchmark contract](docs/nfl-walk-forward-benchmarks.md)
 - [Prediction model v0.3](docs/model-v0.3.md)
 - [Pregame context and weather](docs/pregame-context.md)
 - [Modern odds and Statcast roadmap](docs/odds-statcast-roadmap.md)
@@ -166,6 +171,13 @@ nfl-bot build-feature-mart \
 nfl-bot train-game-model \
   --duckdb-path data/nfl/nfl_betting.duckdb \
   --output-dir data/artifacts/models
+
+# Offline Phase 4.1 evaluation of a prepared v0.2 frame; no provider I/O.
+nfl-bot walk-forward-benchmarks \
+  --input-file data/nfl/evaluation/pregame-v0.2.csv \
+  --output-dir data/artifacts/nfl-walk-forward-v0.1.0 \
+  --test-season 2024 \
+  --test-season 2025
 ```
 
 See [the NFL foundation document](docs/nfl-model-foundation.md) and the

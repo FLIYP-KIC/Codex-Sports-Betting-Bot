@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 
 NFLVERSE_PROVIDER = "nflverse"
+NFLVERSE_NAME_PROVIDER = "nflverse_name"
 ODDS_PROVIDER = "the_odds_api"
 
 
@@ -203,6 +204,7 @@ def load_nflverse_player_identity_records(
         ).fetchall()
 
     participants: dict[str, dict[str, Any]] = {}
+    direct_mappings: dict[str, dict[str, Any]] = {}
     aliases: dict[str, set[str]] = defaultdict(set)
     evidence: dict[tuple[str, str], dict[str, Any]] = {}
     for gsis_id, display_name, first_name, last_name, football_name, position in rows:
@@ -216,6 +218,21 @@ def load_nflverse_player_identity_records(
                 "gsis_id": gsis_id,
                 "position": position,
                 "source": NFLVERSE_PROVIDER,
+            },
+        }
+        direct_mappings[gsis_id] = {
+            "sport_key": "nfl",
+            "entity_type": "player",
+            "provider": NFLVERSE_PROVIDER,
+            "provider_id": gsis_id,
+            "canonical_key": canonical_key,
+            "mapping_status": "matched",
+            "valid_from": None,
+            "valid_to": None,
+            "evidence": {
+                "source": NFLVERSE_PROVIDER,
+                "source_field": "gsis_id",
+                "display_name": display_name,
             },
         }
         player_aliases = {display_name}
@@ -233,23 +250,24 @@ def load_nflverse_player_identity_records(
                     "display_name": display_name,
                 }
 
-    mappings: list[dict[str, Any]] = []
+    mappings: list[dict[str, Any]] = list(direct_mappings.values())
     for alias, canonical_keys in sorted(aliases.items()):
         status = "matched" if len(canonical_keys) == 1 else "ambiguous"
         for canonical_key in sorted(canonical_keys):
-            mappings.append(
-                {
-                    "sport_key": "nfl",
-                    "entity_type": "player",
-                    "provider": ODDS_PROVIDER,
-                    "provider_id": alias,
-                    "canonical_key": canonical_key,
-                    "mapping_status": status,
-                    "valid_from": None,
-                    "valid_to": None,
-                    "evidence": evidence[(alias, canonical_key)],
-                }
-            )
+            for provider in (NFLVERSE_NAME_PROVIDER, ODDS_PROVIDER):
+                mappings.append(
+                    {
+                        "sport_key": "nfl",
+                        "entity_type": "player",
+                        "provider": provider,
+                        "provider_id": alias,
+                        "canonical_key": canonical_key,
+                        "mapping_status": status,
+                        "valid_from": None,
+                        "valid_to": None,
+                        "evidence": evidence[(alias, canonical_key)],
+                    }
+                )
     return list(participants.values()), mappings
 
 
@@ -274,14 +292,20 @@ def sync_nfl_identity_spine(
         {
             record["provider_id"]
             for record in player_mappings
-            if record["mapping_status"] == "ambiguous"
+            if record["provider"] == ODDS_PROVIDER and record["mapping_status"] == "ambiguous"
         }
     )
     return NFLIdentitySyncResult(
         teams=len(teams),
         events=len(events),
         players=len(player_records),
-        player_aliases=len({record["provider_id"] for record in player_mappings}),
+        player_aliases=len(
+            {
+                record["provider_id"]
+                for record in player_mappings
+                if record["provider"] == ODDS_PROVIDER
+            }
+        ),
         ambiguous_player_aliases=ambiguous,
     )
 

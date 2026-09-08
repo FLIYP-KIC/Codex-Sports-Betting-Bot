@@ -20,7 +20,12 @@ model-backed edge exists).
   requested cutoffs and delayed-capture quarantine. Live capture remains disabled
   pending restored credits and an approved hard budget.
 - NFL player props: price and player-identity ingestion are ready, but projection,
-  point-in-time availability, and price evaluation are intentionally deferred.
+  feature integration, projection, and price evaluation are intentionally deferred.
+- NFL context: immutable fixture/manual contracts cover roster identity, QB status,
+  practice, injury, inactives, depth charts, weather forecasts, coaching, and venue
+  windows. Source records retain published/observed/fetched/valid timestamps and
+  ambiguous or post-kickoff records are quarantined. No live context collector is
+  enabled in this phase.
 - Role: selection and simulated tracking only. The repository never places wagers.
 
 ## Key Documents
@@ -135,6 +140,15 @@ nfl-bot odds-credit-estimate \
   --kickoff-clusters 4 \
   --player-prop-market player_pass_yds \
   --player-prop-market player_rush_yds
+
+# Reviewed source decisions only: zero provider requests and zero paid credits.
+nfl-bot context-sources
+
+# Optional local fixture/manual import after migrations; never contacts the source.
+nfl-bot ingest-context-fixture \
+  --fixture-file tests/fixtures/nfl_context/nws_weather.json \
+  --fetched-at 2026-09-09T00:02:00Z \
+  --endpoint /fixtures/nfl-context/nws-weather.json
 
 nfl-bot build-feature-mart \
   --duckdb-path data/nfl/nfl_betting.duckdb \

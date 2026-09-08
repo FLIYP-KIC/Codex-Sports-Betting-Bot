@@ -68,6 +68,19 @@ The shared Python core defines `Sport`, `MarketKind`, `SnapshotRole`, `EventRef`
 shared pricing implementation through a backward-compatible module, so existing
 callers do not change.
 
+Migration `018_nfl_context_snapshots.sql` adds the Phase 3 point-in-time context
+contract. It reuses canonical events, teams, players, provider mappings, source
+registry entries, and raw-payload provenance. Accepted records are append-only and
+carry provider publication/update, local observation/fetch, validity, canonical
+event, team/player/venue identity, raw record hash, and family-specific facts.
+Ambiguous identity, future-relative-to-fetch timestamps, and post-kickoff knowledge
+are quarantined. A cutoff reader requires every knowledge timestamp to precede the
+decision time and applies validity at the event time; missing families remain gaps.
+
+The implemented adapters are injected-only. NFL and club publications remain manual
+reviewed captures, NWS acquisition is not wired to HTTP, and no paid context source
+or sportsbook request is made by this layer.
+
 ## Pregame feature contract
 
 Feature version: `nfl-game-pregame-v0.1.0`.

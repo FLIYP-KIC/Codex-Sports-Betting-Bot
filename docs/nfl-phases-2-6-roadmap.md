@@ -232,6 +232,29 @@ observation, and decision cutoffs. This phase changes features, not staking.
   and evidenced.
 - Missing sources degrade to explicit missingness, never forward-fill from the future.
 
+### Phase 3.1 delivered contract
+
+The context-contract PR implements the first Phase 3 slice without changing model
+features:
+
+- additive immutable storage for accepted context, mapping quarantines, and
+  versioned manual identity overrides;
+- reviewed source contracts for nflverse rosters, manual official NFL personnel
+  reports, manual club depth charts, NWS forecasts, and version-controlled
+  coaching/venue facts;
+- separate publication, observation, provider-update, local-fetch, validity, provider
+  event-start, and canonical event-start timestamps;
+- canonical team/event/player/venue resolution through the shared identity spine,
+  with GSIS IDs as player truth and ambiguous mappings quarantined;
+- an injected-only adapter, strict schema-drift checks before persistence, raw payload
+  and per-record SHA-256 provenance, replay idempotency, and database immutability;
+- a cutoff-audit primitive that excludes every record with later knowledge and
+  reports missing families explicitly.
+
+No live context transport is included. Travel/rest, offensive-line continuity,
+missingness features, and cutoff-specific feature snapshots remain scoped to the
+separate `codex/nfl-phase3-pregame-features` PR.
+
 ## Phase 4 — walk-forward evaluation and market benchmarks
 
 ### Goal

@@ -54,3 +54,27 @@ def test_nfl_snapshot_migration_is_immutable_role_aware_and_leakage_safe() -> No
     assert "ambiguous_player" in sql
     assert "reject_nfl_market_snapshot_mutation" in sql
     assert "drop table" not in sql
+
+
+def test_nfl_context_migration_is_immutable_temporal_and_source_governed() -> None:
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "infra"
+        / "postgres"
+        / "migrations"
+        / "018_nfl_context_snapshots.sql"
+    )
+    sql = path.read_text().lower()
+    assert "create table if not exists nfl_context_snapshots" in sql
+    assert "create table if not exists nfl_context_ingest_quarantine" in sql
+    assert "create table if not exists nfl_context_identity_overrides" in sql
+    assert "published_at <= observed_at" in sql
+    assert "observed_at <= fetched_at" in sql
+    assert "canonical_event_start" in sql
+    assert "raw_provider_payload_id" in sql
+    assert "raw_record_sha256" in sql
+    assert "fixture_only_in_tests" in sql
+    assert 'automated_acquisition":false' in sql
+    assert "validate_nfl_context_snapshot_insert" in sql
+    assert "reject_nfl_context_mutation" in sql
+    assert "drop table" not in sql

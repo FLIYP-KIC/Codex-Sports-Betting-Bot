@@ -291,3 +291,173 @@ def test_nfl_market_snapshot_is_database_idempotent_and_immutable() -> None:
                 "DELETE FROM sports_market_quotes WHERE canonical_event_id = %s",
                 (event_id,),
             )
+
+
+def test_nfl_context_snapshot_is_cutoff_queryable_idempotent_and_immutable() -> None:
+    store = _store()
+    suffix = uuid4().hex
+    provider_event_id = f"release-context-{suffix}"
+    kickoff = datetime.now(timezone.utc) + timedelta(days=7)
+    published_at = kickoff - timedelta(hours=25)
+    observed_at = kickoff - timedelta(hours=24, minutes=59)
+    fetched_at = kickoff - timedelta(hours=24, minutes=58)
+
+    store.upsert_canonical_sports_participants(
+        [
+            {
+                "sport_key": "nfl",
+                "participant_type": "team",
+                "canonical_key": "nfl:team:SEA",
+                "display_name": "Seattle Seahawks",
+                "metadata": {"release_test": True},
+            },
+            {
+                "sport_key": "nfl",
+                "participant_type": "team",
+                "canonical_key": "nfl:team:LA",
+                "display_name": "Los Angeles Rams",
+                "metadata": {"release_test": True},
+            },
+        ]
+    )
+    store.upsert_canonical_sports_events(
+        [
+            {
+                "sport_key": "nfl",
+                "provider": "nflverse",
+                "provider_event_id": provider_event_id,
+                "season": kickoff.year,
+                "season_phase": "REG",
+                "week": 1,
+                "event_date": kickoff.date(),
+                "scheduled_start": kickoff,
+                "home_participant_key": "nfl:team:LA",
+                "away_participant_key": "nfl:team:SEA",
+                "venue_key": "release-venue",
+                "neutral_site": False,
+                "status": "scheduled",
+                "metadata": {"release_test": True},
+            }
+        ]
+    )
+    with store._connect() as conn:
+        event_id = conn.execute(
+            """
+            SELECT id FROM canonical_sports_events
+            WHERE sport_key = 'nfl' AND provider = 'nflverse'
+              AND provider_event_id = %s
+            """,
+            (provider_event_id,),
+        ).fetchone()[0]
+    raw_payload_id = store.save_raw_payload(
+        "nfl_official_reports",
+        "/fixtures/release-context.json",
+        {"transport": "injected"},
+        {"release_test": True},
+    )
+    override = {
+        "source_key": "nfl_official_reports",
+        "entity_type": "player",
+        "provider_id": f"official-release-player-{suffix}",
+        "canonical_key": "nfl:player:release-test",
+        "mapping_status": "matched",
+        "valid_from": published_at,
+        "valid_to": kickoff + timedelta(hours=1),
+        "published_at": published_at,
+        "observed_at": observed_at,
+        "fetched_at": fetched_at,
+        "evidence": {"release_test": True, "reviewer": "fixture"},
+        "raw_provider_payload_id": raw_payload_id,
+    }
+    assert store.append_nfl_context_identity_overrides([override]) == 1
+    assert store.append_nfl_context_identity_overrides([override]) == 0
+    overrides = store.fetch_nfl_context_identity_overrides(
+        source_key="nfl_official_reports",
+        entity_type="player",
+        provider_id=f"official-release-player-{suffix}",
+        observed_at=fetched_at,
+    )
+    assert overrides[0]["canonical_key"] == "nfl:player:release-test"
+    record = {
+        "sport_key": "nfl",
+        "source_key": "nfl_official_reports",
+        "context_family": "injury",
+        "provider_record_id": f"injury-{suffix}",
+        "canonical_event_id": str(event_id),
+        "provider_event_id": f"official-{provider_event_id}",
+        "provider_event_start": kickoff,
+        "canonical_event_start": kickoff,
+        "team_key": "nfl:team:LA",
+        "participant_key": "nfl:player:release-test",
+        "venue_key": None,
+        "provider_team_id": "LAR",
+        "provider_team_name": "Los Angeles Rams",
+        "provider_participant_id": f"official-release-player-{suffix}",
+        "provider_participant_name": "Release Player",
+        "provider_venue_id": None,
+        "provider_venue_name": None,
+        "published_at": published_at,
+        "observed_at": observed_at,
+        "fetched_at": fetched_at,
+        "provider_updated_at": published_at,
+        "valid_from": published_at,
+        "valid_to": kickoff + timedelta(hours=1),
+        "source_confidence": None,
+        "raw_provider_payload_id": raw_payload_id,
+        "raw_record_sha256": "b" * 64,
+        "facts": {"game_status": "questionable", "body_area": "fixture"},
+    }
+
+    assert store.insert_nfl_context_snapshots([record]) == 1
+    assert store.insert_nfl_context_snapshots([record]) == 0
+    assert (
+        store.fetch_nfl_context_snapshots_as_of(
+            canonical_event_id=str(event_id),
+            as_of=fetched_at,
+            valid_at=kickoff,
+        )[0]["provider_record_id"]
+        == f"injury-{suffix}"
+    )
+    assert (
+        store.fetch_nfl_context_snapshots_as_of(
+            canonical_event_id=str(event_id),
+            as_of=published_at - timedelta(seconds=1),
+            valid_at=kickoff,
+        )
+        == []
+    )
+
+    with pytest.raises(RaiseException, match="precede kickoff"):
+        store.insert_nfl_context_snapshots(
+            [
+                {
+                    **record,
+                    "provider_record_id": f"post-kickoff-{suffix}",
+                    "published_at": kickoff,
+                    "observed_at": kickoff,
+                    "fetched_at": kickoff,
+                    "provider_updated_at": kickoff,
+                    "raw_record_sha256": "c" * 64,
+                }
+            ]
+        )
+    with pytest.raises(RaiseException, match="immutable"):
+        with store._connect() as conn:
+            conn.execute(
+                "UPDATE nfl_context_snapshots SET source_confidence = 0.5 WHERE id = ("
+                "SELECT id FROM nfl_context_snapshots WHERE provider_record_id = %s)",
+                (f"injury-{suffix}",),
+            )
+    with pytest.raises(RaiseException, match="immutable"):
+        with store._connect() as conn:
+            conn.execute(
+                "DELETE FROM nfl_context_snapshots WHERE provider_record_id = %s",
+                (f"injury-{suffix}",),
+            )
+    with pytest.raises(RaiseException, match="immutable"):
+        with store._connect() as conn:
+            conn.execute(
+                "UPDATE nfl_context_identity_overrides SET mapping_status = 'rejected' "
+                "WHERE provider_id = %s",
+                (f"official-release-player-{suffix}",),
+            )

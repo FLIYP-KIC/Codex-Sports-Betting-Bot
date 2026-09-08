@@ -75,12 +75,37 @@ def test_nflverse_player_aliases_quarantine_duplicate_names(tmp_path) -> None:
     participants, mappings = load_nflverse_player_identity_records(players)
 
     assert len(participants) == 3
-    josh = [record for record in mappings if record["provider_id"] == "joshallen"]
+    josh = [
+        record
+        for record in mappings
+        if record["provider"] == "the_odds_api" and record["provider_id"] == "joshallen"
+    ]
     assert len(josh) == 2
     assert {record["mapping_status"] for record in josh} == {"ambiguous"}
-    patrick = [record for record in mappings if record["provider_id"] == "patrickmahomes"]
+    patrick = [
+        record
+        for record in mappings
+        if record["provider"] == "the_odds_api"
+        and record["provider_id"] == "patrickmahomes"
+    ]
     assert len(patrick) == 1
     assert patrick[0]["mapping_status"] == "matched"
+    direct = [
+        record
+        for record in mappings
+        if record["provider"] == "nflverse" and record["provider_id"] == "00-3"
+    ]
+    assert len(direct) == 1
+    assert direct[0]["canonical_key"] == "nfl:player:00-3"
+    assert direct[0]["evidence"]["source_field"] == "gsis_id"
+    generic_name = [
+        record
+        for record in mappings
+        if record["provider"] == "nflverse_name"
+        and record["provider_id"] == "patrickmahomes"
+    ]
+    assert len(generic_name) == 1
+    assert generic_name[0]["mapping_status"] == "matched"
 
 
 def test_nflverse_player_schema_drift_is_rejected(tmp_path) -> None:

@@ -34,6 +34,10 @@ model-backed edge exists).
   benchmarks by cutoff role, freeze embargoed split manifests and artifact hashes,
   and report calibration, interval, and subgroup diagnostics. Phase 4.1 cannot
   promote a model and always emits zero stake.
+- NFL model governance: an offline Phase 4.2 verifier independently re-hashes the
+  evaluation corpus, predictions, splits, and files; rechecks holdout isolation,
+  model inputs, calibration provenance, and every statistical gate; and emits an
+  immutable fail-closed model card. No real v0.2 evidence set is claimed yet.
 - Role: selection and simulated tracking only. The repository never places wagers.
 
 ## Key Documents
@@ -178,6 +182,15 @@ nfl-bot walk-forward-benchmarks \
   --output-dir data/artifacts/nfl-walk-forward-v0.1.0 \
   --test-season 2024 \
   --test-season 2025
+
+# Independently verify an artifact set and write a new zero-stake model card.
+nfl-bot model-card-review \
+  --artifact-dir data/artifacts/nfl-walk-forward-v0.1.0 \
+  --output-file data/artifacts/nfl-model-card-v0.1.0.json \
+  --evidence-kind real_timestamp_matched \
+  --selected-benchmark phase3_context_blend \
+  --reviewed-at 2026-09-08T16:00:00Z \
+  --expected-source-commit "$(git rev-parse HEAD)"
 ```
 
 See [the NFL foundation document](docs/nfl-model-foundation.md) and the

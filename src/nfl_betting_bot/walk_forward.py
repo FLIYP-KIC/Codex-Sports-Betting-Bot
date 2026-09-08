@@ -407,6 +407,33 @@ def run_nfl_walk_forward_benchmarks(
     )
 
 
+def nfl_walk_forward_input_sha256(frame: pd.DataFrame) -> str:
+    """Validate and hash an evaluation frame using the versioned canonical ordering."""
+
+    return _frame_sha256(validate_nfl_walk_forward_frame(frame))
+
+
+def nfl_walk_forward_predictions_sha256(frame: pd.DataFrame) -> str:
+    """Hash persisted predictions after restoring their canonical timestamp types."""
+
+    canonical = frame.copy()
+    required = {"game_date", "as_of", "benchmark", "nflverse_game_id", "cutoff_role"}
+    missing = sorted(required - set(canonical.columns))
+    if missing:
+        raise NFLWalkForwardContractError(
+            "NFL prediction frame missing columns: " + ", ".join(missing)
+        )
+    for column in ("game_date", "as_of"):
+        canonical[column] = pd.to_datetime(canonical[column], utc=True, errors="raise")
+    return _frame_sha256(canonical)
+
+
+def nfl_walk_forward_manifest_sha256(payload: Any) -> str:
+    """Hash a JSON-compatible manifest with the Phase 4 canonical encoding."""
+
+    return _json_sha256(payload)
+
+
 def validate_nfl_walk_forward_frame(frame: pd.DataFrame) -> pd.DataFrame:
     """Normalize and fail closed on incomplete point-in-time evaluation rows."""
 

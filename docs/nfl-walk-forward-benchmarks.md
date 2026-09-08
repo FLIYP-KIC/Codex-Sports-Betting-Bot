@@ -112,3 +112,25 @@ The committed synthetic fixtures test the engine and leakage barriers; they are 
 real-world performance evidence. A model-card PR must independently review a real,
 timestamp-matched artifact set before Phase 5 can treat any game model as a frozen
 research dependency.
+
+## Phase 4.2 independent model-card review
+
+The `model-card-review` command reads but never executes a Phase 4.1 model artifact.
+It verifies every declared file digest, reproduces the canonical feature, prediction,
+and split hashes, validates event identities and embargoes, checks every benchmark's
+test rows, prohibits market columns in learned models, audits the calibration
+manifest, and recalculates all statistical gates from raw aggregate and subgroup
+metrics. A stored pass flag cannot override the recomputed result.
+
+The caller must explicitly classify the evidence as `synthetic_fixture` or
+`real_timestamp_matched`; the tool never infers or upgrades that classification. A
+synthetic artifact, fewer than two test seasons, or any failed statistical gate
+blocks use as the Phase 5 game-environment dependency. Missing exact-price economic
+diagnostics are reported separately. Regardless of those results, the model card
+always says `do_not_promote`, disables stakes, and records zero provider requests
+and credits.
+
+The current committed readiness card is
+[`docs/model-cards/nfl-game-distribution-v0.2.0-readiness.json`](model-cards/nfl-game-distribution-v0.2.0-readiness.json).
+It deliberately records `not_run_no_real_timestamp_matched_artifact_set`; fixture
+tests are not substituted for unavailable historical evidence.

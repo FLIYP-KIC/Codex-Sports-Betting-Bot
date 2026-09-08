@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "model_card_version": "nfl-game-model-card-v0.1.0",
+  "artifact_id": "nfl-game-distribution-v0.2.0/readiness-only-20260908",
+  "audit_date": "2026-09-08",
+  "model_name": "nfl-game-distribution-ensemble",
+  "candidate_feature_version": "nfl-game-pregame-v0.2.0",
+  "benchmark_version": "nfl-walk-forward-v0.1.0",
+  "target": "joint_full_game_home_margin_and_total_distribution",
+  "recommendation_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "source_provenance": {
+    "phase4_1_merge_commit": "0b068c7acbfe1e3e52b0e9baebae428db6ae9923",
+    "phase4_1_pull_request": "https://github.com/FLIYP-KIC/Codex-Sports-Betting-Bot/pull/37",
+    "phase4_1_final_main_ci": "https://github.com/FLIYP-KIC/Codex-Sports-Betting-Bot/actions/runs/34248182590",
+    "exact_model_artifact_commit": null
+  },
+  "artifact_review": {
+    "status": "not_run_no_real_timestamp_matched_artifact_set",
+    "synthetic_fixture_contract_tests_pass": true,
+    "real_timestamp_matched_features_present": false,
+    "real_timestamp_matched_predictions_present": false,
+    "independent_holdout_metrics_present": false,
+    "exact_price_economic_diagnostics_present": false,
+    "executable_model_loaded": false
+  },
+  "statistical_gate_decision": {
+    "selected_benchmark": null,
+    "passes_all": false,
+    "decision": "not_evaluated",
+    "reason": "Synthetic fixtures verify the evaluator and model-card verifier but are not performance evidence."
+  },
+  "economic_evidence": {
+    "status": "not_available",
+    "uses_exact_stored_quotes": false,
+    "nflverse_schedule_lines_used_as_prices": false,
+    "price_availability": null,
+    "edge_distribution": null,
+    "line_movement": null,
+    "closing_line_value": null,
+    "drawdown": null,
+    "realized_roi": null
+  },
+  "phase5_game_environment_dependency": {
+    "eligible": false,
+    "status": "blocked",
+    "blockers": [
+      "No real timestamp-matched v0.2 walk-forward artifact set has been reviewed.",
+      "No benchmark has passed the predeclared aggregate, availability, interval, and subgroup gates on real data.",
+      "Fewer than two real independent test seasons are available."
+    ]
+  },
+  "promotion": {
+    "eligible": false,
+    "decision": "do_not_promote",
+    "stake_units": 0,
+    "blockers": [
+      "Phase 4 cannot authorize staking or model promotion.",
+      "The real timestamp-matched Phase 4 evidence set is absent.",
+      "Exact-price economic diagnostics are absent.",
+      "Prospective Phase 6 calibration, CLV, availability, and drawdown evidence is incomplete."
+    ]
+  },
+  "provider_requests_made": 0,
+  "paid_credits_used": 0,
+  "reproduction_command": "uv run nfl-bot model-card-review --artifact-dir data/artifacts/nfl-walk-forward-v0.1.0 --output-file data/artifacts/nfl-model-card-v0.1.0.json --evidence-kind real_timestamp_matched --selected-benchmark phase3_context_blend --reviewed-at <ISO-8601> --expected-source-commit <40-char-commit>",
+  "next_pr": "codex/nfl-phase5-opportunity-models",
+  "next_pr_boundary": "Phase 5.1 may build nflverse-based player opportunity distributions in zero-stake research mode. It cannot claim the Phase 4 game environment is validated or begin coupled pricing until this model card is regenerated from qualifying real evidence."
+}

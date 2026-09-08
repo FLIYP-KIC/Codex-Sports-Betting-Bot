@@ -26,6 +26,10 @@ model-backed edge exists).
   windows. Source records retain published/observed/fetched/valid timestamps and
   ambiguous or post-kickoff records are quarantined. No live context collector is
   enabled in this phase.
+- NFL pregame features: versioned immutable snapshots combine the Phase 1 nflverse
+  baseline with only cutoff-visible context, exact-role game-market consensus,
+  travel/rest, offensive-line continuity, and explicit missingness. The v0.2 path
+  remains zero-stake and excludes nflverse schedule lines as prices.
 - Role: selection and simulated tracking only. The repository never places wagers.
 
 ## Key Documents
@@ -149,6 +153,10 @@ nfl-bot ingest-context-fixture \
   --fixture-file tests/fixtures/nfl_context/nws_weather.json \
   --fetched-at 2026-09-09T00:02:00Z \
   --endpoint /fixtures/nfl-context/nws-weather.json
+
+# Deterministically reproduce a cutoff feature snapshot with zero provider I/O.
+nfl-bot build-pregame-feature-fixture \
+  --fixture-file tests/fixtures/nfl_features/pregame_t24_minimal.json
 
 nfl-bot build-feature-mart \
   --duckdb-path data/nfl/nfl_betting.duckdb \

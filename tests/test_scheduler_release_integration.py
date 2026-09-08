@@ -461,3 +461,141 @@ def test_nfl_context_snapshot_is_cutoff_queryable_idempotent_and_immutable() -> 
                 "WHERE provider_id = %s",
                 (f"official-release-player-{suffix}",),
             )
+
+
+def test_nfl_feature_snapshot_is_exact_idempotent_and_immutable() -> None:
+    store = _store()
+    suffix = uuid4().hex
+    provider_event_id = f"release-feature-{suffix}"
+    kickoff = datetime.now(timezone.utc) + timedelta(days=7)
+    cutoff = kickoff - timedelta(hours=24)
+    baseline_cutoff = cutoff - timedelta(days=1)
+    store.upsert_canonical_sports_participants(
+        [
+            {
+                "sport_key": "nfl",
+                "participant_type": "team",
+                "canonical_key": "nfl:team:SEA",
+                "display_name": "Seattle Seahawks",
+                "metadata": {"release_test": True},
+            },
+            {
+                "sport_key": "nfl",
+                "participant_type": "team",
+                "canonical_key": "nfl:team:LA",
+                "display_name": "Los Angeles Rams",
+                "metadata": {"release_test": True},
+            },
+        ]
+    )
+    store.upsert_canonical_sports_events(
+        [
+            {
+                "sport_key": "nfl",
+                "provider": "nflverse",
+                "provider_event_id": provider_event_id,
+                "season": kickoff.year,
+                "season_phase": "REG",
+                "week": 1,
+                "event_date": kickoff.date(),
+                "scheduled_start": kickoff,
+                "home_participant_key": "nfl:team:LA",
+                "away_participant_key": "nfl:team:SEA",
+                "venue_key": "release-venue",
+                "neutral_site": False,
+                "status": "scheduled",
+                "metadata": {"release_test": True},
+            }
+        ]
+    )
+    with store._connect() as conn:
+        event_id = conn.execute(
+            """
+            SELECT id FROM canonical_sports_events
+            WHERE sport_key = 'nfl' AND provider = 'nflverse'
+              AND provider_event_id = %s
+            """,
+            (provider_event_id,),
+        ).fetchone()[0]
+    record = {
+        "sport_key": "nfl",
+        "canonical_event_id": str(event_id),
+        "feature_version": "nfl-game-pregame-v0.2.0",
+        "cutoff_role": "t24",
+        "as_of": cutoff,
+        "source_cutoff": baseline_cutoff,
+        "features": {"market_home_win_probability": 0.5},
+        "missingness": {"market_moneyline": True},
+        "leakage_safe": True,
+        "canonical_event_start": kickoff,
+        "context_source_cutoff": None,
+        "market_source_cutoff": None,
+        "baseline_source_cutoff": baseline_cutoff,
+        "source_manifest": {
+            "release_test": True,
+            "nflverse_schedule_lines_used_as_prices": False,
+        },
+        "source_manifest_sha256": "d" * 64,
+        "feature_sha256": "e" * 64,
+        "operating_mode": "zero_stake_shadow",
+    }
+
+    assert store.insert_sports_feature_snapshot(record) == 1
+    assert store.insert_sports_feature_snapshot(record) == 0
+    persisted = store.fetch_sports_feature_snapshot(
+        canonical_event_id=str(event_id),
+        feature_version="nfl-game-pregame-v0.2.0",
+        cutoff_role="t24",
+        as_of=cutoff,
+    )
+    assert persisted and persisted["feature_sha256"] == "e" * 64
+    with pytest.raises(ValueError, match="divergent feature snapshot replay"):
+        store.insert_sports_feature_snapshot({**record, "feature_sha256": "f" * 64})
+    with pytest.raises(CheckViolation, match="nfl_v02_cutoff_check"):
+        store.insert_sports_feature_snapshot(
+            {
+                **record,
+                "cutoff_role": "t90",
+                "as_of": cutoff + timedelta(seconds=1),
+                "feature_sha256": "1" * 64,
+                "source_manifest_sha256": "2" * 64,
+            }
+        )
+    with pytest.raises(CheckViolation, match="nfl_v02_provenance_check"):
+        store.insert_sports_feature_snapshot(
+            {
+                **record,
+                "cutoff_role": "t90",
+                "as_of": kickoff - timedelta(minutes=90),
+                "source_manifest": {
+                    "release_test": True,
+                    "nflverse_schedule_lines_used_as_prices": True,
+                },
+                "feature_sha256": "3" * 64,
+                "source_manifest_sha256": "4" * 64,
+            }
+        )
+    with pytest.raises(CheckViolation, match="nfl_v02_provenance_check"):
+        store.insert_sports_feature_snapshot(
+            {
+                **record,
+                "cutoff_role": "t90",
+                "as_of": kickoff - timedelta(minutes=90),
+                "feature_sha256": None,
+                "source_manifest_sha256": None,
+            }
+        )
+    with pytest.raises(RaiseException, match="immutable"):
+        with store._connect() as conn:
+            conn.execute(
+                "UPDATE sports_feature_snapshots SET leakage_safe = false "
+                "WHERE canonical_event_id = %s AND feature_version = 'nfl-game-pregame-v0.2.0'",
+                (event_id,),
+            )
+    with pytest.raises(RaiseException, match="immutable"):
+        with store._connect() as conn:
+            conn.execute(
+                "DELETE FROM sports_feature_snapshots "
+                "WHERE canonical_event_id = %s AND feature_version = 'nfl-game-pregame-v0.2.0'",
+                (event_id,),
+            )

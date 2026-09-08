@@ -512,6 +512,107 @@ class PostgresStore:
         )
         return [dict(zip(fields, row, strict=True)) for row in rows]
 
+    def insert_sports_feature_snapshot(self, record: dict[str, Any]) -> int:
+        """Insert one immutable feature snapshot and fail on divergent replay."""
+
+        payload = {
+            **record,
+            "features": _json(record.get("features") or {}),
+            "missingness": _json(record.get("missingness") or {}),
+            "source_manifest": _json(record.get("source_manifest") or {}),
+        }
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO sports_feature_snapshots (
+                    sport_key, canonical_event_id, feature_version, cutoff_role,
+                    as_of, source_cutoff, features, missingness, leakage_safe,
+                    canonical_event_start, context_source_cutoff,
+                    market_source_cutoff, baseline_source_cutoff, source_manifest,
+                    source_manifest_sha256, feature_sha256, operating_mode
+                )
+                VALUES (
+                    %(sport_key)s, %(canonical_event_id)s, %(feature_version)s,
+                    %(cutoff_role)s, %(as_of)s, %(source_cutoff)s,
+                    %(features)s::jsonb, %(missingness)s::jsonb,
+                    %(leakage_safe)s, %(canonical_event_start)s,
+                    %(context_source_cutoff)s, %(market_source_cutoff)s,
+                    %(baseline_source_cutoff)s, %(source_manifest)s::jsonb,
+                    %(source_manifest_sha256)s, %(feature_sha256)s,
+                    %(operating_mode)s
+                )
+                ON CONFLICT DO NOTHING
+                RETURNING id
+                """,
+                payload,
+            ).fetchone()
+            if row is not None:
+                return 1
+            existing = conn.execute(
+                """
+                SELECT feature_sha256, source_manifest_sha256
+                FROM sports_feature_snapshots
+                WHERE sport_key = %(sport_key)s
+                  AND canonical_event_id = %(canonical_event_id)s
+                  AND feature_version = %(feature_version)s
+                  AND cutoff_role = %(cutoff_role)s
+                  AND as_of = %(as_of)s
+                """,
+                payload,
+            ).fetchone()
+        if existing is None:
+            raise RuntimeError("feature snapshot insert conflicted without an identity match")
+        if existing != (record["feature_sha256"], record["source_manifest_sha256"]):
+            raise ValueError("divergent feature snapshot replay against immutable stored hashes")
+        return 0
+
+    def fetch_sports_feature_snapshot(
+        self,
+        *,
+        canonical_event_id: str,
+        feature_version: str,
+        cutoff_role: str,
+        as_of: datetime,
+    ) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT sport_key, canonical_event_id, feature_version, cutoff_role,
+                       as_of, source_cutoff, features, missingness, leakage_safe,
+                       canonical_event_start, context_source_cutoff,
+                       market_source_cutoff, baseline_source_cutoff, source_manifest,
+                       source_manifest_sha256, feature_sha256, operating_mode
+                FROM sports_feature_snapshots
+                WHERE canonical_event_id = %s
+                  AND feature_version = %s
+                  AND cutoff_role = %s
+                  AND as_of = %s
+                """,
+                (canonical_event_id, feature_version, cutoff_role, as_of),
+            ).fetchone()
+        if row is None:
+            return None
+        fields = (
+            "sport_key",
+            "canonical_event_id",
+            "feature_version",
+            "cutoff_role",
+            "as_of",
+            "source_cutoff",
+            "features",
+            "missingness",
+            "leakage_safe",
+            "canonical_event_start",
+            "context_source_cutoff",
+            "market_source_cutoff",
+            "baseline_source_cutoff",
+            "source_manifest",
+            "source_manifest_sha256",
+            "feature_sha256",
+            "operating_mode",
+        )
+        return dict(zip(fields, row, strict=True))
+
     def upsert_games(self, games: Iterable[dict[str, Any]]) -> int:
         count = 0
         with self._connect() as conn:

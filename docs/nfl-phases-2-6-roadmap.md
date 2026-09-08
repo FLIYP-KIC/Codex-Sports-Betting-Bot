@@ -252,8 +252,30 @@ features:
   reports missing families explicitly.
 
 No live context transport is included. Travel/rest, offensive-line continuity,
-missingness features, and cutoff-specific feature snapshots remain scoped to the
-separate `codex/nfl-phase3-pregame-features` PR.
+missingness features, and cutoff-specific feature snapshots are delivered in the
+separate `codex/nfl-phase3-pregame-features` PR below.
+
+### Phase 3.2 delivered contract
+
+The pregame-feature PR completes Phase 3 without changing staking or acquiring new
+data:
+
+- versioned `nfl-game-pregame-v0.2.0` snapshots join the Phase 1 nflverse baseline
+  to cutoff-visible context, exact-role game-market consensus, and prior schedule;
+- fixed roles enforce their exact kickoff offsets, while open and close require an
+  explicit pre-kickoff decision time;
+- QB, roster, practice, injury, inactive, depth-chart, offensive-line, weather,
+  coaching, venue, travel, rest, and market features degrade to explicit
+  missingness and documented neutral values;
+- deterministic feature/source hashes and manifests preserve every selected input
+  identity while affirming that nflverse schedule lines were not used as prices;
+- realized weather, future updates, mismatched market identities, incomplete book
+  pairs, unapproved price providers, and postgame-corrected baselines cannot enter a
+  snapshot;
+- database constraints enforce cutoff order, canonical kickoff identity, zero-stake
+  operation, exact replay idempotency, and append-only NFL feature history;
+- a committed injected fixture and CLI command reproduce a snapshot with zero
+  credentials, provider requests, or paid credits.
 
 ## Phase 4 — walk-forward evaluation and market benchmarks
 
@@ -355,11 +377,12 @@ models and decision policies. This is paper tracking only.
 - A separate human-reviewed policy PR is required for any state beyond zero-stake
   shadow/paper tracking. Phase 6 itself cannot promote or automate wagering.
 
-## Phase 3 handoff dependency
+## Phase 4 handoff dependency
 
-Phase 3 should not start until Phase 2 main CI is green and the following artifacts
-exist on `main`: migrated immutable quote storage, all seven role contracts, event
-and player identity sync, quarantine diagnostics, injected featured/prop fixtures,
-quota/circuit reuse, and the zero-I/O credit estimator. The recommended next PR is
-`codex/nfl-phase3-context-contracts`, limited to point-in-time context schemas,
-source registry decisions, injected adapters, and cutoff audit primitives.
+Phase 4 should not start until both Phase 3 PRs and final `main` CI are green. Its
+inputs are the immutable v0.1 baseline, v0.2 cutoff snapshots, source manifests,
+explicit missingness, exact-role quotes, and adversarial leakage tests. The
+recommended next PR is `codex/nfl-phase4-walk-forward-benchmarks`, limited to frozen
+expanding splits, embargo auditing, champion/challenger predictions, calibration,
+interval coverage, and subgroup metrics. It must remain zero-stake and must not use
+nflverse schedule lines as timestamp-matched prices.

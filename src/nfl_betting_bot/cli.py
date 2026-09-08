@@ -14,7 +14,11 @@ from nfl_betting_bot.context import (
     ingest_nfl_context_snapshot,
     list_nfl_context_sources,
 )
-from nfl_betting_bot.features import build_nfl_game_feature_mart, feature_mart_payload
+from nfl_betting_bot.features import (
+    NFL_FEATURE_VERSION,
+    build_nfl_game_feature_mart,
+    feature_mart_payload,
+)
 from nfl_betting_bot.historical import (
     materialization_payload,
     materialize_nflverse_history,
@@ -34,6 +38,8 @@ from nfl_betting_bot.odds_snapshots import (
     NFL_PLAYER_PROP_MARKETS,
     estimate_nfl_snapshot_credits,
 )
+from nfl_betting_bot.pregame_features import build_nfl_pregame_feature_snapshot
+from sports_betting_core.domain import SnapshotRole
 
 
 app = typer.Typer(
@@ -173,6 +179,71 @@ def odds_credit_estimate(
     payload["provider_requests_made"] = 0
     payload["cataloged_base_prop_market_count"] = len(NFL_PLAYER_PROP_MARKETS)
     typer.echo(json.dumps(payload, indent=2))
+
+
+@app.command("build-pregame-feature-fixture")
+def build_pregame_feature_fixture(
+    fixture_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    persist: bool = typer.Option(
+        False,
+        help="Persist the immutable snapshot to Postgres after fixture-only construction.",
+    ),
+) -> None:
+    """Reproduce a Phase 3 snapshot from an injected fixture with zero provider I/O."""
+
+    payload = json.loads(fixture_file.read_text())
+    if not isinstance(payload, dict):
+        raise typer.BadParameter("fixture must contain a JSON object")
+    required = {
+        "event",
+        "cutoff_role",
+        "baseline_features",
+        "baseline_source_cutoff",
+        "context_records",
+        "market_quotes",
+        "prior_schedule_records",
+    }
+    missing = sorted(required - payload.keys())
+    if missing:
+        raise typer.BadParameter("fixture missing fields: " + ", ".join(missing))
+    try:
+        cutoff_role = SnapshotRole(str(payload["cutoff_role"]))
+    except ValueError as exc:
+        raise typer.BadParameter("fixture cutoff_role is invalid") from exc
+    snapshot = build_nfl_pregame_feature_snapshot(
+        event=payload["event"],
+        cutoff_role=cutoff_role,
+        baseline_features=payload["baseline_features"],
+        baseline_source_cutoff=payload["baseline_source_cutoff"],
+        context_records=payload["context_records"],
+        market_quotes=payload["market_quotes"],
+        prior_schedule_records=payload["prior_schedule_records"],
+        as_of=payload.get("as_of"),
+        baseline_feature_version=payload.get("baseline_feature_version", NFL_FEATURE_VERSION),
+    )
+    inserted = 0
+    if persist:
+        settings = load_settings()
+        if not settings.database_url:
+            raise typer.BadParameter("DATABASE_URL is required with --persist")
+        inserted = PostgresStore(settings.database_url).insert_sports_feature_snapshot(
+            snapshot.as_record()
+        )
+    typer.echo(
+        json.dumps(
+            {
+                "snapshot": snapshot.as_record(),
+                "source_manifest_sha256": snapshot.source_manifest_sha256,
+                "feature_sha256": snapshot.feature_sha256,
+                "persisted": persist,
+                "inserted": inserted,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+            default=str,
+        )
+    )
 
 
 @app.command("build-feature-mart")

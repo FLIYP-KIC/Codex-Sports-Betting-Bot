@@ -1,0 +1,43 @@
+[
+  {
+    "id": "odds-event-sea-lar",
+    "sport_key": "americanfootball_nfl",
+    "sport_title": "NFL",
+    "commence_time": "2026-09-10T00:20:00Z",
+    "home_team": "Los Angeles Rams",
+    "away_team": "Seattle Seahawks",
+    "bookmakers": [
+      {
+        "key": "fixturebook",
+        "title": "Fixture Book",
+        "last_update": "2026-09-09T00:18:00Z",
+        "markets": [
+          {
+            "key": "h2h",
+            "last_update": "2026-09-09T00:18:00Z",
+            "outcomes": [
+              {"name": "Los Angeles Rams", "price": -130},
+              {"name": "Seattle Seahawks", "price": 115}
+            ]
+          },
+          {
+            "key": "spreads",
+            "last_update": "2026-09-09T00:17:00Z",
+            "outcomes": [
+              {"name": "Los Angeles Rams", "price": -110, "point": -2.5},
+              {"name": "Seattle Seahawks", "price": -110, "point": 2.5}
+            ]
+          },
+          {
+            "key": "totals",
+            "last_update": "2026-09-09T00:16:00Z",
+            "outcomes": [
+              {"name": "Over", "price": -105, "point": 47.5},
+              {"name": "Under", "price": -115, "point": 47.5}
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

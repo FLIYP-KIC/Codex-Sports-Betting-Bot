@@ -1,6 +1,6 @@
 # Sports Data Source Catalog
 
-MLB sources checked June 4, 2026; NFL sources checked August 25, 2026. Use licensing
+MLB sources checked June 4, 2026; NFL sources checked September 7, 2026. Use licensing
 and provider terms before production use, especially for scraped or redistributable
 data.
 
@@ -53,7 +53,7 @@ Kaggle connection checks passed June 4, 2026:
 
 | Provider | Env Var | Primary Use | Notes |
 | --- | --- | --- | --- |
-| The Odds API | `THE_ODDS_API_KEY` | U.S. sportsbook odds, game markets, some props depending plan | Good first odds provider for MVP. |
+| The Odds API | `THE_ODDS_API_KEY` | U.S. sportsbook NFL/MLB game markets and event-level supported player props | NFL featured and prop payload contracts are fixture-tested. NFL live capture remains unauthorized until credits restore and a hard budget is approved. Current featured/event costs are estimated before I/O and reconciled from response headers. |
 | SportsDataIO | `SPORTSDATAIO_API_KEY` | MLB stats, injuries, projected/confirmed lineups, odds products | More complete but plan-gated. |
 | Odds-API.io | `ODDS_API_IO_KEY` | Alternative odds feed | Validate U.S. book and prop coverage before relying on it. |
 | SharpAPI | `SHARPAPI_KEY` | Shadow MLB moneyline, run-line, and total pricing | Free books are normalized only as complete main-market pairs; never actionable before promotion. |

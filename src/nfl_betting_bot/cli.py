@@ -6,11 +6,14 @@ from pathlib import Path
 
 import typer
 
+from mlb_betting_bot.config import load_settings
+from mlb_betting_bot.storage import PostgresStore
 from nfl_betting_bot.features import build_nfl_game_feature_mart, feature_mart_payload
 from nfl_betting_bot.historical import (
     materialization_payload,
     materialize_nflverse_history,
 )
+from nfl_betting_bot.identity import sync_nfl_identity_spine
 from nfl_betting_bot.modeling import (
     artifact_files_payload,
     load_nfl_feature_mart,
@@ -20,6 +23,10 @@ from nfl_betting_bot.modeling import (
 from nfl_betting_bot.nflverse import (
     download_nflverse_asset,
     list_nflverse_datasets,
+)
+from nfl_betting_bot.odds_snapshots import (
+    NFL_PLAYER_PROP_MARKETS,
+    estimate_nfl_snapshot_credits,
 )
 
 
@@ -58,6 +65,55 @@ def materialize_nflverse(
         pbp_files=pbp_file,
     )
     typer.echo(json.dumps(materialization_payload(result), indent=2))
+
+
+@app.command("sync-canonical-identities")
+def sync_canonical_identities(
+    duckdb_path: Path = typer.Option(
+        Path("data/nfl/nfl_betting.duckdb"), exists=True, dir_okay=False
+    ),
+    players_file: Path | None = typer.Option(None, exists=True, dir_okay=False),
+) -> None:
+    """Sync local nflverse teams, events, and optional players into canonical Postgres."""
+
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    result = sync_nfl_identity_spine(
+        PostgresStore(settings.database_url),
+        duckdb_path=duckdb_path,
+        players_file=players_file,
+    )
+    typer.echo(json.dumps(result.__dict__, indent=2))
+
+
+@app.command("odds-credit-estimate")
+def odds_credit_estimate(
+    event_count: int = typer.Option(..., min=1),
+    kickoff_clusters: int | None = typer.Option(
+        None,
+        min=1,
+        help="Distinct kickoff groups; omit for the conservative one-call-per-event ceiling.",
+    ),
+    player_prop_market: list[str] = typer.Option(
+        [],
+        "--player-prop-market",
+        help="Repeat for each event-level NFL prop market to include.",
+    ),
+    regions: str = typer.Option("us"),
+) -> None:
+    """Print the seven-role credit ceiling without credentials or network I/O."""
+
+    estimate = estimate_nfl_snapshot_credits(
+        event_count=event_count,
+        kickoff_clusters=kickoff_clusters,
+        player_prop_markets=tuple(player_prop_market),
+        regions=regions,
+    )
+    payload = estimate.as_dict()
+    payload["provider_requests_made"] = 0
+    payload["cataloged_base_prop_market_count"] = len(NFL_PLAYER_PROP_MARKETS)
+    typer.echo(json.dumps(payload, indent=2))
 
 
 @app.command("build-feature-mart")

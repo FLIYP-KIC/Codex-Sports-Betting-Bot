@@ -22,3 +22,35 @@ def test_sports_platform_migration_is_additive_and_cross_sport() -> None:
     assert "base_model_probability between" in sql
     assert "drop table" not in sql
     assert "nflverse" in sql
+
+
+def test_nfl_snapshot_migration_is_immutable_role_aware_and_leakage_safe() -> None:
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "infra"
+        / "postgres"
+        / "migrations"
+        / "017_nfl_odds_snapshots.sql"
+    )
+    sql = path.read_text().lower()
+    assert "provider_snapshot_at" in sql
+    assert "provider_sport_key" in sql
+    assert "provider_sport_key = 'americanfootball_nfl'" in sql
+    assert "provider_participant_name" in sql
+    assert "^[0-9a-f]{64}$" in sql
+    assert "requested_snapshot_at" in sql
+    assert "provider_market_updated_at" in sql
+    assert "provider_credit_event_id" in sql
+    assert "raw_provider_payload_id" in sql
+    assert "snapshot_role, observed_at" in sql
+    assert "provider_snapshot_at < provider_event_start" in sql
+    assert "observed_at <= provider_snapshot_at" in sql
+    assert "provider_snapshot_at <= requested_snapshot_at" in sql
+    assert "missed_snapshot_cutoff" in sql
+    assert "where sport_key <> 'nfl'" in sql
+    assert "where sport_key = 'nfl'" in sql
+    assert "sports_market_ingest_quarantine" in sql
+    assert "ambiguous_event" in sql
+    assert "ambiguous_player" in sql
+    assert "reject_nfl_market_snapshot_mutation" in sql
+    assert "drop table" not in sql

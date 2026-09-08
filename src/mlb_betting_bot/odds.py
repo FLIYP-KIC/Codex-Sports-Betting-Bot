@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from http.client import HTTPException
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
@@ -69,6 +71,7 @@ def _raise_safe_request_error(error: BaseException) -> None:
 class OddsAPIResponse:
     events: list[dict[str, Any]]
     usage: dict[str, int | None]
+    received_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 @dataclass(frozen=True)
@@ -98,6 +101,68 @@ class TheOddsAPIClient:
         odds_format: str = "american",
         bookmakers: tuple[str, ...] | None = None,
     ) -> OddsAPIResponse:
+        return self.fetch_sport_odds_with_usage(
+            sport_key="baseball_mlb",
+            regions=regions,
+            markets=markets,
+            odds_format=odds_format,
+            bookmakers=bookmakers,
+        )
+
+    def fetch_sport_odds_with_usage(
+        self,
+        *,
+        sport_key: str,
+        regions: str = "us",
+        markets: tuple[str, ...] = ("h2h", "spreads", "totals"),
+        odds_format: str = "american",
+        bookmakers: tuple[str, ...] | None = None,
+    ) -> OddsAPIResponse:
+        """Fetch featured markets for one explicit provider sport key."""
+
+        _validate_path_segment("sport_key", sport_key)
+        return self._fetch_odds_response(
+            endpoint=f"/sports/{sport_key}/odds",
+            regions=regions,
+            markets=markets,
+            odds_format=odds_format,
+            bookmakers=bookmakers,
+            expect_list=True,
+        )
+
+    def fetch_event_odds_with_usage(
+        self,
+        *,
+        sport_key: str,
+        event_id: str,
+        regions: str = "us",
+        markets: tuple[str, ...],
+        odds_format: str = "american",
+        bookmakers: tuple[str, ...] | None = None,
+    ) -> OddsAPIResponse:
+        """Fetch provider-supported markets, including props, for one event."""
+
+        _validate_path_segment("sport_key", sport_key)
+        _validate_path_segment("event_id", event_id)
+        return self._fetch_odds_response(
+            endpoint=f"/sports/{sport_key}/events/{event_id}/odds",
+            regions=regions,
+            markets=markets,
+            odds_format=odds_format,
+            bookmakers=bookmakers,
+            expect_list=False,
+        )
+
+    def _fetch_odds_response(
+        self,
+        *,
+        endpoint: str,
+        regions: str,
+        markets: tuple[str, ...],
+        odds_format: str,
+        bookmakers: tuple[str, ...] | None,
+        expect_list: bool,
+    ) -> OddsAPIResponse:
         _validate_odds_base_url(self.base_url)
         params = {
             "apiKey": self.api_key,
@@ -108,7 +173,7 @@ class TheOddsAPIClient:
         if bookmakers:
             params["bookmakers"] = ",".join(bookmakers)
 
-        url = f"{self.base_url}/sports/baseball_mlb/odds?{urlencode(params)}"
+        url = f"{self.base_url}{endpoint}?{urlencode(params)}"
         try:
             with self.opener(url, timeout=30) as response:
                 payload = read_limited_response(response).decode("utf-8")
@@ -116,9 +181,15 @@ class TheOddsAPIClient:
         except (HTTPError, URLError, HTTPException, TimeoutError, OSError) as error:
             _raise_safe_request_error(error)
         data = json.loads(payload)
-        if not isinstance(data, list):
-            raise ValueError("Expected odds API response to be a list")
-        return OddsAPIResponse(events=data, usage=usage)
+        if expect_list:
+            if not isinstance(data, list):
+                raise ValueError("Expected odds API response to be a list")
+            events = data
+        else:
+            if not isinstance(data, dict):
+                raise ValueError("Expected event odds API response to be an object")
+            events = [data]
+        return OddsAPIResponse(events=events, usage=usage)
 
 
 def _optional_int(value: str | None) -> int | None:
@@ -197,3 +268,8 @@ def _validate_odds_base_url(base_url: str) -> None:
         raise TheOddsAPIRequestError(
             "The Odds API base URL must use HTTPS without embedded credentials"
         ) from None
+
+
+def _validate_path_segment(name: str, value: str) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        raise ValueError(f"{name} contains unsupported characters")

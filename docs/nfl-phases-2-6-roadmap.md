@@ -1,0 +1,342 @@
+# NFL phases 2–6 execution roadmap
+
+## Operating boundary
+
+This roadmap continues the zero-stake NFL foundation merged in PR #22. It does not
+promote an NFL model, claim a betting edge, place a wager, or add a wager-placement
+path. Every prediction remains `zero_stake_shadow` with `stake_units = 0` through
+these phases. Promotion, if ever justified, is a later policy PR with explicit human
+approval.
+
+The source and time rules are fixed:
+
+- nflverse is the primary historical, schedule, play, player-stat, roster, and
+  cross-provider identity source;
+- nflverse schedule spread and total fields are diagnostic labels only and are not
+  timestamp-matched entry prices;
+- every market, availability, depth-chart, injury, inactive, weather, and lineup
+  input must carry the time at which it was knowable;
+- tests, CI, audits, builds, and health checks use injected fixtures and never call
+  a sports provider;
+- no live The Odds API request is authorized until credits are confirmed restored
+  and a hard credit budget is explicitly approved.
+
+## Delivery sequence
+
+| Phase | Recommended PR sequence | Outcome | Promotion state |
+| --- | --- | --- | --- |
+| 2 | One focused odds-snapshot PR | Immutable, point-in-time NFL markets and identities | Zero-stake shadow |
+| 3 | Context contracts/acquisition, then audited feature integration | Point-in-time QB, availability, weather, and situational inputs | Zero-stake shadow |
+| 4 | Walk-forward benchmark/evaluation PR, then model-card evidence PR | Calibrated champion/challenger evidence at fixed cutoffs | Zero-stake shadow |
+| 5 | Opportunity layer, coupled simulation, then prop-family validation PRs | Player-stat distributions and independently gated prop families | Zero-stake shadow |
+| 6 | Prospective collector/monitoring PR, then completed-season evidence PR | Fixed-cutoff 2026 paper record with CLV and calibration | Paper tracking only |
+
+Each PR starts from the latest `origin/main`, uses a `codex/` branch, remains
+independently revertible, and reports provider contacts and credits. Phase N+1 does
+not merge until Phase N's contract, provenance, and CI gates are green.
+
+### Planned PR ledger
+
+| Order | Proposed branch | Tracked deliverable | Required evidence before merge |
+| --- | --- | --- | --- |
+| 2.1 | `codex/nfl-phase2-odds-snapshots` | Current featured/prop provider contracts, nflverse identities, immutable quotes, quarantine, credit estimate | Fixture tests, migration replay, quota/circuit tests, zero provider calls |
+| 3.1 | `codex/nfl-phase3-context-contracts` | Source registry decisions plus raw QB, practice, injury, inactive, depth, weather, coaching, and venue contracts | Licensing review, injected source fixtures, identity quarantine, timestamp completeness |
+| 3.2 | `codex/nfl-phase3-pregame-features` | Versioned cutoff joins, missingness, travel/rest, line and QB context | Adversarial future-record tests and point-in-time feature reproduction |
+| 4.1 | `codex/nfl-phase4-walk-forward-benchmarks` | Expanding folds and Elo/linear/tree/Phase-1/market challengers | Frozen split manifest, embargo audit, calibration and subgroup reports |
+| 4.2 | `codex/nfl-phase4-model-card` | Reproducible metrics, artifact hashes, residual-risk decision | Independent holdout review; no promotion based on ROI alone |
+| 5.1 | `codex/nfl-phase5-opportunity-models` | Active/starter/play-volume and opportunity distributions | Position-specific coverage and error decomposition |
+| 5.2 | `codex/nfl-phase5-coupled-simulation` | Player draws coupled to game pace, margin, total, and team constraints | Joint-coherence invariants and reproducible simulation hashes |
+| 5.3+ | `codex/nfl-phase5-props-<family>` | Passing, rushing, receiving, kicking, TD, then defensive pricing | One independently reviewed scorecard per family and line range |
+| 6.1 | `codex/nfl-phase6-prospective-protocol` | Frozen cohort, scheduler, availability ledger, monitoring, zero-stake paper records | Explicit provider budget approval, failure drills, immutable cohort manifest |
+| 6.2 | `codex/nfl-phase6-evidence` | Completed prospective calibration, CLV, drawdown, availability, and ROI report | Predeclared sample gates completed; separate policy decision remains required |
+
+Source acquisition and model evaluation stay in separate PRs so a provider or
+licensing decision can be reverted without rewriting statistical evidence. Additive
+database migrations are rolled back operationally by disabling their writer and
+reverting application code; immutable audit rows are retained rather than deleted.
+Any paid context source in Phase 3 or provider spend in Phase 6 is a deliberate
+pause point for credentials, terms, and a hard budget.
+
+## Phase 2 — timestamped NFL market snapshots
+
+### Goal
+
+Build the market-data truth layer needed for honest backtests and prospective
+comparison. The layer captures NFL moneyline, spread, total, and provider-supported
+player prop quotes without treating any quote as actionable.
+
+### Reused platform services
+
+Phase 2 extends rather than replaces:
+
+- the injected The Odds API client and redacted HTTP error handling;
+- the atomic `provider_credit_events` preflight ledger and persistent terminal-error
+  circuit breaker;
+- `raw_provider_payloads` for immutable source provenance;
+- `canonical_sports_events`, `canonical_sports_participants`, and
+  `sports_provider_identity_mappings` for sport-scoped identity;
+- `sports_market_quotes` and the shared `SnapshotRole` contract;
+- nflverse schedule and player-ID assets for canonical event/player spines.
+
+### Snapshot contract
+
+| Role | Target meaning | Required time rule |
+| --- | --- | --- |
+| `open` | First captured pregame quote after a market is first observed | Capture and all provider updates precede kickoff |
+| `t72` | Requested 72 hours before scheduled kickoff | Same fixed-cutoff rule |
+| `t24` | Requested 24 hours before scheduled kickoff | Same fixed-cutoff rule |
+| `t90` | Requested 90 minutes before scheduled kickoff | Same fixed-cutoff rule |
+| `t30` | Requested 30 minutes before scheduled kickoff | Same fixed-cutoff rule |
+| `t5` | Requested 5 minutes before scheduled kickoff | Same fixed-cutoff rule |
+| `close` | Last accepted pregame observation | Strictly before kickoff; never an in-play quote |
+
+For fixed roles, `requested_snapshot_at` is the exact kickoff-relative cutoff and
+`provider_snapshot_at` is when the response was captured. The capture must be at or
+before the requested cutoff. A job that reaches the provider after its cutoff is
+quarantined as `missed_snapshot_cutoff`; it cannot silently become that role. For
+`open` and `close`, the request timestamp is the capture timestamp because those
+roles describe first/last scheduled collection rather than a fixed offset.
+
+The scheduler may coalesce games with the same kickoff cluster into one featured
+market request. The capture record still assigns roles per event. A delayed job does
+not relabel a later quote as an earlier cutoff. Missed roles remain missing and are
+reported as coverage gaps.
+
+Every accepted row preserves:
+
+- canonical and provider event identity;
+- canonical player identity for props;
+- provider sport/event, bookmaker key/title, provider market, canonical market,
+  selection, participant, period, line, and American price;
+- provider event start, exact requested cutoff, response capture time, bookmaker
+  update time, market update time, and the selected observation time;
+- snapshot role, raw payload foreign key and per-outcome SHA-256;
+- quota-ledger request foreign key and provider-reported or conservatively estimated
+  request credit cost.
+
+The idempotency key includes role, price, line, and provider observation time. An
+unchanged quote may therefore be retained once at each required role, while replaying
+the same fixture for the same role inserts no duplicate. NFL quote updates and
+deletes are rejected by the database.
+
+### Identity and quarantine rules
+
+1. nflverse schedule rows seed canonical teams and events. Schedule prices are not
+   copied into the quote layer.
+2. Provider events resolve by an existing validity-window mapping or by one unique
+   home/away/kickoff candidate within the documented tolerance.
+3. A successful event match writes reusable evidence to
+   `sports_provider_identity_mappings`.
+4. nflverse `gsis_id` is the canonical player key. Normalized player-name aliases
+   seed provider mappings; duplicate names remain `ambiguous`.
+5. Zero or multiple event/player candidates are written to
+   `sports_market_ingest_quarantine`; they never create a market quote.
+6. A capture at/after kickoff, a fixed-role capture after its requested cutoff, a
+   provider update at/after kickoff, or a provider update later than the response
+   capture time is quarantined and rejected.
+
+### Provider and credit contract
+
+The provider's featured `/odds` endpoint is used for `h2h`, `spreads`, and `totals`.
+Player props use the event-specific `/events/{eventId}/odds` endpoint. The current
+official cost is one credit per returned market per region for both current
+endpoints. Because event props multiply by games, roles, and requested markets, the
+planner reports a ceiling before any future execution path is considered.
+
+The fixture contracts mirror the endpoint difference documented by the provider:
+featured responses require a bookmaker `last_update`, while event-level prop
+responses may omit that field and instead require `last_update` on every market.
+
+The dry-run command needs no key and performs no network I/O:
+
+```bash
+uv run nfl-bot odds-credit-estimate \
+  --event-count 16 \
+  --kickoff-clusters 4 \
+  --player-prop-market player_pass_yds \
+  --player-prop-market player_rush_yds
+```
+
+For 16 games, four kickoff clusters, seven roles, one U.S. region, three featured
+markets, and two prop markets, the ceiling is:
+
+- featured: `7 × 4 × 3 = 84` credits;
+- props: `7 × 16 × 2 = 224` credits;
+- combined: `308` credits;
+- uncoalesced featured worst case: `7 × 16 × 3 = 336` credits before props.
+
+This estimate is not approval to spend credits. The catalog can expand, so execution
+must use the requested market set, provider-reported `x-requests-last`, the existing
+monthly/daily/reserve checks, and an explicitly approved hard cap.
+
+Official references:
+
+- [The Odds API v4 guide](https://the-odds-api.com/liveapi/guides/v4/)
+- [The Odds API market catalog](https://the-odds-api.com/sports-odds-data/betting-markets.html)
+
+### Phase 2 acceptance gates
+
+- All seven roles survive fixture replay as distinct immutable observations.
+- Same-role fixture replay is idempotent.
+- NFL featured and event-level prop fixtures normalize without network access.
+- Raw payload, request, credit, identity, book, line, price, selection, and provider
+  timestamps, including the exact requested cutoff, are queryable from every
+  accepted quote.
+- Ambiguous event and player mappings are quarantined.
+- Post-kickoff and future-relative-to-capture timestamps create no quotes.
+- A delayed fixed-role request is quarantined and cannot be relabeled as an earlier
+  cutoff.
+- Missing required provider or nflverse identity columns fail schema-contract tests.
+- A quota or circuit preflight rejection makes zero injected transport calls.
+- The dry-run estimator reports zero provider calls and a conservative ceiling.
+- Migrations apply twice; database uniqueness and immutability checks pass.
+- Python, dashboard, supply-chain, Compose, runtime-image, and secret checks pass.
+
+## Phase 3 — point-in-time NFL context
+
+### Goal
+
+Add the information that moves NFL prices most sharply while preserving publication,
+observation, and decision cutoffs. This phase changes features, not staking.
+
+### Inputs and ownership
+
+| Family | Primary source/derivation | Stored point-in-time facts |
+| --- | --- | --- |
+| QB and roster identity | nflverse players, rosters, weekly stats | Canonical player/team IDs, roster windows, prior usage |
+| Practice/injury | Reviewed official or licensed source adapter | Report status, body area, participation, publication and fetch times |
+| Official inactives | Reviewed official or licensed source adapter | Active/inactive state and publication time |
+| Depth chart/projected role | Timestamped source plus nflverse identity | Position, depth rank, starter probability, source confidence |
+| Weather | Venue coordinates plus forecast snapshots | Forecast issue time, valid time, wind, precipitation, temperature |
+| Coaching/scheme | Versioned manual/open source history | Coordinator/head coach validity windows and prior-only tendencies |
+| Travel/rest | Canonical schedule and venue geography | Days rest, time-zone displacement, distance, short-week flags |
+| Offensive line | Prior games plus timestamped availability | Expected starters, continuity, prior pressure/run-block proxies |
+
+### Implementation PRs
+
+1. `codex/nfl-phase3-context-contracts`: additive source registry, adapters,
+   immutable raw/context tables, canonical mappings, and injected fixtures.
+2. `codex/nfl-phase3-pregame-features`: cutoff joins into versioned snapshots,
+   source-cutoff audits, missingness indicators, and leakage adversarial tests.
+
+### Gates
+
+- Every record has provider `observed_at`, local `fetched_at`, and publication/valid
+  times where available.
+- Fixed roles reproduce from raw snapshots with no later record visible.
+- Final inactives never enter a 24h or 90m feature snapshot unless actually published
+  by that cutoff.
+- Realized weather, final participation, postgame stat corrections, and future
+  depth-chart changes fail leakage tests.
+- QB/team/player mappings are unique or quarantined; manual overrides are versioned
+  and evidenced.
+- Missing sources degrade to explicit missingness, never forward-fill from the future.
+
+## Phase 4 — walk-forward evaluation and market benchmarks
+
+### Goal
+
+Determine whether the game distribution model adds stable, calibrated information
+over simple and market baselines at each real decision cutoff.
+
+### Evaluation design
+
+- Expanding chronological folds with season/week boundaries and an embargo where
+  feature/label windows overlap.
+- Separate train, calibrate, and later untouched test intervals in every fold.
+- Identical raw snapshot and feature cutoff for champion and challengers.
+- Benchmarks: Elo-only, linear-only, tree-only, Phase 1 blend, market no-vig, and a
+  documented model/market blend.
+- Outcomes: margin and total MAE/RMSE, pinball loss, interval coverage, multiclass
+  Brier/log loss, ECE and reliability bins.
+- Subgroups: season, week, team, home/away, favorite/underdog, spread range, total
+  range, book coverage, QB-status state, weather severity, and cutoff role.
+- Economic diagnostics use the exact stored quote only: edge distribution, price
+  availability, line movement, CLV, drawdown, and ROI. They do not drive promotion
+  by themselves.
+
+### Gates
+
+- One command reproduces folds, features, predictions, metrics, and sanitized hashes.
+- No nflverse diagnostic line is used as an entry price or market feature.
+- Calibration does not use a holdout later reported as untouched.
+- Prediction interval coverage and subgroup calibration meet predeclared tolerances.
+- Results remain zero-stake if coverage, calibration, stability, or provenance is
+  inadequate, regardless of headline ROI.
+
+## Phase 5 — opportunity-first player distributions
+
+### Goal
+
+Produce coherent player-stat distributions rather than thin point estimates, then
+price prop families independently from the same game environment.
+
+### Model layers
+
+1. Active probability and official-inactive override at the decision cutoff.
+2. Starter/package probability and team play-volume distribution.
+3. Opportunity distributions: QB attempts; rush attempts; targets, routes and
+   receptions; kicking attempts; defensive snaps/tackles where data quality permits.
+4. Conditional efficiency distributions with hierarchical shrinkage by player,
+   position, team, opponent, and role.
+5. Coupling to the Phase 4 margin/total/pace simulation so player and team outcomes
+   remain coherent.
+6. Market pricing with pushes and discrete mass preserved.
+
+### Family rollout
+
+Validate in separate PRs: passing, rushing, receiving, kicking, touchdown, then
+defensive props. Alternate lines are a later extension of a passing base family, not
+evidence that the base family is valid.
+
+### Gates
+
+- Opportunity, efficiency, and game-environment errors are reported separately.
+- CRPS/pinball loss, interval coverage, calibration, and tail behavior are reviewed
+  per market family and line range.
+- Player identity, active status, and team assignment are correct at the cutoff.
+- Sparse or unsupported families remain unavailable rather than borrowing another
+  family's promotion result.
+- Same-game dependencies are simulated; independent marginal draws are not presented
+  as a coherent joint distribution.
+
+## Phase 6 — prospective 2026 paper tracking
+
+### Goal
+
+Create the first evidence that was genuinely available prospectively, with frozen
+models and decision policies. This is paper tracking only.
+
+### Protocol
+
+- Freeze model artifacts, feature versions, source contracts, calibration maps, and
+  cutoff policy before the tracked cohort.
+- Emit signed/hash-manifested zero-stake predictions at selected fixed roles.
+- Record offered book/line/price, availability, missing reasons, provider cost, model
+  probability, no-vig market probability, and later closing comparison.
+- Never rewrite a prediction, quote, feature, or unavailable-market outcome after the
+  cutoff.
+- Monitor data freshness, mapping coverage, quote coverage, latency, calibration,
+  edge decay, CLV, realized ROI, peak-to-trough drawdown, and subgroup counts.
+- Version any operational/model change as a new cohort; do not splice it into the
+  prior cohort.
+
+### Gates
+
+- Predeclared minimum overall and subgroup sample sizes are complete.
+- No quota overrun, unexplained ledger drift, post-kickoff input, or unresolved
+  identity ambiguity reaches a prediction.
+- Availability and missingness are reported alongside outcome metrics.
+- Calibration, interval coverage, CLV, drawdown, and realized results are stable
+  enough for review across weeks and key subgroups.
+- A separate human-reviewed policy PR is required for any state beyond zero-stake
+  shadow/paper tracking. Phase 6 itself cannot promote or automate wagering.
+
+## Phase 3 handoff dependency
+
+Phase 3 should not start until Phase 2 main CI is green and the following artifacts
+exist on `main`: migrated immutable quote storage, all seven role contracts, event
+and player identity sync, quarantine diagnostics, injected featured/prop fixtures,
+quota/circuit reuse, and the zero-I/O credit estimator. The recommended next PR is
+`codex/nfl-phase3-context-contracts`, limited to point-in-time context schemas,
+source registry decisions, injected adapters, and cutoff audit primitives.

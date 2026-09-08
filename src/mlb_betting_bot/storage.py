@@ -74,6 +74,242 @@ class PostgresStore:
             "fetched_at": row[3],
         }
 
+    def upsert_canonical_sports_participants(
+        self, records: Iterable[dict[str, Any]]
+    ) -> int:
+        count = 0
+        with self._connect() as conn:
+            for record in records:
+                conn.execute(
+                    """
+                    INSERT INTO canonical_sports_participants (
+                        sport_key, participant_type, canonical_key, display_name,
+                        metadata, updated_at
+                    )
+                    VALUES (
+                        %(sport_key)s, %(participant_type)s, %(canonical_key)s,
+                        %(display_name)s, %(metadata)s::jsonb, now()
+                    )
+                    ON CONFLICT (sport_key, participant_type, canonical_key) DO UPDATE SET
+                        display_name = EXCLUDED.display_name,
+                        metadata = EXCLUDED.metadata,
+                        updated_at = now()
+                    """,
+                    {**record, "metadata": _json(record.get("metadata") or {})},
+                )
+                count += 1
+        return count
+
+    def upsert_canonical_sports_events(self, records: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn:
+            for record in records:
+                conn.execute(
+                    """
+                    INSERT INTO canonical_sports_events (
+                        sport_key, provider, provider_event_id, season, season_phase,
+                        week, event_date, scheduled_start, home_participant_key,
+                        away_participant_key, venue_key, neutral_site, status,
+                        metadata, updated_at
+                    )
+                    VALUES (
+                        %(sport_key)s, %(provider)s, %(provider_event_id)s, %(season)s,
+                        %(season_phase)s, %(week)s, %(event_date)s, %(scheduled_start)s,
+                        %(home_participant_key)s, %(away_participant_key)s,
+                        %(venue_key)s, %(neutral_site)s, %(status)s,
+                        %(metadata)s::jsonb, now()
+                    )
+                    ON CONFLICT (sport_key, provider, provider_event_id) DO UPDATE SET
+                        season = EXCLUDED.season,
+                        season_phase = EXCLUDED.season_phase,
+                        week = EXCLUDED.week,
+                        event_date = EXCLUDED.event_date,
+                        scheduled_start = EXCLUDED.scheduled_start,
+                        home_participant_key = EXCLUDED.home_participant_key,
+                        away_participant_key = EXCLUDED.away_participant_key,
+                        venue_key = EXCLUDED.venue_key,
+                        neutral_site = EXCLUDED.neutral_site,
+                        status = EXCLUDED.status,
+                        metadata = EXCLUDED.metadata,
+                        updated_at = now()
+                    """,
+                    {**record, "metadata": _json(record.get("metadata") or {})},
+                )
+                count += 1
+        return count
+
+    def fetch_canonical_sports_events(
+        self,
+        *,
+        sport_key: str,
+        start_at: datetime,
+        end_at: datetime,
+    ) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, provider, provider_event_id, scheduled_start,
+                       home_participant_key, away_participant_key,
+                       sport_key || ':' || provider || ':' || provider_event_id AS canonical_key
+                FROM canonical_sports_events
+                WHERE sport_key = %s
+                  AND scheduled_start >= %s
+                  AND scheduled_start <= %s
+                ORDER BY scheduled_start, provider_event_id
+                """,
+                (sport_key, start_at, end_at),
+            ).fetchall()
+        return [
+            {
+                "id": str(row[0]),
+                "provider": row[1],
+                "provider_event_id": row[2],
+                "scheduled_start": row[3],
+                "home_participant_key": row[4],
+                "away_participant_key": row[5],
+                "canonical_key": row[6],
+            }
+            for row in rows
+        ]
+
+    def upsert_sports_provider_identity_mappings(
+        self, records: Iterable[dict[str, Any]]
+    ) -> int:
+        count = 0
+        with self._connect() as conn:
+            for record in records:
+                conn.execute(
+                    """
+                    INSERT INTO sports_provider_identity_mappings (
+                        sport_key, entity_type, provider, provider_id, canonical_key,
+                        mapping_status, valid_from, valid_to, evidence
+                    )
+                    VALUES (
+                        %(sport_key)s, %(entity_type)s, %(provider)s, %(provider_id)s,
+                        %(canonical_key)s, %(mapping_status)s, %(valid_from)s,
+                        %(valid_to)s, %(evidence)s::jsonb
+                    )
+                    ON CONFLICT (
+                        sport_key, entity_type, provider, provider_id, canonical_key
+                    ) DO UPDATE SET
+                        mapping_status = EXCLUDED.mapping_status,
+                        valid_from = EXCLUDED.valid_from,
+                        valid_to = EXCLUDED.valid_to,
+                        evidence = EXCLUDED.evidence
+                    """,
+                    {**record, "evidence": _json(record.get("evidence") or {})},
+                )
+                count += 1
+        return count
+
+    def fetch_sports_provider_identity_mappings(
+        self,
+        *,
+        sport_key: str,
+        entity_type: str,
+        provider: str,
+        provider_id: str,
+        observed_at: datetime,
+    ) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT canonical_key, mapping_status, evidence
+                FROM sports_provider_identity_mappings
+                WHERE sport_key = %s
+                  AND entity_type = %s
+                  AND provider = %s
+                  AND provider_id = %s
+                  AND (valid_from IS NULL OR valid_from <= %s)
+                  AND (valid_to IS NULL OR valid_to >= %s)
+                ORDER BY canonical_key
+                """,
+                (
+                    sport_key,
+                    entity_type,
+                    provider,
+                    provider_id,
+                    observed_at,
+                    observed_at,
+                ),
+            ).fetchall()
+        return [
+            {"canonical_key": row[0], "mapping_status": row[1], "evidence": row[2] or {}}
+            for row in rows
+        ]
+
+    def insert_sports_market_quotes(self, records: Iterable[dict[str, Any]]) -> int:
+        inserted = 0
+        with self._connect() as conn:
+            for record in records:
+                row = conn.execute(
+                    """
+                    INSERT INTO sports_market_quotes (
+                        sport_key, canonical_event_id, provider, provider_event_id,
+                        provider_sport_key, bookmaker, bookmaker_title, market_key,
+                        provider_market_key,
+                        period_key, participant_key, selection_key,
+                        provider_selection_name, provider_participant_id,
+                        provider_participant_name, line, american_odds, snapshot_role,
+                        observed_at, provider_event_start, provider_snapshot_at,
+                        requested_snapshot_at,
+                        provider_bookmaker_updated_at, provider_market_updated_at,
+                        provider_credit_event_id, provider_credit_cost,
+                        raw_provider_payload_id, raw_outcome_sha256, raw
+                    )
+                    VALUES (
+                        %(sport_key)s, %(canonical_event_id)s, %(provider)s,
+                        %(provider_event_id)s, %(provider_sport_key)s,
+                        %(bookmaker)s, %(bookmaker_title)s,
+                        %(market_key)s, %(provider_market_key)s, %(period_key)s,
+                        %(participant_key)s, %(selection_key)s,
+                        %(provider_selection_name)s, %(provider_participant_id)s,
+                        %(provider_participant_name)s, %(line)s, %(american_odds)s,
+                        %(snapshot_role)s, %(observed_at)s, %(provider_event_start)s,
+                        %(provider_snapshot_at)s, %(requested_snapshot_at)s,
+                        %(provider_bookmaker_updated_at)s,
+                        %(provider_market_updated_at)s, %(provider_credit_event_id)s,
+                        %(provider_credit_cost)s, %(raw_provider_payload_id)s,
+                        %(raw_outcome_sha256)s, %(raw)s::jsonb
+                    )
+                    ON CONFLICT DO NOTHING
+                    RETURNING id
+                    """,
+                    {**record, "raw": _json(record.get("raw") or {})},
+                ).fetchone()
+                inserted += row is not None
+        return inserted
+
+    def insert_sports_market_ingest_quarantine(
+        self, records: Iterable[dict[str, Any]]
+    ) -> int:
+        inserted = 0
+        with self._connect() as conn:
+            for record in records:
+                row = conn.execute(
+                    """
+                    INSERT INTO sports_market_ingest_quarantine (
+                        sport_key, provider, provider_event_id, entity_type,
+                        provider_entity_id, provider_entity_name, reason_code,
+                        snapshot_role, provider_snapshot_at, provider_event_start,
+                        requested_snapshot_at, raw_provider_payload_id, details
+                    )
+                    VALUES (
+                        %(sport_key)s, %(provider)s, %(provider_event_id)s,
+                        %(entity_type)s, %(provider_entity_id)s,
+                        %(provider_entity_name)s, %(reason_code)s,
+                        %(snapshot_role)s, %(provider_snapshot_at)s,
+                        %(provider_event_start)s, %(requested_snapshot_at)s,
+                        %(raw_provider_payload_id)s, %(details)s::jsonb
+                    )
+                    ON CONFLICT DO NOTHING
+                    RETURNING id
+                    """,
+                    {**record, "details": _json(record.get("details") or {})},
+                ).fetchone()
+                inserted += row is not None
+        return inserted
+
     def upsert_games(self, games: Iterable[dict[str, Any]]) -> int:
         count = 0
         with self._connect() as conn:

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
-from uuid import uuid4
+from datetime import date, datetime, timedelta, timezone
+from uuid import UUID, uuid4
 
 import pytest
+from psycopg.errors import CheckViolation, RaiseException
 
 from mlb_betting_bot.config import load_settings
 from mlb_betting_bot.storage import PostgresStore
@@ -118,4 +119,175 @@ def test_scheduled_notification_claim_is_at_most_once_for_all_terminal_states() 
             conn.execute(
                 "DELETE FROM telegram_messages WHERE notification_key IN (%s, %s)",
                 (sent_key, error_key),
+            )
+
+
+def test_nfl_market_snapshot_is_database_idempotent_and_immutable() -> None:
+    store = _store()
+    suffix = uuid4().hex
+    provider_event_id = f"release-nfl-{suffix}"
+    canonical_key = f"nfl:nflverse:{provider_event_id}"
+    kickoff = datetime.now(timezone.utc) + timedelta(days=7)
+    observed_at = kickoff - timedelta(hours=24, minutes=2)
+    captured_at = kickoff - timedelta(hours=24)
+    credit_event_id = str(uuid4())
+
+    store.upsert_canonical_sports_participants(
+        [
+            {
+                "sport_key": "nfl",
+                "participant_type": "team",
+                "canonical_key": "nfl:team:SEA",
+                "display_name": "Seattle Seahawks",
+                "metadata": {"release_test": True},
+            },
+            {
+                "sport_key": "nfl",
+                "participant_type": "team",
+                "canonical_key": "nfl:team:LA",
+                "display_name": "Los Angeles Rams",
+                "metadata": {"release_test": True},
+            },
+        ]
+    )
+    store.upsert_canonical_sports_events(
+        [
+            {
+                "sport_key": "nfl",
+                "provider": "nflverse",
+                "provider_event_id": provider_event_id,
+                "season": kickoff.year,
+                "season_phase": "REG",
+                "week": 1,
+                "event_date": kickoff.date(),
+                "scheduled_start": kickoff,
+                "home_participant_key": "nfl:team:LA",
+                "away_participant_key": "nfl:team:SEA",
+                "venue_key": None,
+                "neutral_site": False,
+                "status": "scheduled",
+                "metadata": {"release_test": True},
+            }
+        ]
+    )
+    raw_payload_id = store.save_raw_payload(
+        "the_odds_api",
+        "/fixture/nfl",
+        {"regions": "us"},
+        {"events": [], "release_test": True},
+    )
+    with store._connect() as conn:
+        event_id = conn.execute(
+            """
+            SELECT id FROM canonical_sports_events
+            WHERE sport_key = 'nfl' AND provider = 'nflverse' AND provider_event_id = %s
+            """,
+            (provider_event_id,),
+        ).fetchone()[0]
+        conn.execute(
+            """
+            INSERT INTO provider_credit_events (
+                id, provider, consumer_id, category, endpoint, markets, regions,
+                expected_credits, monthly_limit, daily_limit, protected_reserve,
+                billing_period, status, requested_at, finished_at
+            )
+            VALUES (
+                %s, 'the_odds_api', 'release-test', 'nfl_t24', '/fixture/nfl',
+                ARRAY['spreads'], 'us', 1, 500, 20, 5, %s, 'success', %s, %s
+            )
+            """,
+            (credit_event_id, date.today().replace(day=1), captured_at, captured_at),
+        )
+
+    record = {
+        "sport_key": "nfl",
+        "canonical_event_id": str(event_id),
+        "provider": "the_odds_api",
+        "provider_event_id": f"odds-{provider_event_id}",
+        "provider_sport_key": "americanfootball_nfl",
+        "bookmaker": "fixturebook",
+        "bookmaker_title": "Fixture Book",
+        "market_key": "spread",
+        "provider_market_key": "spreads",
+        "period_key": "full_game",
+        "participant_key": "nfl:team:LA",
+        "selection_key": "home",
+        "provider_selection_name": "Los Angeles Rams",
+        "provider_participant_id": "losangelesrams",
+        "provider_participant_name": "Los Angeles Rams",
+        "line": -2.5,
+        "american_odds": -110,
+        "snapshot_role": "t24",
+        "observed_at": observed_at,
+        "provider_event_start": kickoff,
+        "provider_snapshot_at": captured_at,
+        "requested_snapshot_at": kickoff - timedelta(hours=24),
+        "provider_bookmaker_updated_at": observed_at,
+        "provider_market_updated_at": observed_at,
+        "provider_credit_event_id": credit_event_id,
+        "provider_credit_cost": 1,
+        "raw_provider_payload_id": raw_payload_id,
+        "raw_outcome_sha256": "a" * 64,
+        "raw": {"release_test": True, "canonical_key": canonical_key},
+    }
+
+    assert store.insert_sports_market_quotes([record]) == 1
+    assert store.insert_sports_market_quotes([record]) == 0
+    with store._connect() as conn:
+        persisted = conn.execute(
+            """
+            SELECT provider_sport_key, provider_event_id, participant_key,
+                   provider_participant_name, bookmaker, provider_selection_name,
+                   line, american_odds, snapshot_role, observed_at,
+                   provider_snapshot_at, requested_snapshot_at,
+                   raw_provider_payload_id, provider_credit_event_id,
+                   provider_credit_cost, raw_outcome_sha256
+            FROM sports_market_quotes
+            WHERE canonical_event_id = %s
+            """,
+            (event_id,),
+        ).fetchone()
+    assert persisted == (
+        "americanfootball_nfl",
+        f"odds-{provider_event_id}",
+        "nfl:team:LA",
+        "Los Angeles Rams",
+        "fixturebook",
+        "Los Angeles Rams",
+        -2.5,
+        -110,
+        "t24",
+        observed_at,
+        captured_at,
+        kickoff - timedelta(hours=24),
+        raw_payload_id,
+        UUID(credit_event_id),
+        1,
+        "a" * 64,
+    )
+    with pytest.raises(CheckViolation, match="sports_market_quotes_nfl_pregame_check"):
+        store.insert_sports_market_quotes(
+            [
+                {
+                    **record,
+                    "snapshot_role": "close",
+                    "observed_at": kickoff,
+                    "provider_snapshot_at": kickoff,
+                    "requested_snapshot_at": kickoff,
+                    "provider_bookmaker_updated_at": kickoff,
+                    "provider_market_updated_at": kickoff,
+                }
+            ]
+        )
+    with pytest.raises(RaiseException, match="immutable"):
+        with store._connect() as conn:
+            conn.execute(
+                "UPDATE sports_market_quotes SET american_odds = -105 WHERE canonical_event_id = %s",
+                (event_id,),
+            )
+    with pytest.raises(RaiseException, match="immutable"):
+        with store._connect() as conn:
+            conn.execute(
+                "DELETE FROM sports_market_quotes WHERE canonical_event_id = %s",
+                (event_id,),
             )

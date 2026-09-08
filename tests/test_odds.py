@@ -56,6 +56,43 @@ def test_odds_client_keeps_injected_transport_and_parses_usage() -> None:
     assert "apiKey=test-key" in requests[0][0]
 
 
+def test_odds_client_uses_injected_event_transport_for_nfl_props() -> None:
+    requests: list[str] = []
+
+    def opener(url: str, *, timeout: int):
+        requests.append(url)
+        assert timeout == 30
+        return _Response(
+            {"id": "event-1", "bookmakers": []},
+            {
+                "x-requests-remaining": "97",
+                "x-requests-used": "3",
+                "x-requests-last": "2",
+            },
+        )
+
+    response = TheOddsAPIClient("fixture-key", opener=opener).fetch_event_odds_with_usage(
+        sport_key="americanfootball_nfl",
+        event_id="event-1",
+        markets=("player_pass_yds", "player_rush_yds"),
+    )
+
+    assert response.events == [{"id": "event-1", "bookmakers": []}]
+    assert response.usage["requests_last"] == 2
+    assert "/sports/americanfootball_nfl/events/event-1/odds?" in requests[0]
+    assert "markets=player_pass_yds%2Cplayer_rush_yds" in requests[0]
+
+
+def test_odds_client_rejects_unsafe_provider_path_before_transport() -> None:
+    client = TheOddsAPIClient(
+        "secret",
+        opener=lambda *_args, **_kwargs: pytest.fail("transport must not be called"),
+    )
+
+    with pytest.raises(ValueError, match="sport_key"):
+        client.fetch_sport_odds_with_usage(sport_key="americanfootball_nfl/../../sports")
+
+
 @pytest.mark.parametrize(
     ("error", "expected_message"),
     [

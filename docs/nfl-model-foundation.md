@@ -162,6 +162,9 @@ Inspect `metrics.promotion` before any downstream use. V0.1 always reports
 
 ## Phased route to the complete NFL system
 
+The detailed implementation sequence and acceptance gates for phases 2–6 are in
+[`docs/nfl-phases-2-6-roadmap.md`](nfl-phases-2-6-roadmap.md).
+
 1. Add scheduled nflverse refresh jobs, schema-drift alerts, provider identity
    mappings, and per-season checksum inventory.
 2. Capture open, 72h, 24h, 90m, 30m, 5m, and close odds snapshots for NFL ML,

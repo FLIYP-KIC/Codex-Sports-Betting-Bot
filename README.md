@@ -15,8 +15,12 @@ model-backed edge exists).
 - NFL: nflverse historical ingestion, leakage-safe team/game features, and a
   probability-first moneyline/spread/total game distribution model. NFL output is
   forced zero-stake shadow research until its documented promotion gates pass.
-- NFL player props: canonical storage is ready, but projection, point-in-time
-  availability, and price evaluation are intentionally deferred.
+- NFL odds: immutable open/72h/24h/90m/30m/5m/close fixture-tested storage supports
+  moneyline, spread, total, and provider-supported player prop quotes, with exact
+  requested cutoffs and delayed-capture quarantine. Live capture remains disabled
+  pending restored credits and an approved hard budget.
+- NFL player props: price and player-identity ingestion are ready, but projection,
+  point-in-time availability, and price evaluation are intentionally deferred.
 - Role: selection and simulated tracking only. The repository never places wagers.
 
 ## Key Documents
@@ -26,6 +30,7 @@ model-backed edge exists).
 - [Historical data pipeline](docs/historical-data-pipeline.md)
 - [Architecture](docs/architecture.md)
 - [NFL model foundation](docs/nfl-model-foundation.md)
+- [NFL phases 2–6 execution roadmap](docs/nfl-phases-2-6-roadmap.md)
 - [Prediction model v0.3](docs/model-v0.3.md)
 - [Pregame context and weather](docs/pregame-context.md)
 - [Modern odds and Statcast roadmap](docs/odds-statcast-roadmap.md)
@@ -99,6 +104,7 @@ schedules and play-by-play. Downloads are checksum-manifested under ignored loca
 ```bash
 nfl-bot sources
 nfl-bot fetch-nflverse schedules --output-dir data/nflverse
+nfl-bot fetch-nflverse players --output-dir data/nflverse
 
 for season in {2016..2025}; do
   nfl-bot fetch-nflverse pbp --season "$season" --output-dir data/nflverse
@@ -118,6 +124,18 @@ nfl-bot materialize-nflverse \
   --pbp-file data/nflverse/pbp/2025/play_by_play_2025.parquet \
   --duckdb-path data/nfl/nfl_betting.duckdb
 
+# Sync only local nflverse identities to canonical Postgres; no sportsbook call.
+nfl-bot sync-canonical-identities \
+  --duckdb-path data/nfl/nfl_betting.duckdb \
+  --players-file data/nflverse/players/players.parquet
+
+# Zero-I/O estimate for all seven required roles.
+nfl-bot odds-credit-estimate \
+  --event-count 16 \
+  --kickoff-clusters 4 \
+  --player-prop-market player_pass_yds \
+  --player-prop-market player_rush_yds
+
 nfl-bot build-feature-mart \
   --duckdb-path data/nfl/nfl_betting.duckdb \
   --start-season 2016 \
@@ -128,9 +146,10 @@ nfl-bot train-game-model \
   --output-dir data/artifacts/models
 ```
 
-See [the NFL foundation document](docs/nfl-model-foundation.md) for the cutoff
-rules, market semantics, evaluation design, current evidence, and phased route to
-player props and prospective paper tracking.
+See [the NFL foundation document](docs/nfl-model-foundation.md) and the
+[phases 2–6 execution roadmap](docs/nfl-phases-2-6-roadmap.md) for cutoff rules,
+market semantics, credit safety, current evidence, and the route to point-in-time
+context, player props, and prospective paper tracking.
 
 Connect an existing, secured Firecrawl instance only after it is version-pinned,
 authenticated, and published on loopback or an internal network. Set

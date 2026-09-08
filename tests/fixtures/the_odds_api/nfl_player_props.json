@@ -1,0 +1,31 @@
+{
+  "id": "odds-event-buf-ne",
+  "sport_key": "americanfootball_nfl",
+  "sport_title": "NFL",
+  "commence_time": "2026-10-04T17:00:00Z",
+  "home_team": "Buffalo Bills",
+  "away_team": "New England Patriots",
+  "bookmakers": [
+    {
+      "key": "fixturebook",
+      "title": "Fixture Book",
+      "markets": [
+        {
+          "key": "player_pass_yds",
+          "last_update": "2026-10-04T15:28:00Z",
+          "outcomes": [
+            {"name": "Over", "description": "Josh Allen", "price": -115, "point": 262.5},
+            {"name": "Under", "description": "Josh Allen", "price": -105, "point": 262.5}
+          ]
+        },
+        {
+          "key": "player_anytime_td",
+          "last_update": "2026-10-04T15:27:00Z",
+          "outcomes": [
+            {"name": "Yes", "description": "Josh Allen", "price": 165}
+          ]
+        }
+      ]
+    }
+  ]
+}

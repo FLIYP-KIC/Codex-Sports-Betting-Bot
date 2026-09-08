@@ -309,6 +309,36 @@ over simple and market baselines at each real decision cutoff.
 - Results remain zero-stake if coverage, calibration, stability, or provenance is
   inadequate, regardless of headline ROI.
 
+### Phase 4.1 delivered contract
+
+The walk-forward benchmark PR delivers the statistical evaluation engine without
+claiming real-world performance:
+
+- one offline command validates a prepared v0.2 evaluation frame and writes hashed
+  canonical features, predictions, metrics, split manifests, and provenance;
+- each cutoff role has independent expanding train/calibration/test streams and a
+  frozen seven-day embargo audit;
+- Elo-only, linear-only, tree-only, Phase 1 blend, Phase 3 context blend, market
+  no-vig, and calibration-selected model/market blend benchmarks are evaluated;
+- empirical paired residual simulation preserves coherent scores, NFL ties, and
+  spread/total pushes;
+- per-class isotonic calibration is fitted only on the calibration season, uses an
+  explicit identity fallback for inadequate classes, and never sees test outcomes;
+- metrics include probability availability, Brier/log loss, ECE/reliability bins,
+  point and pinball error, interval coverage, and minimum-sample subgroup reports;
+- adversarial tests prove that test-season outcomes cannot alter predictions,
+  cutoff streams cannot mix, missing markets cannot become prices, and schema or
+  provenance drift fails closed;
+- learned models exclude all market columns, nflverse diagnostic lines remain
+  prohibited, all tests use synthetic/injected data, and artifacts record zero
+  provider requests, zero paid credits, and zero stake.
+
+The fixture evidence validates implementation only. Phase 4.2 must independently
+review a real timestamp-matched artifact set, document economic evidence only where
+exact stored prices exist, and issue a model-card decision that remains ineligible
+unless every predeclared provenance, calibration, coverage, stability, and sample
+gate passes.
+
 ## Phase 5 — opportunity-first player distributions
 
 ### Goal
@@ -377,12 +407,13 @@ models and decision policies. This is paper tracking only.
 - A separate human-reviewed policy PR is required for any state beyond zero-stake
   shadow/paper tracking. Phase 6 itself cannot promote or automate wagering.
 
-## Phase 4 handoff dependency
+## Phase 4.2 handoff dependency
 
-Phase 4 should not start until both Phase 3 PRs and final `main` CI are green. Its
-inputs are the immutable v0.1 baseline, v0.2 cutoff snapshots, source manifests,
-explicit missingness, exact-role quotes, and adversarial leakage tests. The
-recommended next PR is `codex/nfl-phase4-walk-forward-benchmarks`, limited to frozen
-expanding splits, embargo auditing, champion/challenger predictions, calibration,
-interval coverage, and subgroup metrics. It must remain zero-stake and must not use
-nflverse schedule lines as timestamp-matched prices.
+Phase 4.2 should start only after the Phase 4.1 PR and final `main` CI are green. Its
+inputs are a real immutable v0.2 evaluation export plus the Phase 4.1 split,
+prediction, metric, and provenance artifacts. The recommended next PR is
+`codex/nfl-phase4-model-card`, limited to artifact verification, independent-holdout
+review, explicit gate decisions, economic diagnostics backed only by exact stored
+quotes, and residual-risk documentation. It must not manufacture evidence from the
+synthetic fixtures, relax a predeclared gate after seeing results, promote on ROI
+alone, spend provider credits, or change the zero-stake boundary.

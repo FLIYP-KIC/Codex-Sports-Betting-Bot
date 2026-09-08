@@ -162,6 +162,22 @@ markets. A thin point estimate is not sufficient.
 
 ## Evaluation evidence
 
+Phase 4.1 adds the offline `nfl-walk-forward-v0.1.0` evaluator for immutable v0.2
+cutoff frames. It isolates every cutoff role, freezes expanding train/calibration/
+test manifests with seven-day embargoes, compares Elo, linear, tree, Phase 1,
+Phase 3, market, and model/market benchmarks, and records calibration, interval,
+and subgroup evidence. Market columns are excluded from learned model features;
+missing markets remain unavailable rather than becoming artificial prices. The
+full contract and reproduction command are in
+[`docs/nfl-walk-forward-benchmarks.md`](nfl-walk-forward-benchmarks.md).
+
+The committed Phase 4.1 fixture is an implementation test, not performance evidence.
+A real timestamp-matched v0.2 artifact set and independent Phase 4.2 model-card
+review are still required. The evaluator therefore always reports ineligible,
+zero-stake output.
+
+### Phase 1 smoke evidence
+
 The reproducible 2016–2025 smoke run used:
 
 - training: seasons through 2023, 2,095 games;

@@ -39,6 +39,12 @@ from nfl_betting_bot.odds_snapshots import (
     estimate_nfl_snapshot_credits,
 )
 from nfl_betting_bot.pregame_features import build_nfl_pregame_feature_snapshot
+from nfl_betting_bot.walk_forward import (
+    NFLWalkForwardConfig,
+    load_nfl_walk_forward_frame,
+    run_nfl_walk_forward_benchmarks,
+    save_nfl_walk_forward_artifacts,
+)
 from sports_betting_core.domain import SnapshotRole
 
 
@@ -242,6 +248,57 @@ def build_pregame_feature_fixture(
             },
             indent=2,
             default=str,
+        )
+    )
+
+
+@app.command("walk-forward-benchmarks")
+def walk_forward_benchmarks(
+    input_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    output_dir: Path = typer.Option(..., file_okay=False),
+    test_season: list[int] = typer.Option(
+        [],
+        "--test-season",
+        help="Repeat for each untouched test season; the prior season calibrates.",
+    ),
+    embargo_days: int = typer.Option(7, min=0),
+    simulation_samples: int = typer.Option(1000, min=250),
+    tree_max_iter: int = typer.Option(150, min=10),
+) -> None:
+    """Run offline Phase 4.1 benchmark folds and write sanitized evidence."""
+
+    seasons = tuple(sorted(set(test_season)))
+    if not seasons:
+        raise typer.BadParameter("at least one --test-season is required")
+    frame = load_nfl_walk_forward_frame(input_file)
+    config = NFLWalkForwardConfig(
+        test_seasons=seasons,
+        embargo_days=embargo_days,
+        simulation_samples=simulation_samples,
+        tree_max_iter=tree_max_iter,
+    )
+    result = run_nfl_walk_forward_benchmarks(frame, config=config)
+    files = save_nfl_walk_forward_artifacts(
+        result,
+        output_dir,
+        source_commit=_git_commit(),
+    )
+    typer.echo(
+        json.dumps(
+            {
+                "benchmark_version": result.metrics["benchmark_version"],
+                "operating_mode": result.metrics["operating_mode"],
+                "stake_units": 0,
+                "input_sha256": result.input_sha256,
+                "split_manifest_sha256": result.split_manifest_sha256,
+                "predictions_sha256": result.predictions_sha256,
+                "candidate_ranking": result.metrics["candidate_ranking"],
+                "gate_results": result.metrics["gate_results"],
+                "artifacts": files.__dict__,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
         )
     )
 

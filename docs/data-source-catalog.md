@@ -37,6 +37,12 @@ uses exact-role sportsbook quotes for game-market consensus, and records a sourc
 manifest plus deterministic hashes. Nflverse schedule lines remain diagnostic labels
 and are never accepted as entry prices or market features.
 
+Phase 4.1 also adds no source or transport. Its offline walk-forward runner accepts
+only prepared v0.2 snapshots whose market provenance is `sports_market_quotes`,
+rejects nflverse schedule lines as prices or features, and records zero provider
+requests and zero paid credits in its artifact manifest. Synthetic test frames prove
+the evaluation and leakage contracts but are not historical performance evidence.
+
 ## Free or Open Baseball Data
 
 | Source | Auth | Primary Use | Notes |

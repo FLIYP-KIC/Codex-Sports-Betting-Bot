@@ -125,6 +125,20 @@ CREATE TABLE IF NOT EXISTS sports_market_ingest_quarantine (
     CHECK (snapshot_role IN ('open', 't72', 't24', 't90', 't30', 't5', 'close'))
 );
 
+-- Early Phase 2 development databases may already contain this table without the
+-- requested cutoff. Preserve those quarantine rows explicitly before enforcing
+-- the current non-null provenance contract.
+ALTER TABLE sports_market_ingest_quarantine
+    ADD COLUMN IF NOT EXISTS requested_snapshot_at TIMESTAMPTZ;
+
+UPDATE sports_market_ingest_quarantine
+SET requested_snapshot_at = provider_snapshot_at,
+    details = details || '{"requested_snapshot_at_backfilled_from_provider_snapshot_at":true}'::jsonb
+WHERE requested_snapshot_at IS NULL;
+
+ALTER TABLE sports_market_ingest_quarantine
+    ALTER COLUMN requested_snapshot_at SET NOT NULL;
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sports_market_quarantine_identity
     ON sports_market_ingest_quarantine (
         sport_key, provider, COALESCE(provider_event_id, ''), entity_type,

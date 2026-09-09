@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Protocol
 
@@ -111,6 +111,8 @@ class NFLOddsCreditEstimate:
     player_prop_credits: int
     total_credit_ceiling: int
     worst_case_featured_credits: int
+    request_cost_multiplier: int = 1
+    source_mode: str = "live"
     dry_run: bool = True
 
     def as_dict(self) -> dict[str, Any]:
@@ -180,6 +182,39 @@ def estimate_nfl_snapshot_credits(
         player_prop_credits=prop_credits,
         total_credit_ceiling=featured_credits + prop_credits,
         worst_case_featured_credits=len(roles) * event_count * main_cost,
+    )
+
+
+def estimate_nfl_historical_snapshot_credits(
+    *,
+    event_count: int,
+    kickoff_clusters: int,
+    player_prop_markets: tuple[str, ...] = (),
+    snapshot_roles: tuple[str, ...] = ("t24",),
+    regions: str = "us",
+    bookmakers: tuple[str, ...] | None = None,
+) -> NFLOddsCreditEstimate:
+    """Return the documented 10x historical-odds ceiling without provider I/O."""
+
+    live_equivalent = estimate_nfl_snapshot_credits(
+        event_count=event_count,
+        kickoff_clusters=kickoff_clusters,
+        player_prop_markets=player_prop_markets,
+        snapshot_roles=snapshot_roles,
+        regions=regions,
+        bookmakers=bookmakers,
+    )
+    multiplier = 10
+    return replace(
+        live_equivalent,
+        featured_credits=live_equivalent.featured_credits * multiplier,
+        player_prop_credits=live_equivalent.player_prop_credits * multiplier,
+        total_credit_ceiling=live_equivalent.total_credit_ceiling * multiplier,
+        worst_case_featured_credits=(
+            live_equivalent.worst_case_featured_credits * multiplier
+        ),
+        request_cost_multiplier=multiplier,
+        source_mode="historical",
     )
 
 

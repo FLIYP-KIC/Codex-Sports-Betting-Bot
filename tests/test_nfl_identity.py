@@ -8,6 +8,7 @@ import pytest
 from nfl_betting_bot.identity import (
     NFLIdentitySchemaDriftError,
     canonical_team_key,
+    load_nflverse_event_identity_batch,
     load_nflverse_event_records,
     load_nflverse_player_identity_records,
     match_provider_event,
@@ -55,6 +56,33 @@ def test_nflverse_schedule_builds_canonical_event_without_using_lines_as_prices(
     )
     assert records[0]["metadata"]["schedule_lines_are_diagnostic_only"] is True
     assert "line" not in records[0]
+
+
+def test_nflverse_schedule_skips_rows_without_announced_kickoff(tmp_path) -> None:
+    database = tmp_path / "nfl.duckdb"
+    with duckdb.connect(str(database)) as conn:
+        conn.execute(
+            """
+            CREATE TABLE stg_nfl_games AS
+            SELECT * FROM (VALUES
+                ('1999_01_ARI_PHI', 1999, 'REG', 1, DATE '1999-09-12', '',
+                 'PHI', 'ARI', 24, 21, false, 'PHI01', '/fixture/games.parquet'),
+                ('2026_01_NE_SEA', 2026, 'REG', 1, DATE '2026-09-09', '20:20',
+                 'SEA', 'NE', NULL, NULL, false, 'SEA01', '/fixture/games.parquet')
+            ) AS games(
+                nflverse_game_id, season, season_phase, week, game_date,
+                kickoff_time_eastern, home_team, away_team, home_score,
+                away_score, neutral_site, stadium_id, source_file
+            )
+            """
+        )
+
+    records = load_nflverse_event_records(database)
+    batch = load_nflverse_event_identity_batch(database)
+
+    assert [record["provider_event_id"] for record in records] == ["2026_01_NE_SEA"]
+    assert batch.event_rows_seen == 2
+    assert batch.events_without_kickoff == 1
 
 
 def test_nflverse_player_aliases_quarantine_duplicate_names(tmp_path) -> None:

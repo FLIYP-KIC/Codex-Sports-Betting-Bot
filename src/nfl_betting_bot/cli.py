@@ -22,6 +22,13 @@ from nfl_betting_bot.coupled_simulation import (
     run_nfl_coupled_simulation,
     save_nfl_coupled_simulation_artifacts,
 )
+from nfl_betting_bot.evidence import (
+    NFLPhase4EvidenceError,
+    audit_nfl_phase4_evidence_inventory,
+    collect_nfl_phase4_evidence,
+    load_nflverse_schedule_outcomes,
+    save_nfl_phase4_evidence,
+)
 from nfl_betting_bot.features import (
     NFL_FEATURE_VERSION,
     build_nfl_game_feature_mart,
@@ -56,6 +63,7 @@ from nfl_betting_bot.opportunity import (
 )
 from nfl_betting_bot.odds_snapshots import (
     NFL_PLAYER_PROP_MARKETS,
+    estimate_nfl_historical_snapshot_credits,
     estimate_nfl_snapshot_credits,
 )
 from nfl_betting_bot.pregame_features import build_nfl_pregame_feature_snapshot
@@ -205,6 +213,42 @@ def odds_credit_estimate(
     typer.echo(json.dumps(payload, indent=2))
 
 
+@app.command("historical-odds-credit-estimate")
+def historical_odds_credit_estimate(
+    event_count: int = typer.Option(..., min=1),
+    kickoff_clusters: int = typer.Option(
+        ...,
+        min=1,
+        help="Distinct kickoff timestamps that require sport-level historical requests.",
+    ),
+    snapshot_role: list[str] = typer.Option(
+        [],
+        "--snapshot-role",
+        help="Repeat for each fixed cutoff role; defaults to t24 only.",
+    ),
+    player_prop_market: list[str] = typer.Option(
+        [],
+        "--player-prop-market",
+        help="Repeat for each event-level historical prop market.",
+    ),
+    regions: str = typer.Option("us"),
+) -> None:
+    """Print a zero-I/O historical evidence credit ceiling."""
+
+    estimate = estimate_nfl_historical_snapshot_credits(
+        event_count=event_count,
+        kickoff_clusters=kickoff_clusters,
+        player_prop_markets=tuple(player_prop_market),
+        snapshot_roles=tuple(snapshot_role or ["t24"]),
+        regions=regions,
+    )
+    payload = estimate.as_dict()
+    payload["provider_requests_made"] = 0
+    payload["paid_credits_used"] = 0
+    payload["cost_contract"] = "10 credits per region per market returned"
+    typer.echo(json.dumps(payload, indent=2))
+
+
 @app.command("build-pregame-feature-fixture")
 def build_pregame_feature_fixture(
     fixture_file: Path = typer.Option(..., exists=True, dir_okay=False),
@@ -321,6 +365,67 @@ def walk_forward_benchmarks(
     )
 
 
+@app.command("assemble-phase4-evidence")
+def assemble_phase4_evidence(
+    schedules_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    output_dir: Path = typer.Option(..., file_okay=False),
+    start_season: int | None = typer.Option(None, min=1999),
+    end_season: int | None = typer.Option(None, min=1999),
+) -> None:
+    """Assemble stored immutable features and nflverse outcomes without provider I/O."""
+
+    if start_season is not None and end_season is not None and start_season > end_season:
+        raise typer.BadParameter("--start-season cannot exceed --end-season")
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    source_commit = _git_commit()
+    if source_commit is None:
+        raise typer.BadParameter("an exact Git source commit is required")
+    try:
+        assembly = collect_nfl_phase4_evidence(
+            PostgresStore(settings.database_url),
+            schedule_outcomes=load_nflverse_schedule_outcomes(schedules_file),
+            start_season=start_season,
+            end_season=end_season,
+        )
+    except NFLPhase4EvidenceError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    files = save_nfl_phase4_evidence(
+        assembly,
+        output_dir,
+        source_commit=source_commit,
+    )
+    typer.echo(
+        json.dumps(
+            {
+                "report": assembly.report,
+                "artifacts": files.__dict__,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+        )
+    )
+
+
+@app.command("phase4-evidence-status")
+def phase4_evidence_status(
+    start_season: int | None = typer.Option(None, min=1999),
+    end_season: int | None = typer.Option(None, min=1999),
+) -> None:
+    """Report local Phase 4 evidence availability without network I/O."""
+
+    if start_season is not None and end_season is not None and start_season > end_season:
+        raise typer.BadParameter("--start-season cannot exceed --end-season")
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    rows = PostgresStore(settings.database_url).fetch_nfl_walk_forward_feature_snapshots(
+        start_season=start_season,
+        end_season=end_season,
+    )
+    typer.echo(json.dumps(audit_nfl_phase4_evidence_inventory(rows), indent=2))
 @app.command("model-card-review")
 def model_card_review(
     artifact_dir: Path = typer.Option(..., exists=True, file_okay=False),

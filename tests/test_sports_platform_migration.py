@@ -53,6 +53,8 @@ def test_nfl_snapshot_migration_is_immutable_role_aware_and_leakage_safe() -> No
     assert "ambiguous_event" in sql
     assert "ambiguous_player" in sql
     assert "reject_nfl_market_snapshot_mutation" in sql
+    assert "add column if not exists requested_snapshot_at" in sql
+    assert "requested_snapshot_at_backfilled_from_provider_snapshot_at" in sql
     assert "drop table" not in sql
 
 

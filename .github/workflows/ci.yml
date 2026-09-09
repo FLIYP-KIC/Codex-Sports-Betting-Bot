@@ -113,7 +113,7 @@ jobs:
         run: >-
           pnpm --dir apps/dashboard exec node -e
           "const s=require('next/dist/server/image-optimizer').getSharp();
-          if(s.versions.sharp!=='0.35.3')process.exit(1);
+          if(s.versions.sharp!=='0.35.4')process.exit(1);
           s({create:{width:2,height:2,channels:4,background:'red'}}).png().toBuffer().then(b=>{if(!b.length)process.exit(1)})"
 
   postgres:

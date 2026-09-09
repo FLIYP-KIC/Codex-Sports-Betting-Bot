@@ -135,6 +135,13 @@ efficiency predictions, metrics, input manifest, and provenance. Every file is
 hashed. Provenance records zero provider requests, zero paid credits, no sportsbook
 prices, no executable model, no nflverse line prices, and no staking.
 
+The committed
+[Phase 5.2 readiness record](model-cards/nfl-player-coupled-simulation-v0.1.0-readiness.json)
+pins the implementation commit, upstream card hashes, a 500-draw synthetic contract
+run, and the real 2022–2024 nflverse efficiency-schema smoke. Its implementation
+checks pass, but it explicitly does not accept the unavailable real Phase 4
+dependency or any prop family.
+
 ## Offline command
 
 ```bash

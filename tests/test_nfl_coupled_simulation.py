@@ -346,6 +346,26 @@ def test_coupled_simulation_cli_uses_injected_local_files_only(tmp_path: Path) -
     assert (output / "provenance.json").exists()
 
 
+def test_committed_readiness_record_accepts_only_the_implementation_contract() -> None:
+    root = Path(__file__).resolve().parents[1]
+    card = json.loads(
+        (
+            root
+            / "docs/model-cards/nfl-player-coupled-simulation-v0.1.0-readiness.json"
+        ).read_text()
+    )
+
+    assert card["implementation_gate_decision"]["passes_all"] is True
+    assert card["real_nflverse_schema_smoke"]["normalized_rows"] == 17640
+    assert len(card["real_nflverse_schema_smoke"]["raw_asset_sha256"]) == 6
+    assert card["phase4_game_environment_dependency"]["eligible"] is False
+    assert not any(card["family_readiness"].values())
+    assert card["provider_usage"]["the_odds_api_requests"] == 0
+    assert card["provider_usage"]["paid_credits_used"] == 0
+    assert card["promotion"]["eligible"] is False
+    assert card["promotion"]["stake_units"] == 0
+
+
 def _run(
     inputs: dict[str, object],
     *,

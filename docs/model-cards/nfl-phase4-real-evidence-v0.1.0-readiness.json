@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "readiness_version": "nfl-phase4-real-evidence-v0.1.0",
+  "audit_at": "2026-09-09T20:30:00Z",
+  "operating_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "source_provenance": {
+    "implementation_commit": "11266bff006b9d10d0367aa9223131cf9b025c50",
+    "branch": "codex/nfl-phase4-real-evidence",
+    "phase4_1_pull_request": "https://github.com/FLIYP-KIC/Codex-Sports-Betting-Bot/pull/37",
+    "phase4_2_pull_request": "https://github.com/FLIYP-KIC/Codex-Sports-Betting-Bot/pull/38",
+    "phase5_2_merge_commit": "ae063bc8f334b10e2152e34046d7d0296fba2d2e"
+  },
+  "implementation_decision": {
+    "status": "accepted_for_real_evidence_preparation",
+    "phase4_qualified": false,
+    "delivered": [
+      "immutable_postgres_feature_reader",
+      "nflverse_final_score_join_without_schedule_lines",
+      "source_manifest_and_feature_hash_reverification",
+      "canonical_event_and_team_identity_reverification",
+      "phase4_1_input_contract_revalidation",
+      "create_once_input_and_manifest",
+      "zero_io_inventory_command",
+      "historical_credit_estimator",
+      "legacy_missing_kickoff_reporting",
+      "migration_017_upgrade_idempotency"
+    ]
+  },
+  "public_nflverse_preflight": {
+    "schedule_sha256": "eb8e74db8cb55c675731627cd7bf8c45d6c11b9b2f3a90ae5eb2383ccebe0210",
+    "player_identity_sha256": "f502cf01ecba4e2cedff0b598ce9dde6c64823b4c8946efdc551a619d26eba06",
+    "pbp_2025_sha256": "c6ecedd6d678cc37ed316b23ef84ee1ec6abb69c514bb11868a7ebd5a367df29",
+    "schedule_rows": 7548,
+    "canonical_scheduled_events": 7289,
+    "events_without_kickoff": 259,
+    "canonical_players": 24826,
+    "player_aliases": 30577,
+    "ambiguous_player_aliases": 1302,
+    "provider_requests_made": 0,
+    "paid_credits_used": 0
+  },
+  "local_evidence_inventory": {
+    "target_seasons": [
+      2024,
+      2025
+    ],
+    "stored_v0_2_feature_snapshots": 0,
+    "stored_moneyline_feature_rows": 0,
+    "stored_spread_feature_rows": 0,
+    "stored_total_feature_rows": 0,
+    "ready_for_outcome_assembly": false,
+    "statistical_gates_evaluated": false
+  },
+  "historical_credit_dry_run": {
+    "regular_season_events": 544,
+    "distinct_kickoff_clusters": 251,
+    "regions": [
+      "us"
+    ],
+    "featured_markets": [
+      "h2h",
+      "spreads",
+      "totals"
+    ],
+    "provider_historical_multiplier": 10,
+    "t24_only_credit_ceiling": 7530,
+    "all_seven_roles_credit_ceiling": 52710,
+    "event_specific_all_role_worst_case": 114240,
+    "provider_requests_made": 0,
+    "paid_credits_used": 0
+  },
+  "current_operational_state": {
+    "provider_reported_used": 9,
+    "provider_reported_remaining": 491,
+    "provider_reported_at": "2026-09-08T15:03:29.847237Z",
+    "credit_circuit": "closed",
+    "fresh_live_status_request_made": false,
+    "hard_credit_budget_approved": false,
+    "current_game_canonicalized": true,
+    "current_game_nflverse_id": "2026_01_NE_SEA",
+    "current_game_start": "2026-09-10T00:20:00Z",
+    "current_game_quote_rows": 0,
+    "current_game_feature_rows": 0
+  },
+  "phase4_decision": {
+    "eligible": false,
+    "status": "blocked_missing_real_timestamp_matched_evidence",
+    "blockers": [
+      "No 2024 or 2025 immutable v0.2 feature snapshots exist locally.",
+      "The 491-credit balance cannot fund the 7,530-credit t24 historical ceiling.",
+      "No alternative licensed timestamp-matched two-season archive has been supplied.",
+      "The predeclared statistical and subgroup gates have not run on real evidence."
+    ]
+  },
+  "authorization_needed": {
+    "current_prospective_capture": "Explicit hard Odds API credit cap; three credits is the minimum featured-market request for one US region.",
+    "historical_completion": "A sufficiently funded historical plan or an approved alternative timestamp-matched archive.",
+    "policy_change": "Explicit review would be required to reduce the existing two-test-season gate; no reduction is recommended."
+  },
+  "next_pr": "codex/nfl-phase6-prospective-protocol",
+  "next_pr_boundary": "Start immutable current-season featured-market collection only after a hard credit cap is approved; keep every prediction and record zero-stake."
+}

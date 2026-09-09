@@ -44,6 +44,7 @@ not merge until Phase N's contract, provenance, and CI gates are green.
 | 3.2 | `codex/nfl-phase3-pregame-features` | Versioned cutoff joins, missingness, travel/rest, line and QB context | Adversarial future-record tests and point-in-time feature reproduction |
 | 4.1 | `codex/nfl-phase4-walk-forward-benchmarks` | Expanding folds and Elo/linear/tree/Phase-1/market challengers | Frozen split manifest, embargo audit, calibration and subgroup reports |
 | 4.2 | `codex/nfl-phase4-model-card` | Reproducible metrics, artifact hashes, residual-risk decision | Independent holdout review; no promotion based on ROI alone |
+| 4.3 | `codex/nfl-phase4-real-evidence` | Stored-snapshot assembler, evidence inventory, and historical credit planning | Hash/identity drift tests, migration replay, zero provider calls |
 | 5.1 | `codex/nfl-phase5-opportunity-models` | Active/starter/play-volume and opportunity distributions | Position-specific coverage and error decomposition |
 | 5.2 | `codex/nfl-phase5-coupled-simulation` | Player draws coupled to game pace, margin, total, and team constraints | Joint-coherence invariants and reproducible simulation hashes |
 | 5.3+ | `codex/nfl-phase5-props-<family>` | Passing, rushing, receiving, kicking, TD, then defensive pricing | One independently reviewed scorecard per family and line range |
@@ -363,6 +364,29 @@ Phase 5.1 can proceed with nflverse-based player opportunity research because it
 does not require market prices or an approved coupled game environment. Phase 5.2
 must not claim a validated Phase 4 game dependency until the model card is regenerated
 from real timestamp-matched evidence and its predeclared gates pass.
+
+### Phase 4.3 delivered preparation contract
+
+The real-evidence preparation PR adds the deterministic bridge from immutable
+Postgres feature snapshots to the existing walk-forward evaluator:
+
+- canonical event and nflverse outcome identities must agree exactly;
+- stored source-manifest and feature hashes are independently recomputed;
+- schedule lines are removed before final-score labels are joined;
+- schema, cutoff, missingness, and market provenance reuse the Phase 4.1 validator;
+- create-once inputs and manifests record zero stake and zero provider usage;
+- a zero-I/O inventory command reports absent seasons and markets explicitly;
+- a historical calculator applies the provider's ten-times cost multiplier before
+  any request;
+- legacy nflverse rows without kickoff times are counted and skipped, while all
+  other identity drift still fails closed;
+- migration 017 upgrades earlier quarantine tables idempotently.
+
+The September 9, 2026 inventory contains no 2024–2025 v0.2 snapshots. Reconstructing
+only the `t24` featured-market cohort across the 251 distinct kickoff timestamps is
+estimated at 7,530 credits, above the locally reported 491-credit balance. Phase 4
+remains blocked; no gate or evidence classification is relaxed. See
+[the Phase 4 real-evidence document](nfl-phase4-real-evidence.md).
 
 ## Phase 5 — opportunity-first player distributions
 

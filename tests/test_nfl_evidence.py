@@ -191,3 +191,25 @@ def test_phase4_evidence_cli_reads_injected_store_without_provider_io(
     status_payload = json.loads(status.stdout)
     assert status_payload["snapshot_rows"] == 1
     assert status_payload["provider_requests_made"] == 0
+
+
+def test_phase4_real_evidence_readiness_record_stays_blocked() -> None:
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "docs"
+        / "model-cards"
+        / "nfl-phase4-real-evidence-v0.1.0-readiness.json"
+    )
+    card = json.loads(path.read_text())
+
+    assert card["source_provenance"]["implementation_commit"] == (
+        "11266bff006b9d10d0367aa9223131cf9b025c50"
+    )
+    assert card["implementation_decision"]["status"] == (
+        "accepted_for_real_evidence_preparation"
+    )
+    assert card["historical_credit_dry_run"]["t24_only_credit_ceiling"] == 7530
+    assert card["current_operational_state"]["hard_credit_budget_approved"] is False
+    assert card["phase4_decision"]["eligible"] is False
+    assert card["stakes_enabled"] is False
+    assert card["stake_units"] == 0

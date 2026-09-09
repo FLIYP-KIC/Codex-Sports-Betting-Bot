@@ -183,6 +183,14 @@ the predeclared gates instead of trusting stored booleans. The current card rema
 blocked because no real timestamp-matched v0.2 artifact set exists. It loads no
 serialized model, spends no provider credits, and cannot authorize staking.
 
+Phase 4.3 adds the missing local evidence assembler. It reads immutable v0.2 feature
+snapshots with canonical nflverse identities from Postgres, recomputes their hashes,
+joins final scores without reading nflverse schedule lines, and writes a create-once
+input for Phase 4.1. The current inventory has no historical v0.2 snapshots, so the
+game-environment dependency remains unqualified. The separate dry-run calculator
+shows that reconstructing 2024–2025 `t24` featured odds exceeds the current provider
+balance.
+
 Phase 5.1 adds a separate nflverse-first player opportunity layer. Weekly rosters
 provide the player-game candidate set; the players release bridges GSIS and PFR
 identities; snap counts and weekly player/kicking statistics provide participation,

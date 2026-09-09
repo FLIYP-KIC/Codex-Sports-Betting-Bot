@@ -22,9 +22,17 @@ class NFLIdentitySchemaDriftError(ValueError):
 class NFLIdentitySyncResult:
     teams: int
     events: int
+    events_without_kickoff: int
     players: int
     player_aliases: int
     ambiguous_player_aliases: int
+
+
+@dataclass(frozen=True)
+class NFLverseEventIdentityBatch:
+    records: tuple[dict[str, Any], ...]
+    event_rows_seen: int
+    events_without_kickoff: int
 
 
 class NFLIdentityStore(Protocol):
@@ -106,6 +114,12 @@ def team_participant_records() -> list[dict[str, Any]]:
 
 
 def load_nflverse_event_records(duckdb_path: Path) -> list[dict[str, Any]]:
+    """Load only schedulable events while retaining a strict schema contract."""
+
+    return list(load_nflverse_event_identity_batch(duckdb_path).records)
+
+
+def load_nflverse_event_identity_batch(duckdb_path: Path) -> NFLverseEventIdentityBatch:
     import duckdb
 
     with duckdb.connect(str(duckdb_path), read_only=True) as conn:
@@ -143,7 +157,11 @@ def load_nflverse_event_records(duckdb_path: Path) -> list[dict[str, Any]]:
         ).fetchall()
 
     records: list[dict[str, Any]] = []
+    events_without_kickoff = 0
     for row in rows:
+        if row[5] in (None, "") or not str(row[5]).strip():
+            events_without_kickoff += 1
+            continue
         home_key = canonical_team_key(row[6])
         away_key = canonical_team_key(row[7])
         if home_key is None or away_key is None:
@@ -173,7 +191,11 @@ def load_nflverse_event_records(duckdb_path: Path) -> list[dict[str, Any]]:
                 },
             }
         )
-    return records
+    return NFLverseEventIdentityBatch(
+        records=tuple(records),
+        event_rows_seen=len(rows),
+        events_without_kickoff=events_without_kickoff,
+    )
 
 
 def load_nflverse_player_identity_records(
@@ -278,7 +300,8 @@ def sync_nfl_identity_spine(
     players_file: Path | None = None,
 ) -> NFLIdentitySyncResult:
     teams = team_participant_records()
-    events = load_nflverse_event_records(duckdb_path)
+    event_batch = load_nflverse_event_identity_batch(duckdb_path)
+    events = list(event_batch.records)
     player_records: list[dict[str, Any]] = []
     player_mappings: list[dict[str, Any]] = []
     if players_file is not None:
@@ -298,6 +321,7 @@ def sync_nfl_identity_spine(
     return NFLIdentitySyncResult(
         teams=len(teams),
         events=len(events),
+        events_without_kickoff=event_batch.events_without_kickoff,
         players=len(player_records),
         player_aliases=len(
             {

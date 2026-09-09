@@ -9,6 +9,7 @@ import pytest
 from mlb_betting_bot.odds import OddsAPIResponse
 from nfl_betting_bot.odds_snapshots import (
     NFLProviderSchemaDriftError,
+    estimate_nfl_historical_snapshot_credits,
     estimate_nfl_snapshot_credits,
     ingest_nfl_odds_snapshot,
 )
@@ -182,6 +183,24 @@ def test_credit_estimate_is_dry_and_conservative_for_all_snapshot_roles() -> Non
     assert estimate.player_prop_credits == 224
     assert estimate.total_credit_ceiling == 308
     assert estimate.worst_case_featured_credits == 336
+    assert estimate.request_cost_multiplier == 1
+    assert estimate.source_mode == "live"
+
+
+def test_historical_credit_estimate_applies_documented_ten_x_multiplier() -> None:
+    estimate = estimate_nfl_historical_snapshot_credits(
+        event_count=272,
+        kickoff_clusters=80,
+        snapshot_roles=("t24",),
+    )
+
+    assert estimate.dry_run is True
+    assert estimate.featured_requests == 80
+    assert estimate.featured_credits == 2400
+    assert estimate.total_credit_ceiling == 2400
+    assert estimate.worst_case_featured_credits == 8160
+    assert estimate.request_cost_multiplier == 10
+    assert estimate.source_mode == "historical"
 
 
 def test_featured_snapshot_preserves_identity_timestamps_price_and_provenance() -> None:

@@ -1,6 +1,6 @@
 # Sports Data Source Catalog
 
-MLB sources checked June 4, 2026; NFL sources checked September 7, 2026. Use licensing
+MLB sources checked June 4, 2026; NFL sources checked September 9, 2026. Use licensing
 and provider terms before production use, especially for scraped or redistributable
 data.
 
@@ -48,6 +48,12 @@ model-card verifier performs no acquisition, loads no executable model, and reco
 zero provider requests and paid credits. Declaring an artifact
 `real_timestamp_matched` is an explicit review input and never inferred from a
 fixture or from nflverse diagnostic lines.
+
+Phase 4.3 adds no source or transport. It reads immutable v0.2 snapshots from
+Postgres, re-hashes their feature/source payloads, and joins only nflverse event
+identity and final scores. Schedule spread and total fields are removed before the
+join. Its historical credit calculator applies the provider's documented ten-times
+historical multiplier but performs no request.
 
 Phase 5.1 registers weekly-roster, snap-count, and kicking-stat release assets and
 uses them with schedules, players, and weekly player stats to construct regular

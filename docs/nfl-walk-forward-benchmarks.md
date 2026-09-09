@@ -134,3 +134,12 @@ The current committed readiness card is
 [`docs/model-cards/nfl-game-distribution-v0.2.0-readiness.json`](model-cards/nfl-game-distribution-v0.2.0-readiness.json).
 It deliberately records `not_run_no_real_timestamp_matched_artifact_set`; fixture
 tests are not substituted for unavailable historical evidence.
+
+## Phase 4.3 input assembly
+
+The [real-evidence preparation contract](nfl-phase4-real-evidence.md) adds the
+local-only bridge from immutable Postgres feature snapshots to this evaluator. It
+recomputes stored hashes, verifies the canonical/nflverse join, removes schedule
+lines before joining final scores, reports the empty historical inventory, and
+provides a zero-I/O historical credit estimate. It does not change these folds or
+gates, and Phase 4 remains unqualified until real evidence passes them.

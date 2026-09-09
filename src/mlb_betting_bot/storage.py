@@ -613,6 +613,74 @@ class PostgresStore:
         )
         return dict(zip(fields, row, strict=True))
 
+    def fetch_nfl_walk_forward_feature_snapshots(
+        self,
+        *,
+        start_season: int | None = None,
+        end_season: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Read immutable v0.2 NFL features with their canonical event identity."""
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT e.id, e.provider, e.provider_event_id, e.season, e.week,
+                       e.event_date, e.scheduled_start, e.home_participant_key,
+                       e.away_participant_key, e.status, f.sport_key,
+                       f.feature_version, f.cutoff_role, f.as_of, f.source_cutoff,
+                       f.features, f.missingness, f.leakage_safe,
+                       f.canonical_event_start, f.context_source_cutoff,
+                       f.market_source_cutoff, f.baseline_source_cutoff,
+                       f.source_manifest, f.source_manifest_sha256,
+                       f.feature_sha256, f.operating_mode
+                FROM sports_feature_snapshots AS f
+                JOIN canonical_sports_events AS e ON e.id = f.canonical_event_id
+                WHERE f.sport_key = 'nfl'
+                  AND e.sport_key = 'nfl'
+                  AND e.provider = 'nflverse'
+                  AND f.feature_version = 'nfl-game-pregame-v0.2.0'
+                  AND (%(start_season)s IS NULL OR e.season >= %(start_season)s)
+                  AND (%(end_season)s IS NULL OR e.season <= %(end_season)s)
+                ORDER BY e.event_date, e.provider_event_id, f.cutoff_role, f.as_of
+                """,
+                {"start_season": start_season, "end_season": end_season},
+            ).fetchall()
+        fields = (
+            "canonical_event_id",
+            "event_provider",
+            "nflverse_game_id",
+            "season",
+            "week",
+            "event_date",
+            "scheduled_start",
+            "home_participant_key",
+            "away_participant_key",
+            "event_status",
+            "sport_key",
+            "feature_version",
+            "cutoff_role",
+            "as_of",
+            "source_cutoff",
+            "features",
+            "missingness",
+            "leakage_safe",
+            "canonical_event_start",
+            "context_source_cutoff",
+            "market_source_cutoff",
+            "baseline_source_cutoff",
+            "source_manifest",
+            "source_manifest_sha256",
+            "feature_sha256",
+            "operating_mode",
+        )
+        return [
+            {
+                **dict(zip(fields, row, strict=True)),
+                "canonical_event_id": str(row[0]),
+            }
+            for row in rows
+        ]
+
     def upsert_games(self, games: Iterable[dict[str, Any]]) -> int:
         count = 0
         with self._connect() as conn:

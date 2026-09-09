@@ -189,17 +189,14 @@ def build_nfl_pregame_feature_snapshot(
         "missing_keys": sorted(key for key, value in missingness.items() if value),
         "nflverse_schedule_lines_used_as_prices": False,
     }
-    source_manifest_sha256 = _sha256(source_manifest)
-    feature_sha256 = _sha256(
-        {
-            "feature_version": NFL_PREGAME_FEATURE_VERSION,
-            "event_id": event_id,
-            "cutoff_role": cutoff_role.value,
-            "as_of": cutoff,
-            "features": features,
-            "missingness": missingness,
-            "source_manifest_sha256": source_manifest_sha256,
-        }
+    source_manifest_sha256 = nfl_pregame_source_manifest_sha256(source_manifest)
+    feature_sha256 = nfl_pregame_feature_sha256(
+        event_id=event_id,
+        cutoff_role=cutoff_role.value,
+        as_of=cutoff,
+        features=features,
+        missingness=missingness,
+        source_manifest_sha256=source_manifest_sha256,
     )
     return NFLPregameFeatureSnapshot(
         canonical_event_id=event_id,
@@ -238,6 +235,36 @@ def _validate_event(event: dict[str, Any]) -> tuple[str, datetime, str, str]:
     if home_key == away_key:
         raise NFLPregameFeatureError("event teams must be distinct")
     return event_id, _aware(event["scheduled_start"], "event.scheduled_start"), home_key, away_key
+
+
+def nfl_pregame_source_manifest_sha256(source_manifest: dict[str, Any]) -> str:
+    """Return the canonical digest used by immutable v0.2 source manifests."""
+
+    return _sha256(source_manifest)
+
+
+def nfl_pregame_feature_sha256(
+    *,
+    event_id: str,
+    cutoff_role: str,
+    as_of: datetime,
+    features: dict[str, Any],
+    missingness: dict[str, Any],
+    source_manifest_sha256: str,
+) -> str:
+    """Recompute the canonical digest for an immutable v0.2 feature snapshot."""
+
+    return _sha256(
+        {
+            "feature_version": NFL_PREGAME_FEATURE_VERSION,
+            "event_id": event_id,
+            "cutoff_role": cutoff_role,
+            "as_of": as_of,
+            "features": features,
+            "missingness": missingness,
+            "source_manifest_sha256": source_manifest_sha256,
+        }
+    )
 
 
 def _feature_cutoff(

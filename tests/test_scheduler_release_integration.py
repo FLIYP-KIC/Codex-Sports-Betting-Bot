@@ -549,6 +549,17 @@ def test_nfl_feature_snapshot_is_exact_idempotent_and_immutable() -> None:
         as_of=cutoff,
     )
     assert persisted and persisted["feature_sha256"] == "e" * 64
+    evidence_rows = store.fetch_nfl_walk_forward_feature_snapshots(
+        start_season=kickoff.year,
+        end_season=kickoff.year,
+    )
+    evidence = next(
+        row for row in evidence_rows if row["nflverse_game_id"] == provider_event_id
+    )
+    assert evidence["canonical_event_id"] == str(event_id)
+    assert evidence["event_provider"] == "nflverse"
+    assert evidence["cutoff_role"] == "t24"
+    assert evidence["feature_sha256"] == "e" * 64
     with pytest.raises(ValueError, match="divergent feature snapshot replay"):
         store.insert_sports_feature_snapshot({**record, "feature_sha256": "f" * 64})
     with pytest.raises(CheckViolation, match="nfl_v02_cutoff_check"):

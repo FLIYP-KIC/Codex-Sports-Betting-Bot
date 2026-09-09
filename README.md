@@ -38,6 +38,10 @@ model-backed edge exists).
   evaluation corpus, predictions, splits, and files; rechecks holdout isolation,
   model inputs, calibration provenance, and every statistical gate; and emits an
   immutable fail-closed model card. No real v0.2 evidence set is claimed yet.
+- NFL evidence preparation: Phase 4.3 deterministically assembles immutable stored
+  v0.2 features and nflverse final-score labels, rechecks hashes and identities, and
+  reports local coverage without provider I/O. The current two-season evidence
+  inventory remains empty.
 - NFL player opportunities: an offline Phase 5.1 baseline builds canonical
   player-game participation, primary-role, position-specific count, and team-volume
   distributions from nflverse weekly rosters, player stats, snap counts, and kicking
@@ -53,6 +57,7 @@ model-backed edge exists).
 - [NFL model foundation](docs/nfl-model-foundation.md)
 - [NFL phases 2–6 execution roadmap](docs/nfl-phases-2-6-roadmap.md)
 - [NFL walk-forward benchmark contract](docs/nfl-walk-forward-benchmarks.md)
+- [NFL Phase 4 real-evidence preparation](docs/nfl-phase4-real-evidence.md)
 - [NFL player opportunity models](docs/nfl-player-opportunity-models.md)
 - [Prediction model v0.3](docs/model-v0.3.md)
 - [Pregame context and weather](docs/pregame-context.md)
@@ -181,9 +186,22 @@ nfl-bot train-game-model \
   --duckdb-path data/nfl/nfl_betting.duckdb \
   --output-dir data/artifacts/models
 
-# Offline Phase 4.1 evaluation of a prepared v0.2 frame; no provider I/O.
+# Assemble and evaluate stored Phase 4 evidence; all preparation is provider-free.
+nfl-bot phase4-evidence-status --start-season 2020 --end-season 2025
+
+nfl-bot historical-odds-credit-estimate \
+  --event-count 1615 \
+  --kickoff-clusters 717 \
+  --snapshot-role t24
+
+nfl-bot assemble-phase4-evidence \
+  --schedules-file data/nflverse/schedules/games.parquet \
+  --output-dir data/nfl/evaluation/phase4-real-v0.1.0 \
+  --start-season 2020 \
+  --end-season 2025
+
 nfl-bot walk-forward-benchmarks \
-  --input-file data/nfl/evaluation/pregame-v0.2.csv \
+  --input-file data/nfl/evaluation/phase4-real-v0.1.0/pregame-v0.2.csv \
   --output-dir data/artifacts/nfl-walk-forward-v0.1.0 \
   --test-season 2024 \
   --test-season 2025
@@ -243,6 +261,9 @@ market semantics, credit safety, current evidence, and the route to point-in-tim
 context, player props, and prospective paper tracking. The
 [Phase 5.2 contract](docs/nfl-player-coupled-simulation.md) documents the
 conditional-efficiency hierarchy, joint constraints, and blocked promotion boundary.
+The [Phase 4 real-evidence document](docs/nfl-phase4-real-evidence.md) records the
+offline assembler, current inventory, historical credit estimate, and remaining
+authorization boundary.
 
 Connect an existing, secured Firecrawl instance only after it is version-pinned,
 authenticated, and published on loopback or an internal network. Set

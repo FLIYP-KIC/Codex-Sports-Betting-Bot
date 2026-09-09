@@ -33,6 +33,32 @@ def test_odds_credit_estimate_cli_is_zero_io_and_needs_no_credentials(monkeypatc
     assert payload["total_credit_ceiling"] == 308
 
 
+def test_historical_credit_estimate_cli_is_zero_io(monkeypatch) -> None:
+    monkeypatch.delenv("THE_ODDS_API_KEY", raising=False)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "historical-odds-credit-estimate",
+            "--event-count",
+            "544",
+            "--kickoff-clusters",
+            "160",
+            "--snapshot-role",
+            "t24",
+        ],
+    )
+
+    assert result.exit_code == 0
+    payload = json.loads(result.stdout)
+    assert payload["dry_run"] is True
+    assert payload["source_mode"] == "historical"
+    assert payload["request_cost_multiplier"] == 10
+    assert payload["total_credit_ceiling"] == 4800
+    assert payload["provider_requests_made"] == 0
+    assert payload["paid_credits_used"] == 0
+
+
 def test_context_sources_cli_is_zero_io_and_lists_only_unpaid_contracts(monkeypatch) -> None:
     monkeypatch.delenv("THE_ODDS_API_KEY", raising=False)
 

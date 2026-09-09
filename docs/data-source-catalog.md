@@ -8,7 +8,7 @@ data.
 
 | Source | Auth | Primary Use | Notes |
 | --- | --- | --- | --- |
-| [nflverse-data](https://github.com/nflverse/nflverse-data/releases) | None | Historical schedules, results, lines, play-by-play, weekly player stats, rosters, player IDs | Primary NFL research source. Release asset URLs, download manifests, schema validation, and 2016-2025 materialization are implemented. |
+| [nflverse-data](https://github.com/nflverse/nflverse-data/releases) | None | Historical schedules, results, lines, play-by-play, weekly player/kicking stats, weekly rosters, snap counts, player IDs | Primary NFL research source. Release asset URLs, download manifests, schema validation, and 2016-2025 game materialization are implemented. |
 
 The current NFL model uses schedules and play-by-play. Historical lines in the
 schedule release are diagnostic labels, not timestamp-matched decision prices.
@@ -48,6 +48,15 @@ model-card verifier performs no acquisition, loads no executable model, and reco
 zero provider requests and paid credits. Declaring an artifact
 `real_timestamp_matched` is an explicit review input and never inferred from a
 fixture or from nflverse diagnostic lines.
+
+Phase 5.1 registers weekly-roster, snap-count, and kicking-stat release assets and
+uses them with schedules, players, and weekly player stats to construct regular
+season player-game outcome labels. The weekly roster defines the candidate set;
+GSIS/PFR identity conflicts and source rows without a candidate are quarantined.
+Snap/stat presence is an observed-participation proxy, not an official game-day
+active list. Routes and defensive opportunities remain unavailable pending an
+approved source-quality contract. Evaluation reads local files only, uses no
+sportsbook price, and spends no paid credits.
 
 ## Free or Open Baseball Data
 

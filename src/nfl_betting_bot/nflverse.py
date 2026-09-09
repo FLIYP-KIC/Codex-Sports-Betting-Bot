@@ -69,6 +69,24 @@ def list_nflverse_datasets() -> list[dict[str, object]]:
             "format": "parquet",
         },
         {
+            "dataset": "weekly_rosters",
+            "season_required": True,
+            "coverage": "weekly roster candidate sets for player opportunity research",
+            "format": "parquet",
+        },
+        {
+            "dataset": "snap_counts",
+            "season_required": True,
+            "coverage": "offense, defense, and special-teams participation labels",
+            "format": "parquet",
+        },
+        {
+            "dataset": "player_stats_kicking",
+            "season_required": True,
+            "coverage": "weekly field-goal and extra-point opportunity labels",
+            "format": "parquet",
+        },
+        {
             "dataset": "players",
             "season_required": False,
             "coverage": "cross-provider player identifiers",
@@ -124,6 +142,30 @@ def nflverse_asset(dataset: str, *, season: int | None = None) -> NFLverseAsset:
             release_tag="rosters",
             season=season,
             description="NFL season roster",
+        )
+    if normalized == "weekly_rosters":
+        return NFLverseAsset(
+            dataset=normalized,
+            filename=f"roster_weekly_{season}.parquet",
+            release_tag="weekly_rosters",
+            season=season,
+            description="NFL weekly roster snapshots",
+        )
+    if normalized == "snap_counts":
+        return NFLverseAsset(
+            dataset=normalized,
+            filename=f"snap_counts_{season}.parquet",
+            release_tag="snap_counts",
+            season=season,
+            description="NFL weekly player snap counts",
+        )
+    if normalized == "player_stats_kicking":
+        return NFLverseAsset(
+            dataset=normalized,
+            filename=f"player_stats_kicking_{season}.parquet",
+            release_tag="player_stats",
+            season=season,
+            description="NFL weekly kicking statistics",
         )
     raise ValueError(f"unsupported nflverse dataset: {dataset}")
 

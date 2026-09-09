@@ -38,6 +38,10 @@ model-backed edge exists).
   evaluation corpus, predictions, splits, and files; rechecks holdout isolation,
   model inputs, calibration provenance, and every statistical gate; and emits an
   immutable fail-closed model card. No real v0.2 evidence set is claimed yet.
+- NFL player opportunities: an offline Phase 5.1 baseline builds canonical
+  player-game participation, primary-role, position-specific count, and team-volume
+  distributions from nflverse weekly rosters, player stats, snap counts, and kicking
+  stats. Chronological artifacts remain zero-stake and do not price props.
 - Role: selection and simulated tracking only. The repository never places wagers.
 
 ## Key Documents
@@ -49,6 +53,7 @@ model-backed edge exists).
 - [NFL model foundation](docs/nfl-model-foundation.md)
 - [NFL phases 2–6 execution roadmap](docs/nfl-phases-2-6-roadmap.md)
 - [NFL walk-forward benchmark contract](docs/nfl-walk-forward-benchmarks.md)
+- [NFL player opportunity models](docs/nfl-player-opportunity-models.md)
 - [Prediction model v0.3](docs/model-v0.3.md)
 - [Pregame context and weather](docs/pregame-context.md)
 - [Modern odds and Statcast roadmap](docs/odds-statcast-roadmap.md)
@@ -191,6 +196,26 @@ nfl-bot model-card-review \
   --selected-benchmark phase3_context_blend \
   --reviewed-at 2026-09-08T16:00:00Z \
   --expected-source-commit "$(git rev-parse HEAD)"
+
+# Build local nflverse opportunity distributions with no provider I/O.
+nfl-bot opportunity-benchmarks \
+  --schedules-file data/nflverse/schedules/games.parquet \
+  --weekly-rosters-file data/nflverse/weekly_rosters/2022/roster_weekly_2022.parquet \
+  --weekly-rosters-file data/nflverse/weekly_rosters/2023/roster_weekly_2023.parquet \
+  --weekly-rosters-file data/nflverse/weekly_rosters/2024/roster_weekly_2024.parquet \
+  --players-file data/nflverse/players/players.parquet \
+  --player-stats-file data/nflverse/player_stats/2022/player_stats_2022.parquet \
+  --player-stats-file data/nflverse/player_stats/2023/player_stats_2023.parquet \
+  --player-stats-file data/nflverse/player_stats/2024/player_stats_2024.parquet \
+  --snap-counts-file data/nflverse/snap_counts/2022/snap_counts_2022.parquet \
+  --snap-counts-file data/nflverse/snap_counts/2023/snap_counts_2023.parquet \
+  --snap-counts-file data/nflverse/snap_counts/2024/snap_counts_2024.parquet \
+  --kicking-stats-file data/nflverse/player_stats_kicking/2022/player_stats_kicking_2022.parquet \
+  --kicking-stats-file data/nflverse/player_stats_kicking/2023/player_stats_kicking_2023.parquet \
+  --kicking-stats-file data/nflverse/player_stats_kicking/2024/player_stats_kicking_2024.parquet \
+  --output-dir data/artifacts/nfl-player-opportunity-v0.1.0 \
+  --evidence-kind real_nflverse \
+  --test-season 2024
 ```
 
 See [the NFL foundation document](docs/nfl-model-foundation.md) and the

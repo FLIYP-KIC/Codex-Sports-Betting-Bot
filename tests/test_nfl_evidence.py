@@ -209,6 +209,8 @@ def test_phase4_real_evidence_readiness_record_stays_blocked() -> None:
         "accepted_for_real_evidence_preparation"
     )
     assert card["historical_credit_dry_run"]["t24_only_credit_ceiling"] == 7530
+    assert card["minimum_evaluator_cohort_dry_run"]["t24_credit_floor"] == 21510
+    assert card["minimum_evaluator_cohort_dry_run"]["historical_context_inputs_included"] is False
     assert card["current_operational_state"]["hard_credit_budget_approved"] is False
     assert card["phase4_decision"]["eligible"] is False
     assert card["stakes_enabled"] is False

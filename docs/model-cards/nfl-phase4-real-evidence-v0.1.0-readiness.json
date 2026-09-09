@@ -54,6 +54,7 @@
     "statistical_gates_evaluated": false
   },
   "historical_credit_dry_run": {
+    "scope": "test_season_market_coverage_lower_bound",
     "regular_season_events": 544,
     "distinct_kickoff_clusters": 251,
     "regions": [
@@ -68,6 +69,32 @@
     "t24_only_credit_ceiling": 7530,
     "all_seven_roles_credit_ceiling": 52710,
     "event_specific_all_role_worst_case": 114240,
+    "provider_requests_made": 0,
+    "paid_credits_used": 0
+  },
+  "minimum_evaluator_cohort_dry_run": {
+    "seasons": [
+      2020,
+      2021,
+      2022,
+      2023,
+      2024,
+      2025
+    ],
+    "regular_season_events": 1615,
+    "distinct_kickoff_clusters": 717,
+    "regions": [
+      "us"
+    ],
+    "featured_markets": [
+      "h2h",
+      "spreads",
+      "totals"
+    ],
+    "t24_credit_floor": 21510,
+    "all_seven_roles_credit_ceiling": 150570,
+    "event_specific_all_role_worst_case": 339150,
+    "historical_context_inputs_included": false,
     "provider_requests_made": 0,
     "paid_credits_used": 0
   },
@@ -89,8 +116,8 @@
     "status": "blocked_missing_real_timestamp_matched_evidence",
     "blockers": [
       "No 2024 or 2025 immutable v0.2 feature snapshots exist locally.",
-      "The 491-credit balance cannot fund the 7,530-credit t24 historical ceiling.",
-      "No alternative licensed timestamp-matched two-season archive has been supplied.",
+      "The 491-credit balance cannot fund the 7,530-credit test-season t24 lower bound or the 21,510-credit full-evaluator t24 floor.",
+      "No alternative licensed timestamp-matched odds and context archive has been supplied.",
       "The predeclared statistical and subgroup gates have not run on real evidence."
     ]
   },

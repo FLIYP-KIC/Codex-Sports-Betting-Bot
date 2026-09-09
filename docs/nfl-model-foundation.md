@@ -188,8 +188,9 @@ snapshots with canonical nflverse identities from Postgres, recomputes their has
 joins final scores without reading nflverse schedule lines, and writes a create-once
 input for Phase 4.1. The current inventory has no historical v0.2 snapshots, so the
 game-environment dependency remains unqualified. The separate dry-run calculator
-shows that reconstructing 2024–2025 `t24` featured odds exceeds the current provider
-balance.
+shows that even the 2024–2025 test-season `t24` featured-odds lower bound exceeds the
+current provider balance. A complete 2020–2025 evaluator cohort costs more and also
+requires historically timestamped context inputs.
 
 Phase 5.1 adds a separate nflverse-first player opportunity layer. Weekly rosters
 provide the player-game candidate set; the players release bridges GSIS and PFR

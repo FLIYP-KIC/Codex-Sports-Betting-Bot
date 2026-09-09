@@ -187,17 +187,17 @@ nfl-bot train-game-model \
   --output-dir data/artifacts/models
 
 # Assemble and evaluate stored Phase 4 evidence; all preparation is provider-free.
-nfl-bot phase4-evidence-status --start-season 2024 --end-season 2025
+nfl-bot phase4-evidence-status --start-season 2020 --end-season 2025
 
 nfl-bot historical-odds-credit-estimate \
-  --event-count 544 \
-  --kickoff-clusters 251 \
+  --event-count 1615 \
+  --kickoff-clusters 717 \
   --snapshot-role t24
 
 nfl-bot assemble-phase4-evidence \
   --schedules-file data/nflverse/schedules/games.parquet \
   --output-dir data/nfl/evaluation/phase4-real-v0.1.0 \
-  --start-season 2024 \
+  --start-season 2020 \
   --end-season 2025
 
 nfl-bot walk-forward-benchmarks \

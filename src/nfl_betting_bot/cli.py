@@ -426,6 +426,8 @@ def phase4_evidence_status(
         end_season=end_season,
     )
     typer.echo(json.dumps(audit_nfl_phase4_evidence_inventory(rows), indent=2))
+
+
 @app.command("model-card-review")
 def model_card_review(
     artifact_dir: Path = typer.Option(..., exists=True, file_okay=False),

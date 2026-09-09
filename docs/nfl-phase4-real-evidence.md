@@ -23,12 +23,12 @@ the assembler:
   input hash.
 
 ```bash
-nfl-bot phase4-evidence-status --start-season 2024 --end-season 2025
+nfl-bot phase4-evidence-status --start-season 2020 --end-season 2025
 
 nfl-bot assemble-phase4-evidence \
   --schedules-file data/nflverse/schedules/games.parquet \
   --output-dir data/nfl/evaluation/phase4-real-v0.1.0 \
-  --start-season 2024 \
+  --start-season 2020 \
   --end-season 2025
 ```
 
@@ -72,30 +72,37 @@ quote or feature snapshot yet.
 ## Historical cost boundary
 
 The provider documents historical odds at ten credits per region per market
-returned. For 544 regular-season games across 2024 and 2025, nflverse currently has
-251 distinct kickoff timestamps. With one US region and the three featured markets:
+returned. The two untouched 2024 and 2025 test seasons contain 544 regular-season
+games across 251 distinct kickoff timestamps. Their featured-market cost is only a
+lower bound: the frozen evaluator also needs 2023 calibration rows and enough
+earlier training rows. The current minimum 2020--2025 evaluator cohort contains
+1,615 schedulable regular-season games across 717 kickoff timestamps. With one US
+region and the three featured markets:
 
 | Coverage | Estimated credits | Provider calls made |
 | --- | ---: | ---: |
-| One `t24` snapshot per kickoff cluster | 7,530 | 0 |
-| All seven roles per kickoff cluster | 52,710 | 0 |
-| Event-specific all-role worst case | 114,240 | 0 |
+| 2024--2025 test-season `t24` lower bound | 7,530 | 0 |
+| 2020--2025 evaluator `t24` floor | 21,510 | 0 |
+| 2020--2025 evaluator, all seven roles | 150,570 | 0 |
+| 2020--2025 event-specific all-role worst case | 339,150 | 0 |
 
 Use the local calculator to change the proposed cohort. It never loads credentials
 or contacts the provider:
 
 ```bash
 nfl-bot historical-odds-credit-estimate \
-  --event-count 544 \
-  --kickoff-clusters 251 \
+  --event-count 1615 \
+  --kickoff-clusters 717 \
   --snapshot-role t24
 ```
 
-The locally reported balance of 491 credits cannot reconstruct the predeclared two
-test seasons. Phase 4 therefore remains blocked unless a sufficiently funded/licensed
-timestamped archive is supplied, or the project explicitly chooses a slower
-prospective evidence cohort. Reducing the two-season gate would be a material policy
-change and is not part of this PR.
+The locally reported balance of 491 credits cannot fund even the test-season lower
+bound, much less the full evaluator cohort. Odds alone are also insufficient: every
+row still needs point-in-time v0.2 baseline and context inputs. Phase 4 therefore
+remains blocked unless a sufficiently funded/licensed timestamped odds and context
+archive is supplied, or the project explicitly chooses a slower prospective evidence
+cohort. Reducing the two-season gate would be a material policy change and is not
+part of this PR.
 
 ## Immediate safe next step
 

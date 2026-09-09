@@ -382,10 +382,13 @@ Postgres feature snapshots to the existing walk-forward evaluator:
   other identity drift still fails closed;
 - migration 017 upgrades earlier quarantine tables idempotently.
 
-The September 9, 2026 inventory contains no 2024–2025 v0.2 snapshots. Reconstructing
-only the `t24` featured-market cohort across the 251 distinct kickoff timestamps is
-estimated at 7,530 credits, above the locally reported 491-credit balance. Phase 4
-remains blocked; no gate or evidence classification is relaxed. See
+The September 9, 2026 inventory contains no historical v0.2 snapshots. The 7,530-
+credit estimate for 2024–2025 `t24` featured markets is only the untouched test-season
+lower bound. The evaluator also requires 2023 calibration and earlier training data;
+the 2020–2025 `t24` featured-market floor is 21,510 credits across 717 kickoff
+timestamps, before resolving historical context availability. Both exceed the locally
+reported 491-credit balance. Phase 4 remains blocked; no gate or evidence
+classification is relaxed. See
 [the Phase 4 real-evidence document](nfl-phase4-real-evidence.md).
 
 ## Phase 5 — opportunity-first player distributions

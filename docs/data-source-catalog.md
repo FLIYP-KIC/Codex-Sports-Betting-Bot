@@ -58,6 +58,14 @@ active list. Routes and defensive opportunities remain unavailable pending an
 approved source-quality contract. Evaluation reads local files only, uses no
 sportsbook price, and spends no paid credits.
 
+Phase 5.2 reuses the local weekly player and kicking releases for conditional
+completion, yardage, touchdown, interception, catch, and kick-efficiency labels.
+It adds no live source or transport. Game-environment inputs must be explicit Phase
+4 simulated score draws, pre-kickoff and hash-bound to their reviewed model card;
+realized nflverse scores and schedule lines are rejected as inputs. The currently
+committed Phase 4 card is unqualified, so only injected/synthetic implementation
+evidence is available and every prop family remains blocked.
+
 ## Free or Open Baseball Data
 
 | Source | Auth | Primary Use | Notes |

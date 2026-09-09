@@ -239,6 +239,38 @@ class PostgresStore:
             for row in rows
         ]
 
+    def fetch_sports_provider_event_mappings(
+        self,
+        *,
+        sport_key: str,
+        provider: str,
+        canonical_keys: tuple[str, ...],
+    ) -> list[dict[str, Any]]:
+        if not canonical_keys:
+            return []
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT canonical_key, provider_id, mapping_status, evidence
+                FROM sports_provider_identity_mappings
+                WHERE sport_key = %s
+                  AND entity_type = 'event'
+                  AND provider = %s
+                  AND canonical_key = ANY(%s)
+                ORDER BY canonical_key, provider_id
+                """,
+                (sport_key, provider, list(canonical_keys)),
+            ).fetchall()
+        return [
+            {
+                "canonical_key": row[0],
+                "provider_id": row[1],
+                "mapping_status": row[2],
+                "evidence": row[3] or {},
+            }
+            for row in rows
+        ]
+
     def insert_sports_market_quotes(self, records: Iterable[dict[str, Any]]) -> int:
         inserted = 0
         with self._connect() as conn:
@@ -680,6 +712,360 @@ class PostgresStore:
             }
             for row in rows
         ]
+
+    def insert_nfl_prospective_cohort(self, manifest: dict[str, Any]) -> int:
+        """Insert one immutable NFL prospective cohort manifest."""
+
+        payload = {
+            "cohort_key": manifest["cohort_key"],
+            "protocol_version": manifest["protocol_version"],
+            "season": manifest["season"],
+            "starts_at": manifest["starts_at"],
+            "ends_at": manifest["ends_at"],
+            "source_commit": manifest["source_commit"],
+            "feature_version": manifest["feature_version"],
+            "snapshot_roles": manifest["snapshot_roles"],
+            "featured_markets": manifest["featured_markets"],
+            "player_prop_markets": manifest["player_prop_markets"],
+            "regions": manifest["regions"],
+            "bookmakers": manifest["bookmakers"],
+            "dependencies": _json(manifest["dependencies"]),
+            "dependency_ready": manifest["dependency_ready"],
+            "prediction_policy": manifest["prediction_policy"],
+            "manifest": _json(manifest),
+            "manifest_sha256": manifest["manifest_sha256"],
+            "operating_mode": manifest["operating_mode"],
+            "stakes_enabled": manifest["stakes_enabled"],
+            "stake_units": manifest["stake_units"],
+        }
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO nfl_prospective_cohorts (
+                    cohort_key, protocol_version, season, starts_at, ends_at,
+                    source_commit, feature_version, snapshot_roles,
+                    featured_markets, player_prop_markets, regions, bookmakers,
+                    dependencies, dependency_ready, prediction_policy, manifest,
+                    manifest_sha256, operating_mode, stakes_enabled, stake_units
+                )
+                VALUES (
+                    %(cohort_key)s, %(protocol_version)s, %(season)s,
+                    %(starts_at)s, %(ends_at)s, %(source_commit)s,
+                    %(feature_version)s, %(snapshot_roles)s,
+                    %(featured_markets)s, %(player_prop_markets)s, %(regions)s,
+                    %(bookmakers)s, %(dependencies)s::jsonb,
+                    %(dependency_ready)s, %(prediction_policy)s,
+                    %(manifest)s::jsonb, %(manifest_sha256)s,
+                    %(operating_mode)s, %(stakes_enabled)s, %(stake_units)s
+                )
+                ON CONFLICT (cohort_key) DO NOTHING
+                RETURNING manifest_sha256
+                """,
+                payload,
+            ).fetchone()
+            if row is not None:
+                return 1
+            existing = conn.execute(
+                """
+                SELECT manifest_sha256
+                FROM nfl_prospective_cohorts
+                WHERE cohort_key = %s
+                """,
+                (manifest["cohort_key"],),
+            ).fetchone()
+        if existing is None:
+            raise RuntimeError("prospective cohort insert conflicted without an identity match")
+        if existing[0] != manifest["manifest_sha256"]:
+            raise ValueError("divergent immutable prospective cohort replay")
+        return 0
+
+    def insert_nfl_prospective_credit_authorization(self, record: dict[str, Any]) -> int:
+        """Record the separate human-approved hard cap for one immutable cohort."""
+
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO nfl_prospective_credit_authorizations (
+                    cohort_key, authorization_sha256, hard_credit_budget,
+                    approved_at, approved_by, approval_reference, valid_until,
+                    operating_mode
+                )
+                VALUES (
+                    %(cohort_key)s, %(authorization_sha256)s,
+                    %(hard_credit_budget)s, %(approved_at)s, %(approved_by)s,
+                    %(approval_reference)s, %(valid_until)s,
+                    'zero_stake_shadow'
+                )
+                ON CONFLICT (cohort_key) DO NOTHING
+                RETURNING authorization_sha256
+                """,
+                record,
+            ).fetchone()
+            if row is not None:
+                return 1
+            existing = conn.execute(
+                """
+                SELECT authorization_sha256
+                FROM nfl_prospective_credit_authorizations
+                WHERE cohort_key = %s
+                """,
+                (record["cohort_key"],),
+            ).fetchone()
+        if existing is None:
+            raise RuntimeError("credit authorization conflicted without an identity match")
+        if existing[0] != record["authorization_sha256"]:
+            raise ValueError("divergent immutable prospective credit authorization replay")
+        return 0
+
+    def claim_nfl_prospective_credit_reservation(
+        self,
+        *,
+        cohort_key: str,
+        request_key: str,
+        request_kind: str,
+        snapshot_role: str,
+        endpoint: str,
+        markets: tuple[str, ...],
+        regions: str,
+        bookmakers: tuple[str, ...],
+        canonical_event_ids: tuple[str, ...],
+        dispatch_at: datetime,
+        target_at: datetime,
+        expires_at: datetime,
+        expected_credits: int,
+        authorization_sha256: str,
+        reserved_at: datetime,
+    ) -> dict[str, Any]:
+        """Atomically reserve against a separately approved cohort hard cap."""
+
+        with self._connect() as conn:
+            authorization = conn.execute(
+                """
+                SELECT a.hard_credit_budget, a.approved_at, a.valid_until,
+                       c.starts_at, c.ends_at
+                FROM nfl_prospective_credit_authorizations AS a
+                JOIN nfl_prospective_cohorts AS c USING (cohort_key)
+                WHERE a.cohort_key = %s
+                  AND a.authorization_sha256 = %s
+                FOR UPDATE OF a
+                """,
+                (cohort_key, authorization_sha256),
+            ).fetchone()
+            if authorization is None:
+                return {"allowed": False, "reason": "missing_credit_authorization"}
+            hard_budget, approved_at, valid_until, cohort_start, cohort_end = authorization
+            if not approved_at <= reserved_at <= valid_until:
+                return {"allowed": False, "reason": "credit_authorization_expired"}
+            if not cohort_start <= reserved_at <= cohort_end:
+                return {"allowed": False, "reason": "outside_cohort_window"}
+            existing = conn.execute(
+                """
+                SELECT id
+                FROM nfl_prospective_capture_reservations
+                WHERE cohort_key = %s AND request_key = %s
+                """,
+                (cohort_key, request_key),
+            ).fetchone()
+            if existing is not None:
+                return {"allowed": False, "reason": "request_already_reserved"}
+            reserved_credits = int(
+                conn.execute(
+                    """
+                    SELECT coalesce(sum(expected_credits), 0)
+                    FROM nfl_prospective_capture_reservations
+                    WHERE cohort_key = %s
+                    """,
+                    (cohort_key,),
+                ).fetchone()[0]
+            )
+            if reserved_credits + expected_credits > hard_budget:
+                return {
+                    "allowed": False,
+                    "reason": "prospective_hard_credit_budget",
+                    "hard_credit_budget": hard_budget,
+                    "reserved_credits": reserved_credits,
+                }
+            row = conn.execute(
+                """
+                INSERT INTO nfl_prospective_capture_reservations (
+                    cohort_key, request_key, request_kind, snapshot_role,
+                    endpoint, markets, regions, bookmakers, canonical_event_ids,
+                    dispatch_at, target_at, expires_at, expected_credits,
+                    authorization_sha256, reserved_at
+                )
+                VALUES (
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s::uuid[],
+                    %s, %s, %s, %s, %s, %s
+                )
+                RETURNING id
+                """,
+                (
+                    cohort_key,
+                    request_key,
+                    request_kind,
+                    snapshot_role,
+                    endpoint,
+                    list(markets),
+                    regions,
+                    list(bookmakers),
+                    list(canonical_event_ids),
+                    dispatch_at,
+                    target_at,
+                    expires_at,
+                    expected_credits,
+                    authorization_sha256,
+                    reserved_at,
+                ),
+            ).fetchone()
+        return {
+            "allowed": True,
+            "reservation_id": str(row[0]),
+            "expected_credits": expected_credits,
+            "hard_credit_budget": int(hard_budget),
+            "reserved_credits": reserved_credits + expected_credits,
+        }
+
+    def insert_nfl_prospective_capture_result(self, record: dict[str, Any]) -> int:
+        """Append one terminal result for an at-most-once prospective request."""
+
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO nfl_prospective_capture_results (
+                    cohort_key, request_key, status, observed_at,
+                    expected_credits, actual_credits, provider_credit_event_id,
+                    raw_provider_payload_id, events_seen, quotes_seen,
+                    quotes_inserted, quarantined, duplicate_quotes, reason_code,
+                    result_sha256
+                )
+                VALUES (
+                    %(cohort_key)s, %(request_key)s, %(status)s,
+                    %(observed_at)s, %(expected_credits)s, %(actual_credits)s,
+                    %(provider_credit_event_id)s, %(raw_provider_payload_id)s,
+                    %(events_seen)s, %(quotes_seen)s, %(quotes_inserted)s,
+                    %(quarantined)s, %(duplicate_quotes)s, %(reason_code)s,
+                    %(result_sha256)s
+                )
+                ON CONFLICT (cohort_key, request_key) DO NOTHING
+                RETURNING result_sha256
+                """,
+                record,
+            ).fetchone()
+            if row is not None:
+                return 1
+            existing = conn.execute(
+                """
+                SELECT result_sha256
+                FROM nfl_prospective_capture_results
+                WHERE cohort_key = %s AND request_key = %s
+                """,
+                (record["cohort_key"], record["request_key"]),
+            ).fetchone()
+        if existing is None:
+            raise RuntimeError("capture result conflicted without an identity match")
+        if existing[0] != record["result_sha256"]:
+            raise ValueError("divergent immutable prospective capture result replay")
+        return 0
+
+    def fetch_nfl_prospective_capture_results(self, *, cohort_key: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT request_key, status, observed_at, expected_credits,
+                       actual_credits, provider_credit_event_id,
+                       raw_provider_payload_id, events_seen, quotes_seen,
+                       quotes_inserted, quarantined, duplicate_quotes,
+                       reason_code, result_sha256
+                FROM nfl_prospective_capture_results
+                WHERE cohort_key = %s
+                ORDER BY observed_at, request_key
+                """,
+                (cohort_key,),
+            ).fetchall()
+        fields = (
+            "request_key",
+            "status",
+            "observed_at",
+            "expected_credits",
+            "actual_credits",
+            "provider_credit_event_id",
+            "raw_provider_payload_id",
+            "events_seen",
+            "quotes_seen",
+            "quotes_inserted",
+            "quarantined",
+            "duplicate_quotes",
+            "reason_code",
+            "result_sha256",
+        )
+        return [
+            {
+                **dict(zip(fields, row, strict=True)),
+                "provider_credit_event_id": str(row[5]) if row[5] else None,
+            }
+            for row in rows
+        ]
+
+    def insert_nfl_prospective_predictions(self, records: Iterable[dict[str, Any]]) -> int:
+        inserted = 0
+        with self._connect() as conn:
+            for record in records:
+                row = conn.execute(
+                    """
+                    INSERT INTO nfl_prospective_predictions (
+                        cohort_key, canonical_event_id, snapshot_role,
+                        market_key, participant_key, selection_key, bookmaker,
+                        line, american_odds, model_probability,
+                        market_no_vig_probability, push_probability,
+                        feature_snapshot_id, market_quote_id, as_of,
+                        feature_as_of, quote_observed_at, availability_status,
+                        missing_reason, prediction, prediction_sha256,
+                        operating_mode, stakes_enabled, stake_units,
+                        wager_placement_enabled
+                    )
+                    VALUES (
+                        %(cohort_key)s, %(canonical_event_id)s,
+                        %(snapshot_role)s, %(market_key)s, %(participant_key)s,
+                        %(selection_key)s, %(bookmaker)s, %(line)s,
+                        %(american_odds)s, %(model_probability)s,
+                        %(market_no_vig_probability)s, %(push_probability)s,
+                        %(feature_snapshot_id)s, %(market_quote_id)s, %(as_of)s,
+                        %(feature_as_of)s, %(quote_observed_at)s,
+                        %(availability_status)s, %(missing_reason)s,
+                        %(prediction)s::jsonb, %(prediction_sha256)s,
+                        'zero_stake_shadow', false, 0, false
+                    )
+                    ON CONFLICT DO NOTHING
+                    RETURNING id
+                    """,
+                    {**record, "prediction": _json(record.get("prediction") or {})},
+                ).fetchone()
+                if row is not None:
+                    inserted += 1
+                    continue
+                existing = conn.execute(
+                    """
+                    SELECT prediction_sha256
+                    FROM nfl_prospective_predictions
+                    WHERE cohort_key = %(cohort_key)s
+                      AND canonical_event_id = %(canonical_event_id)s
+                      AND snapshot_role = %(snapshot_role)s
+                      AND market_key = %(market_key)s
+                      AND COALESCE(participant_key, '') = COALESCE(%(participant_key)s, '')
+                      AND selection_key = %(selection_key)s
+                      AND COALESCE(bookmaker, '') = COALESCE(%(bookmaker)s, '')
+                      AND COALESCE(line, -999999) = COALESCE(%(line)s, -999999)
+                      AND as_of = %(as_of)s
+                    """,
+                    record,
+                ).fetchone()
+                if existing is None:
+                    raise RuntimeError(
+                        "prospective prediction conflicted without an identity match"
+                    )
+                if existing[0] != record["prediction_sha256"]:
+                    raise ValueError("divergent immutable prospective prediction replay")
+        return inserted
 
     def upsert_games(self, games: Iterable[dict[str, Any]]) -> int:
         count = 0

@@ -150,6 +150,7 @@ def _ingest(
     *,
     captured_at: datetime | None = None,
     event_specific: bool = False,
+    allowed_canonical_event_ids: tuple[str, ...] | None = None,
 ):
     endpoint = (
         "/v4/sports/americanfootball_nfl/events/fixture-event/odds"
@@ -165,6 +166,7 @@ def _ingest(
         credit_request_id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
         credit_cost=3,
         provider_snapshot_at=captured_at,
+        allowed_canonical_event_ids=allowed_canonical_event_ids,
     )
 
 
@@ -228,6 +230,25 @@ def test_featured_snapshot_preserves_identity_timestamps_price_and_provenance() 
     assert quote["provider_credit_cost"] == 3
     assert len(quote["raw_outcome_sha256"]) == 64
     assert store.mappings[("event", "odds-event-sea-lar")][0]["mapping_status"] == "matched"
+
+
+def test_snapshot_quarantines_resolved_event_outside_planned_capture_scope() -> None:
+    captured = datetime(2026, 9, 9, 0, 20, tzinfo=timezone.utc)
+    store = _Store()
+
+    result = _ingest(
+        _response("nfl_featured.json", captured),
+        store,
+        SnapshotRole.T24,
+        allowed_canonical_event_ids=("22222222-2222-2222-2222-222222222222",),
+    )
+
+    assert result.quotes_inserted == 0
+    assert result.quarantined == 1
+    assert store.quarantine[0]["reason_code"] == "outside_capture_scope"
+    assert store.quarantine[0]["details"]["canonical_event_id"] == (
+        "11111111-1111-1111-1111-111111111111"
+    )
 
 
 def test_same_quote_is_idempotent_per_role_but_retained_across_all_roles() -> None:

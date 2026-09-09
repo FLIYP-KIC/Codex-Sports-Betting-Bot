@@ -215,6 +215,7 @@ nfl-bot opportunity-benchmarks \
   --kicking-stats-file data/nflverse/player_stats_kicking/2024/player_stats_kicking_2024.parquet \
   --output-dir data/artifacts/nfl-player-opportunity-v0.1.0 \
   --evidence-kind real_nflverse \
+  --test-season 2023 \
   --test-season 2024
 ```
 

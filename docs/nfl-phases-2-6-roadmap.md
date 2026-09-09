@@ -427,6 +427,12 @@ Passing the Phase 5.1 research gates does not unlock Phase 5.2 by itself. The Ph
 4.2 game-environment readiness card is still blocked, and efficiency plus joint
 simulation require their own reviewed change.
 
+The committed Phase 5.1 readiness record pins public nflverse 2022–2024 inputs and
+two expanding holdouts. Its opportunity-only checks pass across 28,102 player rows
+and 1,088 team rows while retaining zero stake, zero sportsbook prices, and zero
+paid credits. That evidence accepts this baseline's research contract only; it does
+not qualify the Phase 4 dependency or authorize prop pricing.
+
 ## Phase 6 — prospective 2026 paper tracking
 
 ### Goal

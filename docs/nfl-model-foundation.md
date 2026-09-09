@@ -197,6 +197,12 @@ attempts, and matching team volumes. It reports availability and error separatel
 from efficiency and game-environment status. It does not use market prices, infer
 routes, price props, load an executable model, or authorize staking.
 
+The hash-pinned 2022–2024 public-data evaluation is recorded in
+[the Phase 5.1 readiness card](model-cards/nfl-player-opportunity-v0.1.0-readiness.json).
+Its 2023 and 2024 expanding holdouts pass the predeclared opportunity research
+checks, but the card keeps Phase 5.2 blocked on the unqualified Phase 4 game
+environment, conditional efficiency, and joint simulation.
+
 ### Phase 1 smoke evidence
 
 The reproducible 2016–2025 smoke run used:

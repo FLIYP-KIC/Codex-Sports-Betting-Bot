@@ -105,12 +105,21 @@ use constructed frames or temporary local files and perform no network I/O.
       --kicking-stats-file data/nflverse/player_stats_kicking/2024/player_stats_kicking_2024.parquet \
       --output-dir data/artifacts/nfl-player-opportunity-v0.1.0 \
       --evidence-kind real_nflverse \
+      --test-season 2023 \
       --test-season 2024
 
 The output directory is create-once and contains canonical player/team labels,
 quarantines, player/team predictions, metrics, a frozen split manifest, and
 provenance with hashes. It records zero stakes, zero paid credits, no sportsbook
 prices, and no serialized model.
+
+The committed
+[Phase 5.1 readiness record](model-cards/nfl-player-opportunity-v0.1.0-readiness.json)
+pins the public nflverse asset hashes, exact implementation commit, immutable
+artifact hashes, and expanding 2023/2024 holdout results. The two holdouts contain
+28,102 player rows and 1,088 team rows; all predeclared Phase 5.1 research checks
+pass. This accepts the opportunity baseline only and does not remove the Phase 5.2
+or promotion blockers below.
 
 ## Promotion boundary
 

@@ -286,6 +286,22 @@ def test_opportunity_cli_uses_only_injected_local_files(tmp_path: Path) -> None:
     assert (output / "provenance.json").exists()
 
 
+def test_committed_readiness_record_remains_zero_stake_and_blocked() -> None:
+    root = Path(__file__).resolve().parents[1]
+    card = json.loads(
+        (root / "docs/model-cards/nfl-player-opportunity-v0.1.0-readiness.json").read_text()
+    )
+
+    assert card["evidence_kind"] == "real_nflverse"
+    assert len(card["source_provenance"]["raw_asset_sha256"]) == 14
+    assert card["research_gate_decision"]["passes_all"] is True
+    assert card["phase5_2_dependency"]["eligible"] is False
+    assert card["promotion"]["eligible"] is False
+    assert card["promotion"]["stake_units"] == 0
+    assert card["provider_usage"]["the_odds_api_requests"] == 0
+    assert card["provider_usage"]["paid_credits_used"] == 0
+
+
 def _evaluate(labels):
     return run_nfl_opportunity_evaluation(
         labels,

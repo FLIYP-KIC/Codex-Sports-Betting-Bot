@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "model_card_version": "nfl-player-coupled-simulation-readiness-v0.1.0",
+  "artifact_id": "nfl-player-coupled-simulation-v0.1.0/implementation-readiness-20260909",
+  "audit_at": "2026-09-09T13:50:42Z",
+  "simulation_version": "nfl-player-coupled-simulation-v0.1.0",
+  "efficiency_model_version": "nfl-player-efficiency-baseline-v0.1.0",
+  "operating_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "source_provenance": {
+    "phase4_2_merge_commit": "18d067f5eda0983efb223e82d6141803996c8629",
+    "phase4_2_pull_request": "https://github.com/FLIYP-KIC/Codex-Sports-Betting-Bot/pull/38",
+    "phase4_model_card_semantic_sha256": "d6900910f31d1fad6be3bd03f428d11ff6cd165ee015c1ef69a19ab4b2e1b149",
+    "phase5_1_merge_commit": "fafacc093d524bb703f5126586a1b35d897df147",
+    "phase5_1_pull_request": "https://github.com/FLIYP-KIC/Codex-Sports-Betting-Bot/pull/41",
+    "phase5_1_final_main_ci": "https://github.com/FLIYP-KIC/Codex-Sports-Betting-Bot/actions/runs/34331038206",
+    "phase5_1_readiness_card_semantic_sha256": "1b03e8d73351420eeb3415e796977a4d9ca3e9dd97dee7eb4f39f2b9f7a74ce0",
+    "phase5_2_implementation_commit": "7c62b1d7b0081140d28226841ade49be793668f9",
+    "phase5_2_branch": "codex/nfl-phase5-coupled-simulation"
+  },
+  "real_nflverse_schema_smoke": {
+    "status": "accepted_for_efficiency_label_contract_only",
+    "seasons": [
+      2022,
+      2023,
+      2024
+    ],
+    "public_asset_downloads": 6,
+    "normalized_rows": 17640,
+    "normalized_sha256": "b5c3a1f4bc349bac98e63044e49a27f8399ee839f5dbd7011d988c0ebb2c2909",
+    "position_rows": {
+      "FB": 248,
+      "K": 1619,
+      "QB": 1975,
+      "RB": 4071,
+      "TE": 3246,
+      "WR": 6481
+    },
+    "raw_asset_sha256": {
+      "player_stats_2022.parquet": "0ac272e0aad73ca1feda8674b89b9a92e92489bbb7fe1dbfc68407099b195cbf",
+      "player_stats_2023.parquet": "94673091ea041bc4bddd7848f813abcf0f9be085540e3f187fb6dd1b1dacf2c9",
+      "player_stats_2024.parquet": "5eb3f605108c6746a7d0ad222c66851c26b587b74b7468c69d0e46ad6c817e68",
+      "player_stats_kicking_2022.parquet": "2758106b930a2571027a7490c5c11a85cc88bd42d291a8bfd2452e7a0d0ecb27",
+      "player_stats_kicking_2023.parquet": "3586811d37e5918aff0e105feca817c96cf542cf340a441f4b5300623a804fa5",
+      "player_stats_kicking_2024.parquet": "ac17025fb671b29a0af5670336e1b69bdcb0ec93807aaf238771fe6fcc547637"
+    },
+    "source_frame_sha256": {
+      "kicking_stats": "cd240159c7aac534bc64a5e41e80a983b4f72795de98f164c87f7d4d219f820a",
+      "player_stats": "bcc3354961fcc6e050472dc1fb8f4d326e899de30aeeb262e538647bc0a59c91"
+    },
+    "latest_requested_season": 2025,
+    "latest_requested_season_status": "nflverse_player_stats_release_asset_not_available_http_404_at_audit",
+    "sportsbook_prices_used": false,
+    "nflverse_schedule_lines_used_as_prices": false
+  },
+  "synthetic_contract_evidence": {
+    "status": "implementation_contract_accepted",
+    "events": 1,
+    "environment_draws": 500,
+    "player_draws": 5000,
+    "team_draws": 1000,
+    "efficiency_availability": 1.0,
+    "research_checks_pass": true,
+    "team_constraint_invariants_pass": true,
+    "test_season_outcomes_used_for_fit": false,
+    "artifact_manifest": {
+      "efficiency_predictions.csv": "9eb88d43a5395e59698d74d3dea5df3ea578d1a26cadb644f0fcc797a3e18385",
+      "input_manifest.json": "e9f87f5e27b541525db68ac7cfa9d5983518634dff9c31f0e50af1878cf70479",
+      "metrics.json": "6c7c442cc86fc3931e39f1ea0c0f4e695da3f98f17c5c813173334dbac9bdcd1",
+      "player_draws.csv": "ad082717576badfdd51f1b18a500a3a71e4e02ee733fb526c64e0deb5c085a93",
+      "provenance.json": "9f87d644112af89566a5f3cbcb9d1440e7b0f8ddf2e6725b021803927ff00293",
+      "team_draws.csv": "d087db8910b35ab45f4a75861d40b26ddbd3e311baf4f57a46d657efbe41f8bd"
+    },
+    "canonical_output_sha256": {
+      "efficiency_predictions": "1f0cfba2a7122cfe7456f6e6e8d9f55c1e7544c411d0fd611063acdeaafa3d23",
+      "player_draws": "70e5a79e85ef1cc1ce83bc170aba993a87767091f2afb10cbf39d82d5e715916",
+      "team_draws": "b98ae6d226038be71dd15aa71499aa6a02e343d72c44f0e3004ebaf4e9389301"
+    }
+  },
+  "implementation_gate_decision": {
+    "passes_all": true,
+    "decision": "phase5_2_implementation_contract_accepted",
+    "scope": "offline_conditional_efficiency_and_joint_simulation_only",
+    "passed_checks": [
+      "upstream_phase5_1_hash_binding",
+      "phase4_model_card_hash_binding",
+      "chronological_efficiency_fit",
+      "test_outcome_mutation_invariance",
+      "pre_kickoff_environment_cutoffs",
+      "deterministic_replay",
+      "all_team_constraint_invariants",
+      "create_once_zero_stake_artifacts"
+    ]
+  },
+  "phase4_game_environment_dependency": {
+    "eligible": false,
+    "status": "blocked",
+    "blockers": [
+      "No real timestamp-matched v0.2 walk-forward artifact set has been reviewed.",
+      "No benchmark has passed the predeclared aggregate, availability, interval, and subgroup gates on real data.",
+      "No matching immutable real Phase 4 score-draw artifact is available."
+    ]
+  },
+  "family_readiness": {
+    "passing": false,
+    "rushing": false,
+    "receiving": false,
+    "kicking": false,
+    "touchdown": false,
+    "defensive": false
+  },
+  "provider_usage": {
+    "evaluation_provider_requests": 0,
+    "the_odds_api_requests": 0,
+    "paid_credits_used": 0,
+    "public_nflverse_asset_downloads": 6
+  },
+  "promotion": {
+    "eligible": false,
+    "decision": "do_not_promote",
+    "stake_units": 0,
+    "blockers": [
+      "Phase 4.2 game-environment readiness remains unqualified.",
+      "Each prop family requires an independent Phase 5.3 calibration and tail review.",
+      "Official current active/inactive and role inputs are not complete.",
+      "Prospective Phase 6 fixed-cutoff evidence is incomplete.",
+      "Phase 5.2 cannot authorize staking or wagering."
+    ]
+  },
+  "reproduction": {
+    "contract_tests": "uv run pytest -q tests/test_nfl_coupled_simulation.py",
+    "offline_cli": "uv run nfl-bot coupled-player-simulation --help",
+    "raw_artifact_location": "temporary local directory; not committed",
+    "serialized_model_written": false
+  },
+  "next_pr": "codex/nfl-phase5-props-passing",
+  "next_pr_boundary": "Implement and independently validate passing-family pricing only after a qualifying real Phase 4 card and immutable score draws exist. Until then, prioritize the point-in-time data/evidence unblock and Phase 6 prospective collection contract; do not use nflverse schedule lines as prices or add wager placement."
+}

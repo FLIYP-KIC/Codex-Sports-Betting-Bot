@@ -433,6 +433,37 @@ and 1,088 team rows while retaining zero stake, zero sportsbook prices, and zero
 paid credits. That evidence accepts this baseline's research contract only; it does
 not qualify the Phase 4 dependency or authorize prop pricing.
 
+### Phase 5.2 delivered implementation contract
+
+The coupled-simulation PR delivers the engine and fail-closed dependency boundary
+without manufacturing missing Phase 4 evidence:
+
+- a strict allowlist consumes Phase 5.1 player/team prediction fields while ignoring
+  realized outcome columns and requiring every training season to precede its target;
+- local nflverse weekly player/kicking rows produce conditional completion, yardage,
+  touchdown, interception, catch, and kick-efficiency estimates with hierarchical
+  player, position/role, team, and opponent shrinkage;
+- immutable Phase 4 home/away score draws are semantically hash-bound to their model
+  card, must be pre-kickoff at the declared role, and cannot contain realized score,
+  label, market-line, or market-price columns;
+- pace and pass/rush tendencies respond to each simulated total and margin before
+  team opportunities are allocated through sampled player availability and role;
+- explicit residual buckets preserve exact team attempts, targets, score, passing/
+  receiving yards, and passing/receiving touchdown identities when the supported
+  player surface is incomplete;
+- conditional-efficiency error and end-to-end CRPS, pinball, interval, MAE, and RMSE
+  diagnostics remain separate from upstream opportunity and game-environment status;
+- deterministic seeds, canonical input/output hashes, create-once artifacts, and
+  adversarial test-season mutations prove reproduction and leakage isolation;
+- all prop families remain independently blocked, artifacts contain no executable
+  model or sportsbook prices, and provider requests, paid credits, and stakes are
+  zero.
+
+The current readiness record is an implementation and nflverse-schema acceptance,
+not validated coupling evidence. The committed Phase 4.2 card still reports the
+game environment unavailable, so `real_timestamp_matched` execution fails closed.
+See [the Phase 5.2 contract](nfl-player-coupled-simulation.md).
+
 ## Phase 6 — prospective 2026 paper tracking
 
 ### Goal
@@ -465,12 +496,16 @@ models and decision policies. This is paper tracking only.
 - A separate human-reviewed policy PR is required for any state beyond zero-stake
   shadow/paper tracking. Phase 6 itself cannot promote or automate wagering.
 
-## Phase 5.2 handoff dependency
+## Phase 5.3 handoff dependency
 
-Phase 5.2 should start only after the Phase 5.1 PR and final main CI are green and
-after the Phase 4.2 readiness card is regenerated from qualifying real
-timestamp-matched game evidence. The recommended branch is
-codex/nfl-phase5-coupled-simulation, limited to conditional efficiency distributions
-and player draws coupled to a reviewed game pace/margin/total simulation with team
-constraint invariants. It must not acquire sportsbook prices, select props, place
-wagers, or treat Phase 5.1 holdout metrics as permission to promote.
+Phase 5.2's implementation may merge because its unqualified and synthetic modes
+cannot promote, price a prop, or hide the missing Phase 4 dependency. Running a real
+family evaluation still requires a regenerated Phase 4.2 model card backed by
+qualifying timestamp-matched game evidence and matching immutable score draws.
+
+The recommended next branch is `codex/nfl-phase5-props-passing`, limited to passing
+attempts, completions, yards, touchdowns, and interceptions. It must independently
+review calibration, CRPS/pinball loss, interval coverage, tails, identity/
+availability, and line-range behavior. It must not acquire prices without the
+approved provider budget, infer a missing price from nflverse, generalize its result
+to another prop family, select a real wager, or add wager placement.

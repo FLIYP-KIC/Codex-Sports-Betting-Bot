@@ -15,6 +15,13 @@ from nfl_betting_bot.context import (
     ingest_nfl_context_snapshot,
     list_nfl_context_sources,
 )
+from nfl_betting_bot.coupled_simulation import (
+    NFL_COUPLED_EVIDENCE_KINDS,
+    NFLCoupledSimulationConfig,
+    build_nfl_efficiency_history,
+    run_nfl_coupled_simulation,
+    save_nfl_coupled_simulation_artifacts,
+)
 from nfl_betting_bot.features import (
     NFL_FEATURE_VERSION,
     build_nfl_game_feature_mart,
@@ -440,6 +447,92 @@ def opportunity_benchmarks(
                 "coverage": evaluation.metrics["coverage"],
                 "gate_results": evaluation.metrics["gate_results"],
                 "phase5_2_dependency": evaluation.metrics["phase5_2_dependency"],
+                "promotion": evaluation.metrics["promotion"],
+                "artifacts": artifacts.__dict__,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+        )
+    )
+
+
+@app.command("coupled-player-simulation")
+def coupled_player_simulation(
+    player_opportunity_predictions_file: Path = typer.Option(
+        ..., exists=True, dir_okay=False
+    ),
+    team_volume_predictions_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    player_stats_file: list[Path] = typer.Option(
+        ..., "--player-stats-file", exists=True, dir_okay=False
+    ),
+    kicking_stats_file: list[Path] = typer.Option(
+        ..., "--kicking-stats-file", exists=True, dir_okay=False
+    ),
+    game_environment_draws_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    phase4_model_card_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    phase5_1_readiness_card_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    output_dir: Path = typer.Option(..., file_okay=False),
+    evidence_kind: str = typer.Option(
+        ...,
+        help=(
+            "synthetic_fixture, real_nflverse_unqualified, or real_timestamp_matched; "
+            "never inferred automatically."
+        ),
+    ),
+    simulation_samples: int = typer.Option(500, min=10),
+    minimum_position_opportunities: int = typer.Option(25, min=1),
+    minimum_efficiency_availability: float = typer.Option(0.75, min=0.0, max=1.0),
+    random_seed: int = typer.Option(52),
+) -> None:
+    """Run the offline Phase 5.2 efficiency and coupled player simulation."""
+
+    if evidence_kind not in NFL_COUPLED_EVIDENCE_KINDS:
+        raise typer.BadParameter(
+            "--evidence-kind must be one of: " + ", ".join(NFL_COUPLED_EVIDENCE_KINDS)
+        )
+    source_commit = _git_commit()
+    if source_commit is None:
+        raise typer.BadParameter("an exact Git source commit is required")
+    phase4_model_card = json.loads(phase4_model_card_file.read_text())
+    if not isinstance(phase4_model_card, dict):
+        raise typer.BadParameter("Phase 4 model card must contain a JSON object")
+    phase5_1_readiness_card = json.loads(phase5_1_readiness_card_file.read_text())
+    if not isinstance(phase5_1_readiness_card, dict):
+        raise typer.BadParameter("Phase 5.1 readiness card must contain a JSON object")
+    efficiency_history = build_nfl_efficiency_history(
+        _load_local_frames(player_stats_file, "player stats"),
+        _load_local_frames(kicking_stats_file, "kicking stats"),
+    )
+    evaluation = run_nfl_coupled_simulation(
+        _load_local_frame(player_opportunity_predictions_file),
+        _load_local_frame(team_volume_predictions_file),
+        efficiency_history,
+        _load_local_frame(game_environment_draws_file),
+        phase4_model_card=phase4_model_card,
+        phase5_1_readiness_card=phase5_1_readiness_card,
+        config=NFLCoupledSimulationConfig(
+            simulation_samples=simulation_samples,
+            minimum_position_opportunities=minimum_position_opportunities,
+            minimum_efficiency_availability=minimum_efficiency_availability,
+            random_seed=random_seed,
+        ),
+        evidence_kind=evidence_kind,
+        source_commit=source_commit,
+    )
+    artifacts = save_nfl_coupled_simulation_artifacts(evaluation, output_dir)
+    typer.echo(
+        json.dumps(
+            {
+                "simulation_version": evaluation.metrics["simulation_version"],
+                "efficiency_model_version": evaluation.metrics["efficiency_model_version"],
+                "evidence_kind": evidence_kind,
+                "operating_mode": evaluation.metrics["operating_mode"],
+                "stake_units": 0,
+                "coverage": evaluation.metrics["coverage"],
+                "research_gate_results": evaluation.metrics["research_gate_results"],
+                "phase4_dependency": evaluation.metrics["phase4_dependency"],
+                "family_readiness": evaluation.metrics["family_readiness"],
                 "promotion": evaluation.metrics["promotion"],
                 "artifacts": artifacts.__dict__,
                 "provider_requests_made": 0,

@@ -217,12 +217,32 @@ nfl-bot opportunity-benchmarks \
   --evidence-kind real_nflverse \
   --test-season 2023 \
   --test-season 2024
+
+# Offline Phase 5.2 engine. The current Phase 4 card keeps this unqualified and
+# zero-stake until real timestamp-matched game-environment evidence passes review.
+nfl-bot coupled-player-simulation \
+  --player-opportunity-predictions-file data/artifacts/nfl-player-opportunity-v0.1.0/player_predictions.csv \
+  --team-volume-predictions-file data/artifacts/nfl-player-opportunity-v0.1.0/team_predictions.csv \
+  --player-stats-file data/nflverse/player_stats/2022/player_stats_2022.parquet \
+  --player-stats-file data/nflverse/player_stats/2023/player_stats_2023.parquet \
+  --player-stats-file data/nflverse/player_stats/2024/player_stats_2024.parquet \
+  --kicking-stats-file data/nflverse/player_stats_kicking/2022/player_stats_kicking_2022.parquet \
+  --kicking-stats-file data/nflverse/player_stats_kicking/2023/player_stats_kicking_2023.parquet \
+  --kicking-stats-file data/nflverse/player_stats_kicking/2024/player_stats_kicking_2024.parquet \
+  --game-environment-draws-file data/artifacts/nfl-game-environment-v0.2.0/draws.parquet \
+  --phase4-model-card-file docs/model-cards/nfl-game-distribution-v0.2.0-readiness.json \
+  --phase5-1-readiness-card-file docs/model-cards/nfl-player-opportunity-v0.1.0-readiness.json \
+  --output-dir data/artifacts/nfl-player-coupled-simulation-v0.1.0 \
+  --evidence-kind real_nflverse_unqualified \
+  --simulation-samples 500
 ```
 
 See [the NFL foundation document](docs/nfl-model-foundation.md) and the
 [phases 2–6 execution roadmap](docs/nfl-phases-2-6-roadmap.md) for cutoff rules,
 market semantics, credit safety, current evidence, and the route to point-in-time
-context, player props, and prospective paper tracking.
+context, player props, and prospective paper tracking. The
+[Phase 5.2 contract](docs/nfl-player-coupled-simulation.md) documents the
+conditional-efficiency hierarchy, joint constraints, and blocked promotion boundary.
 
 Connect an existing, secured Firecrawl instance only after it is version-pinned,
 authenticated, and published on loopback or an internal network. Set

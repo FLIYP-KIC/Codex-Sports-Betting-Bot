@@ -203,6 +203,19 @@ Its 2023 and 2024 expanding holdouts pass the predeclared opportunity research
 checks, but the card keeps Phase 5.2 blocked on the unqualified Phase 4 game
 environment, conditional efficiency, and joint simulation.
 
+Phase 5.2 adds a conditional-efficiency hierarchy and deterministic joint player
+simulation. It consumes only allowlisted Phase 5.1 prediction fields and explicit
+Phase 4 score draws hash-bound to a model card. Simulated pace, margin, and total
+condition team volume; player allocations retain exact team attempt, target,
+passing/receiving, touchdown, kick, and score identities through visible residual
+buckets. The complete contract is in
+[the NFL coupled-simulation document](nfl-player-coupled-simulation.md).
+
+The implementation can be exercised with injected synthetic draws, but the current
+Phase 4.2 readiness card remains blocked. A real timestamp-matched run therefore
+fails closed, no prop family is priced or promoted, and all Phase 5.2 outputs retain
+zero stake.
+
 ### Phase 1 smoke evidence
 
 The reproducible 2016–2025 smoke run used:

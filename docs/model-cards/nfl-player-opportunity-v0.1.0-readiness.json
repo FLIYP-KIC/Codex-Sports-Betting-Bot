@@ -1,0 +1,244 @@
+{
+  "schema_version": 1,
+  "model_card_version": "nfl-player-opportunity-readiness-v0.1.0",
+  "artifact_id": "nfl-player-opportunity-v0.1.0/2022-2024-expanding-holdouts-20260909",
+  "audit_at": "2026-09-09T08:20:00Z",
+  "label_version": "nfl-player-opportunity-label-v0.1.0",
+  "model_version": "nfl-player-opportunity-baseline-v0.1.0",
+  "evidence_kind": "real_nflverse",
+  "operating_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "source_provenance": {
+    "phase4_2_merge_commit": "18d067f5eda0983efb223e82d6141803996c8629",
+    "phase4_2_pull_request": "https://github.com/FLIYP-KIC/Codex-Sports-Betting-Bot/pull/38",
+    "phase4_2_final_main_ci": "https://github.com/FLIYP-KIC/Codex-Sports-Betting-Bot/actions/runs/34280038998",
+    "phase5_1_implementation_commit": "bde7cc41866f22515e0c9e1c7b5c975a9f5f1c8e",
+    "provider": "nflverse",
+    "public_asset_downloads": 14,
+    "raw_asset_sha256": {
+      "player_stats_2022.parquet": "0ac272e0aad73ca1feda8674b89b9a92e92489bbb7fe1dbfc68407099b195cbf",
+      "player_stats_2023.parquet": "94673091ea041bc4bddd7848f813abcf0f9be085540e3f187fb6dd1b1dacf2c9",
+      "player_stats_2024.parquet": "5eb3f605108c6746a7d0ad222c66851c26b587b74b7468c69d0e46ad6c817e68",
+      "player_stats_kicking_2022.parquet": "2758106b930a2571027a7490c5c11a85cc88bd42d291a8bfd2452e7a0d0ecb27",
+      "player_stats_kicking_2023.parquet": "3586811d37e5918aff0e105feca817c96cf542cf340a441f4b5300623a804fa5",
+      "player_stats_kicking_2024.parquet": "ac17025fb671b29a0af5670336e1b69bdcb0ec93807aaf238771fe6fcc547637",
+      "players.parquet": "cfd8d618ec4b1ab5e932d58a0a8ed88d289d538a67a3a8cf407e2393223c73df",
+      "roster_weekly_2022.parquet": "063c0da93f612811e1c4a4c12727a56fd2716197864795f15aa2f10a591b00c0",
+      "roster_weekly_2023.parquet": "0fa5abf9b462a087ecb17f3268ed7233ce9935e95d77be94ad6bac66adf8e281",
+      "roster_weekly_2024.parquet": "4b144e8eda5a159f36037b02e8b7d5a7861acb65b0816b0a063244992038dcf8",
+      "schedules_games.parquet": "7573c4c1c88407e401ba4ef46c98a9ccae8ceb18093a7dd95a35b8602ad3de06",
+      "snap_counts_2022.parquet": "3cfde83eb6d859e3477aba4238fa2fb8e0592a5fc5ab8b26128fce085d4b7fea",
+      "snap_counts_2023.parquet": "97873cab365dfb39286bc1de3ac772fa4b51f09cce52ae5f8317e006cc007f62",
+      "snap_counts_2024.parquet": "9ec66a0c755939b329d4eba3f90e716bb874b5a6544f325ba220f003991ff99f"
+    },
+    "canonical_source_frame_sha256": {
+      "kicking_stats": "d26b13c165c0ece29ba8c085015236b946d4bd5e3cff7fe51024f5918fc8bef5",
+      "player_stats": "ead55efaf7cb3c94478212375edb6e8537bac774234a694ca1e86f175cccb739",
+      "players": "12305a0e5410afb3086ff8523cabca7d00b8124046f53611de3522eab1c42e01",
+      "schedules": "263b7733a02e87635b57677bac655833eed769d8901ccbde8620af57b985cf06",
+      "snap_counts": "1a710dd3d1b4307c7b1b429c2c41c90c705a2e97380b5a8ec33a42df7c94c29d",
+      "weekly_rosters": "10dffe3c5bb0c47235efe46a624e83d8b16793249a4871851c9c04af1c7b2736"
+    }
+  },
+  "artifact_manifest": {
+    "metrics.json": "54cc2a0190c26e814fc0a92a3e3a56c2839933f793c4b9d9ffed0f571af8e716",
+    "player_labels.csv": "da77db06d61909a7e57a0618d22bee267ae41c090ea1389e025dd6a072e1c337",
+    "player_predictions.csv": "ecb2b98e9f971809b7646763a5fe1c4cbae028b8c56b211bc39fe9baf2138184",
+    "provenance.json": "19735c83deb9dc8a8b745f9d666f6e0a6d1db99fb918976f4ad9478ec141c369",
+    "quarantines.csv": "20a609dd25e71a5da81377c15c74409f8649b2ba5141695106189edda8b72712",
+    "split_manifest.json": "13e1eed28e9ee8b5a83ccfd06cc80b8be227b45bfdf491088c25b5e634e8bfed",
+    "team_labels.csv": "da83d3b098b38deb0b0dc15ce74bace5c9a5d922eba81d30b1a958b08405aa30",
+    "team_predictions.csv": "b79218decdc19e8b214ec235c20400ced23eac314c4f4b185f92c1f6b863c182"
+  },
+  "partition_manifest": {
+    "player_labels_sha256": "2413d68203b9a367f330f8761547a7ff5a1546a3781ce0c3643ba122ce108192",
+    "team_labels_sha256": "129326d8a9365e5310e0988de65528e39d02dee3cb5b674e2da9dce6f2a04c92",
+    "player_predictions_sha256": "4779ece363875ec075770b7c2a66e5552632ab1eff11dbf6109fe4780acb8e4d",
+    "team_predictions_sha256": "a5df0fcd84377891a9f12c54a6bf8203a98cf24fa5ccf02f997c6bb3c9e2d12d",
+    "split_manifest_sha256": "540bbc30f24cc56168cebc1d0549d19ef864b19d5e50de3715c1718b38caff26",
+    "folds": [
+      {
+        "test_season": 2023,
+        "train_seasons": [
+          2022
+        ],
+        "train_date_max": "2023-01-08T00:00:00+00:00",
+        "test_date_min": "2023-09-07T00:00:00+00:00",
+        "train_player_rows": 14185,
+        "test_player_rows": 13975,
+        "train_team_rows": 542,
+        "test_team_rows": 544,
+        "test_outcomes_used_for_fit": false
+      },
+      {
+        "test_season": 2024,
+        "train_seasons": [
+          2022,
+          2023
+        ],
+        "train_date_max": "2024-01-07T00:00:00+00:00",
+        "test_date_min": "2024-09-05T00:00:00+00:00",
+        "train_player_rows": 28160,
+        "test_player_rows": 14127,
+        "train_team_rows": 1086,
+        "test_team_rows": 544,
+        "test_outcomes_used_for_fit": false
+      }
+    ]
+  },
+  "coverage": {
+    "test_player_rows": 28102,
+    "test_team_rows": 1088,
+    "test_quarantined_rows": 243,
+    "all_season_quarantined_rows": 390,
+    "identity_quarantine_rate": 0.008572940553889574,
+    "quarantine_reasons": {
+      "missing_or_unknown_gsis_identity": 126,
+      "missing_pfr_identity_mapping": 31,
+      "player_game_missing_from_weekly_roster": 86
+    }
+  },
+  "aggregate_metrics": {
+    "active_probability": {
+      "rows": 28102,
+      "availability": 1.0,
+      "brier": 0.2018616852626772,
+      "log_loss": 0.5909782378569222
+    },
+    "primary_role_probability": {
+      "rows": 28099,
+      "availability": 1.0,
+      "brier": 0.1341081318232239,
+      "log_loss": 0.4239762214475566
+    },
+    "player_opportunity": {
+      "extra_point_attempts": {
+        "rows": 1355,
+        "mae": 1.2899689157171752,
+        "rmse": 1.5745029157362294,
+        "pinball_mean": 0.37414514145141453,
+        "interval_80_coverage": 0.9143911439114392
+      },
+      "field_goal_attempts": {
+        "rows": 1355,
+        "mae": 1.1717840838961073,
+        "rmse": 1.4179612423970986,
+        "pinball_mean": 0.33960639606396065,
+        "interval_80_coverage": 0.9254612546125461
+      },
+      "pass_attempts": {
+        "rows": 3671,
+        "mae": 10.55828270717651,
+        "rmse": 13.29244433464982,
+        "pinball_mean": 2.8157268682466174,
+        "interval_80_coverage": 0.7916099155543449
+      },
+      "receptions": {
+        "rows": 16629,
+        "mae": 1.1828157475041823,
+        "rmse": 1.7027886091794484,
+        "pinball_mean": 0.3070739872110971,
+        "interval_80_coverage": 0.9280774550484094
+      },
+      "rush_attempts": {
+        "rows": 6447,
+        "mae": 3.688921515363562,
+        "rmse": 5.13192098697322,
+        "pinball_mean": 0.9985367871361358,
+        "interval_80_coverage": 0.8709477276252521
+      },
+      "targets": {
+        "rows": 23076,
+        "mae": 1.5381592230081167,
+        "rmse": 2.199304889692256,
+        "pinball_mean": 0.40990061824695206,
+        "interval_80_coverage": 0.9149765990639626
+      }
+    },
+    "team_volume": {
+      "team_extra_point_attempts": {
+        "rows": 1088,
+        "mae": 1.1389693450828753,
+        "rmse": 1.448465420681259,
+        "interval_80_coverage": 0.9301470588235294
+      },
+      "team_field_goal_attempts": {
+        "rows": 1088,
+        "mae": 1.043205041654942,
+        "rmse": 1.323804919772666,
+        "interval_80_coverage": 0.9457720588235294
+      },
+      "team_pass_attempts": {
+        "rows": 1088,
+        "mae": 6.243838975342055,
+        "rmse": 7.8370532554582635,
+        "interval_80_coverage": 0.8170955882352942
+      },
+      "team_rush_attempts": {
+        "rows": 1088,
+        "mae": 6.015042441271068,
+        "rmse": 7.38636495600531,
+        "interval_80_coverage": 0.8088235294117647
+      },
+      "team_targets": {
+        "rows": 1088,
+        "mae": 5.959000084001947,
+        "rmse": 7.509638597585389,
+        "interval_80_coverage": 0.8290441176470589
+      }
+    }
+  },
+  "research_gate_decision": {
+    "passes_all": true,
+    "decision": "phase5_1_baseline_evidence_accepted",
+    "scope": "offline_player_opportunity_research_only",
+    "passed_checks": [
+      "identity_quarantine_rate",
+      "active_probability_availability",
+      "active_brier",
+      "primary_role_brier",
+      "all_supported_target_checks",
+      "all_team_volume_checks"
+    ]
+  },
+  "availability_boundaries": {
+    "active_label": "observed participation proxy, not official game-day active status",
+    "official_active_list": "unavailable",
+    "routes": "unavailable",
+    "defensive_opportunities": "unavailable",
+    "efficiency": "not modeled in Phase 5.1",
+    "game_environment": "not coupled; Phase 4.2 dependency remains blocked",
+    "sportsbook_prices_used": false,
+    "nflverse_schedule_lines_used_as_prices": false,
+    "serialized_model_written": false
+  },
+  "provider_usage": {
+    "the_odds_api_requests": 0,
+    "evaluation_provider_requests": 0,
+    "paid_credits_used": 0,
+    "public_nflverse_asset_downloads": 14
+  },
+  "phase5_2_dependency": {
+    "eligible": false,
+    "status": "blocked",
+    "blockers": [
+      "The Phase 4.2 game-environment readiness card remains blocked without qualifying real timestamp-matched game evidence.",
+      "Phase 5.1 does not implement conditional efficiency or joint simulation.",
+      "A separate reviewed Phase 5.2 PR is required."
+    ]
+  },
+  "promotion": {
+    "eligible": false,
+    "decision": "do_not_promote",
+    "stake_units": 0,
+    "blockers": [
+      "Phase 5.1 cannot authorize staking or model promotion.",
+      "Conditional efficiency and coupled game-environment simulation are incomplete.",
+      "Prop-family pricing and prospective Phase 6 evidence are incomplete."
+    ]
+  },
+  "reproduction_command": "uv run nfl-bot opportunity-benchmarks --schedules-file data/nflverse/schedules/games.parquet --weekly-rosters-file data/nflverse/weekly_rosters/2022/roster_weekly_2022.parquet --weekly-rosters-file data/nflverse/weekly_rosters/2023/roster_weekly_2023.parquet --weekly-rosters-file data/nflverse/weekly_rosters/2024/roster_weekly_2024.parquet --players-file data/nflverse/players/players.parquet --player-stats-file data/nflverse/player_stats/2022/player_stats_2022.parquet --player-stats-file data/nflverse/player_stats/2023/player_stats_2023.parquet --player-stats-file data/nflverse/player_stats/2024/player_stats_2024.parquet --snap-counts-file data/nflverse/snap_counts/2022/snap_counts_2022.parquet --snap-counts-file data/nflverse/snap_counts/2023/snap_counts_2023.parquet --snap-counts-file data/nflverse/snap_counts/2024/snap_counts_2024.parquet --kicking-stats-file data/nflverse/player_stats_kicking/2022/player_stats_kicking_2022.parquet --kicking-stats-file data/nflverse/player_stats_kicking/2023/player_stats_kicking_2023.parquet --kicking-stats-file data/nflverse/player_stats_kicking/2024/player_stats_kicking_2024.parquet --output-dir data/artifacts/nfl-player-opportunity-v0.1.0 --evidence-kind real_nflverse --test-season 2023 --test-season 2024",
+  "next_pr": "codex/nfl-phase5-coupled-simulation",
+  "next_pr_boundary": "Phase 5.2 may add conditional efficiency and a joint simulation only after qualifying Phase 4 game-environment evidence is available. It cannot acquire sportsbook prices, select props, place wagers, or treat these Phase 5.1 gates as promotion authority."
+}

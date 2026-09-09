@@ -5,6 +5,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
+import pandas as pd
 import typer
 
 from mlb_betting_bot.config import load_settings
@@ -38,6 +39,13 @@ from nfl_betting_bot.model_card import (
 from nfl_betting_bot.nflverse import (
     download_nflverse_asset,
     list_nflverse_datasets,
+)
+from nfl_betting_bot.opportunity import (
+    NFL_OPPORTUNITY_EVIDENCE_KINDS,
+    NFLOpportunityConfig,
+    build_nfl_opportunity_labels,
+    run_nfl_opportunity_evaluation,
+    save_nfl_opportunity_artifacts,
 )
 from nfl_betting_bot.odds_snapshots import (
     NFL_PLAYER_PROP_MARKETS,
@@ -117,7 +125,7 @@ def ingest_context_fixture(
 
 @app.command("fetch-nflverse")
 def fetch_nflverse(
-    dataset: str = typer.Argument(..., help="schedules, pbp, player_stats, rosters, or players"),
+    dataset: str = typer.Argument(..., help="One dataset listed by the sources command."),
     season: int | None = typer.Option(None, help="Required for season-scoped datasets."),
     output_dir: Path = typer.Option(Path("data/nflverse")),
 ) -> None:
@@ -358,6 +366,90 @@ def model_card_review(
     )
 
 
+@app.command("opportunity-benchmarks")
+def opportunity_benchmarks(
+    schedules_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    weekly_rosters_file: list[Path] = typer.Option(
+        ..., "--weekly-rosters-file", exists=True, dir_okay=False
+    ),
+    players_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    player_stats_file: list[Path] = typer.Option(
+        ..., "--player-stats-file", exists=True, dir_okay=False
+    ),
+    snap_counts_file: list[Path] = typer.Option(
+        ..., "--snap-counts-file", exists=True, dir_okay=False
+    ),
+    kicking_stats_file: list[Path] = typer.Option(
+        ..., "--kicking-stats-file", exists=True, dir_okay=False
+    ),
+    output_dir: Path = typer.Option(..., file_okay=False),
+    evidence_kind: str = typer.Option(
+        ...,
+        help="synthetic_fixture or real_nflverse; never inferred automatically.",
+    ),
+    test_season: list[int] = typer.Option(
+        [], "--test-season", help="Repeat for each untouched season holdout."
+    ),
+    minimum_train_player_rows: int = typer.Option(500, min=1),
+    minimum_train_position_rows: int = typer.Option(50, min=1),
+    minimum_train_team_rows: int = typer.Option(16, min=1),
+    minimum_test_target_rows: int = typer.Option(25, min=1),
+) -> None:
+    """Build and evaluate Phase 5.1 opportunity distributions using local files only."""
+
+    seasons = tuple(sorted(set(test_season)))
+    if not seasons:
+        raise typer.BadParameter("at least one --test-season is required")
+    if evidence_kind not in NFL_OPPORTUNITY_EVIDENCE_KINDS:
+        raise typer.BadParameter(
+            "--evidence-kind must be one of: " + ", ".join(NFL_OPPORTUNITY_EVIDENCE_KINDS)
+        )
+    source_commit = _git_commit()
+    if source_commit is None:
+        raise typer.BadParameter("an exact Git source commit is required")
+    labels = build_nfl_opportunity_labels(
+        _load_local_frame(schedules_file),
+        _load_local_frames(weekly_rosters_file, "weekly rosters"),
+        _load_local_frame(players_file),
+        _load_local_frames(player_stats_file, "player stats"),
+        _load_local_frames(snap_counts_file, "snap counts"),
+        kicking_stats=_load_local_frames(kicking_stats_file, "kicking stats"),
+    )
+    config = NFLOpportunityConfig(
+        test_seasons=seasons,
+        minimum_train_player_rows=minimum_train_player_rows,
+        minimum_train_position_rows=minimum_train_position_rows,
+        minimum_train_team_rows=minimum_train_team_rows,
+        minimum_test_target_rows=minimum_test_target_rows,
+    )
+    evaluation = run_nfl_opportunity_evaluation(
+        labels,
+        config=config,
+        evidence_kind=evidence_kind,
+        source_commit=source_commit,
+    )
+    artifacts = save_nfl_opportunity_artifacts(evaluation, output_dir)
+    typer.echo(
+        json.dumps(
+            {
+                "label_version": evaluation.metrics["label_version"],
+                "model_version": evaluation.metrics["model_version"],
+                "evidence_kind": evidence_kind,
+                "operating_mode": evaluation.metrics["operating_mode"],
+                "stake_units": 0,
+                "coverage": evaluation.metrics["coverage"],
+                "gate_results": evaluation.metrics["gate_results"],
+                "phase5_2_dependency": evaluation.metrics["phase5_2_dependency"],
+                "promotion": evaluation.metrics["promotion"],
+                "artifacts": artifacts.__dict__,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+        )
+    )
+
+
 @app.command("build-feature-mart")
 def build_feature_mart(
     duckdb_path: Path = typer.Option(Path("data/nfl/nfl_betting.duckdb")),
@@ -416,6 +508,20 @@ def _git_commit() -> str | None:
         timeout=5,
     )
     return completed.stdout.strip() if completed.returncode == 0 else None
+
+
+def _load_local_frames(paths: list[Path], label: str) -> pd.DataFrame:
+    if not paths:
+        raise typer.BadParameter(f"at least one {label} file is required")
+    return pd.concat([_load_local_frame(path) for path in paths], ignore_index=True)
+
+
+def _load_local_frame(path: Path) -> pd.DataFrame:
+    if path.suffix.lower() == ".parquet":
+        return pd.read_parquet(path)
+    if path.suffix.lower() == ".csv":
+        return pd.read_csv(path)
+    raise typer.BadParameter(f"unsupported local table format: {path.suffix}")
 
 
 if __name__ == "__main__":

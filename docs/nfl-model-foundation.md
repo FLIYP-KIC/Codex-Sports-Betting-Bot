@@ -183,6 +183,26 @@ the predeclared gates instead of trusting stored booleans. The current card rema
 blocked because no real timestamp-matched v0.2 artifact set exists. It loads no
 serialized model, spends no provider credits, and cannot authorize staking.
 
+Phase 5.1 adds a separate nflverse-first player opportunity layer. Weekly rosters
+provide the player-game candidate set; the players release bridges GSIS and PFR
+identities; snap counts and weekly player/kicking statistics provide participation,
+primary-role, opportunity-count, and team-volume outcome labels. Ambiguous or
+missing identity joins are quarantined. The complete versioned contract is in
+[the NFL player opportunity document](nfl-player-opportunity-models.md).
+
+The v0.1 opportunity baseline uses earlier seasons only and reports hierarchical
+participation/role probabilities plus nonnegative discrete count distributions for
+pass attempts, rush attempts, targets, receptions, field-goal attempts, PAT
+attempts, and matching team volumes. It reports availability and error separately
+from efficiency and game-environment status. It does not use market prices, infer
+routes, price props, load an executable model, or authorize staking.
+
+The hash-pinned 2022–2024 public-data evaluation is recorded in
+[the Phase 5.1 readiness card](model-cards/nfl-player-opportunity-v0.1.0-readiness.json).
+Its 2023 and 2024 expanding holdouts pass the predeclared opportunity research
+checks, but the card keeps Phase 5.2 blocked on the unqualified Phase 4 game
+environment, conditional efficiency, and joint simulation.
+
 ### Phase 1 smoke evidence
 
 The reproducible 2016–2025 smoke run used:

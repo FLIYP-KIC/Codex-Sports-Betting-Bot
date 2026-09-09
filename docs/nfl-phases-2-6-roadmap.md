@@ -400,6 +400,39 @@ evidence that the base family is valid.
 - Same-game dependencies are simulated; independent marginal draws are not presented
   as a coherent joint distribution.
 
+### Phase 5.1 delivered contract
+
+The opportunity-model PR establishes the first player layer without claiming prop
+pricing or a coupled game simulation:
+
+- schedules, weekly rosters, the player identity spine, weekly player/kicking
+  statistics, and snap counts are explicit local nflverse inputs with schema and
+  content hashes;
+- weekly rosters define regular-season player-game candidates, canonical GSIS
+  player and nflverse event identities are preserved, and ambiguous or unmatched
+  source rows are quarantined;
+- observed participation and primary-role probabilities are separated from
+  position-specific count distributions and team play-volume distributions;
+- expanding season holdouts use strictly earlier seasons, freeze partition hashes,
+  and prove with adversarial tests that changed test outcomes cannot alter
+  predictions;
+- availability, Brier/log loss, MAE/RMSE, pinball loss, 80% interval coverage,
+  zero rates, identity coverage, and season/position/team subgroups are reported;
+- routes, official active-list truth, defensive opportunities, efficiency, and
+  Phase 4 coupling remain explicitly unavailable rather than inferred;
+- artifacts are create-once, zero-stake, contain no executable model, use no
+  sportsbook prices, and record zero evaluator provider requests and paid credits.
+
+Passing the Phase 5.1 research gates does not unlock Phase 5.2 by itself. The Phase
+4.2 game-environment readiness card is still blocked, and efficiency plus joint
+simulation require their own reviewed change.
+
+The committed Phase 5.1 readiness record pins public nflverse 2022–2024 inputs and
+two expanding holdouts. Its opportunity-only checks pass across 28,102 player rows
+and 1,088 team rows while retaining zero stake, zero sportsbook prices, and zero
+paid credits. That evidence accepts this baseline's research contract only; it does
+not qualify the Phase 4 dependency or authorize prop pricing.
+
 ## Phase 6 — prospective 2026 paper tracking
 
 ### Goal
@@ -432,12 +465,12 @@ models and decision policies. This is paper tracking only.
 - A separate human-reviewed policy PR is required for any state beyond zero-stake
   shadow/paper tracking. Phase 6 itself cannot promote or automate wagering.
 
-## Phase 5.1 handoff dependency
+## Phase 5.2 handoff dependency
 
-Phase 5.1 should start only after the Phase 4.2 PR and final `main` CI are green. The
-recommended next PR is `codex/nfl-phase5-opportunity-models`, limited to canonical
-player-game labels, active/starter and team play-volume distributions, position-aware
-opportunity targets, chronological evaluation, coverage/error decomposition, and
-zero-stake artifacts. Use nflverse weekly/player/roster data as the primary source.
-Do not add sportsbook acquisition, prop selection, coupled market pricing, real
-wagering, or a wager-placement path in that PR.
+Phase 5.2 should start only after the Phase 5.1 PR and final main CI are green and
+after the Phase 4.2 readiness card is regenerated from qualifying real
+timestamp-matched game evidence. The recommended branch is
+codex/nfl-phase5-coupled-simulation, limited to conditional efficiency distributions
+and player draws coupled to a reviewed game pace/margin/total simulation with team
+constraint invariants. It must not acquire sportsbook prices, select props, place
+wagers, or treat Phase 5.1 holdout metrics as permission to promote.

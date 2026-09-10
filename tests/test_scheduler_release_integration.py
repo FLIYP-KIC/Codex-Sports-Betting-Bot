@@ -696,6 +696,19 @@ def test_nfl_prospective_cohort_hard_cap_predictions_and_immutability() -> None:
     )
     assert store.insert_nfl_prospective_cohort(manifest) == 1
     assert store.insert_nfl_prospective_cohort(manifest) == 0
+    prop_only_manifest = build_nfl_prospective_cohort_manifest(
+        cohort_key=f"{cohort_key}-props",
+        season=kickoff.year,
+        starts_at=now - timedelta(hours=1),
+        ends_at=kickoff + timedelta(days=1),
+        dependencies=dependencies,
+        source_commit="d" * 40,
+        snapshot_roles=("close",),
+        featured_markets=(),
+        player_prop_markets=("player_pass_yds",),
+    )
+    assert prop_only_manifest["featured_markets"] == []
+    assert store.insert_nfl_prospective_cohort(prop_only_manifest) == 1
     with pytest.raises(ValueError, match="divergent immutable prospective cohort"):
         store.insert_nfl_prospective_cohort(
             {**manifest, "manifest_sha256": "e" * 64}

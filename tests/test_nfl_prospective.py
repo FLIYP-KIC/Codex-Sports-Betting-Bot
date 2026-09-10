@@ -54,6 +54,7 @@ def _manifest(
     cohort_key: str = "nfl-2026-prospective-v1",
     roles: tuple[str, ...] = ("t24",),
     eligible: bool = False,
+    featured: bool = True,
     props: tuple[str, ...] = (),
 ) -> dict:
     return build_nfl_prospective_cohort_manifest(
@@ -64,6 +65,7 @@ def _manifest(
         dependencies=_dependencies(eligible=eligible),
         source_commit="d" * 40,
         snapshot_roles=roles,
+        featured_markets=("h2h", "spreads", "totals") if featured else (),
         player_prop_markets=props,
     )
 
@@ -178,6 +180,33 @@ def test_capture_plan_uses_unique_provider_event_mapping_for_props() -> None:
     assert prop.expected_credits == 1
     assert plan.credit_ceiling == 4
     assert plan.blockers == ()
+
+
+def test_prop_only_cohort_avoids_duplicate_featured_market_credits() -> None:
+    event = {**_events()[0], "odds_provider_event_id": "odds-event-sea-lar"}
+    props = (
+        "player_pass_attempts",
+        "player_pass_completions",
+        "player_pass_yds",
+        "player_pass_tds",
+        "player_pass_interceptions",
+    )
+    manifest = _manifest(roles=("close",), featured=False, props=props)
+
+    plan = build_nfl_prospective_capture_plan([event], manifest=manifest)
+
+    assert manifest["featured_markets"] == []
+    assert len(plan.requests) == 1
+    assert plan.requests[0].request_kind == "player_props"
+    assert plan.requests[0].markets == props
+    assert plan.credit_ceiling == 5
+    assert plan.provider_requests_made == 0
+    assert plan.paid_credits_used == 0
+
+
+def test_empty_prospective_market_scope_fails_closed() -> None:
+    with pytest.raises(NFLProspectiveContractError, match="must include"):
+        _manifest(featured=False)
 
 
 def test_due_requests_never_dispatch_after_fixed_cutoff() -> None:

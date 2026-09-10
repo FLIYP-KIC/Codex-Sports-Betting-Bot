@@ -70,9 +70,10 @@ second provider call. Provider, response-schema, or ingestion failures create
 terminal capture results with conservative credit accounting. Authorization does
 not make an unqualified model eligible and does not enable stakes.
 
-There is intentionally no live-execution CLI in Phase 6.1. The core execution
-function requires an injected client and an authorization object so it can be
-exercised with fixtures while live activation remains a separate reviewed change.
+Phase 6.1 intentionally shipped without a live-execution CLI. The separate
+capture-activation change adds a dry-run-first adapter and a disabled-by-default
+scheduler. Neither can bypass the immutable manifest authorization or shared quota
+gate, and neither creates an authorization automatically.
 
 ## Prediction and availability records
 
@@ -106,6 +107,33 @@ uv run nfl-bot prospective-capture-plan \
   --as-of 2026-09-10T20:25:27Z
 ```
 
+After the owner approves a specific manifest, market scope, positive credit cap,
+and expiry, register the approval. Registration performs no provider I/O:
+
+```bash
+uv run nfl-bot register-prospective-authorization \
+  --manifest-file data/nfl/prospective/active/cohort-manifest.json \
+  --hard-credit-budget 6 \
+  --approved-at 2026-09-10T22:30:00Z \
+  --approved-by repository-owner \
+  --approval-reference task-approval \
+  --valid-until 2026-09-11T00:35:00Z
+
+# Dry run: reports only requests whose safe windows are currently open.
+uv run nfl-bot run-prospective-capture-cycle \
+  --manifest-file data/nfl/prospective/active/cohort-manifest.json
+
+# Live, still bounded by both credit gates and immutable request keys.
+uv run nfl-bot run-prospective-capture-cycle \
+  --manifest-file data/nfl/prospective/active/cohort-manifest.json \
+  --execute
+```
+
+The `nfl-scheduler` Compose service polls every 30 seconds so two-minute dispatch
+windows are not missed. It exits without network access unless
+`NFL_PROSPECTIVE_CAPTURE_ENABLED=true`; the manifest must be mounted from the local
+data directory and already registered with its separate authorization.
+
 The September 10 v2 dry run used 271 remaining canonical regular-season games, all
 seven roles, one US region, and the three featured markets. Coalescing produced 816
 planned requests with a conservative ceiling of 2,448 credits. It made zero provider
@@ -125,7 +153,8 @@ Live prospective collection remains blocked until all of the following are true:
 - the shared quota ledger reports enough balance above its protected reserve and
   its circuit is closed;
 - canonical events and any required provider-event/player mappings are unique;
-- the execution adapter and scheduler wiring are reviewed in a separate PR;
+- the execution adapter and disabled-by-default scheduler wiring are reviewed and
+  deployed from their focused PR;
 - fixture failure drills, migration replay, full repository checks, PR CI, and final
   `main` CI are green.
 

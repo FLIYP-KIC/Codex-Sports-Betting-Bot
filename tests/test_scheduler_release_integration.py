@@ -711,6 +711,12 @@ def test_nfl_prospective_cohort_hard_cap_predictions_and_immutability() -> None:
     )
     assert store.insert_nfl_prospective_credit_authorization(authorization.as_record()) == 1
     assert store.insert_nfl_prospective_credit_authorization(authorization.as_record()) == 0
+    stored_authorization = store.fetch_nfl_prospective_credit_authorization(
+        cohort_key=cohort_key
+    )
+    assert stored_authorization is not None
+    assert stored_authorization["authorization_sha256"] == authorization.authorization_sha256
+    assert stored_authorization["hard_credit_budget"] == 3
 
     request = {
         "cohort_key": cohort_key,

@@ -72,14 +72,13 @@ realized nflverse scores and schedule lines are rejected as inputs. The currentl
 committed Phase 4 card is unqualified, so only injected/synthetic implementation
 evidence is available and every prop family remains blocked.
 
-Phase 6.1 adds no new source and exposes no live provider command. Its prospective
-planner reads canonical nflverse schedule identities and existing The Odds API
-event mappings, then dry-runs all seven capture roles. The executor reuses the Phase
-2 provider, shared quota ledger, circuit breaker, raw-payload store, quote schema,
-and mapping/quarantine path, but requires a separate immutable hard-cap
-authorization before its injected client can run. Tests and CI use fixtures only.
-The local 2026 featured-market cohort is registered but not provider-authorized;
-zero requests and zero credits have been used.
+Phase 6.1 adds no new source. Its prospective planner reads canonical nflverse
+schedule identities and existing The Odds API event mappings, then dry-runs all
+seven capture roles. The activation adapter reuses the Phase 2 provider, shared
+quota ledger, circuit breaker, raw-payload store, quote schema, and
+mapping/quarantine path. Live execution is disabled by default and requires an
+exact immutable cohort authorization with a positive hard cap and expiry. Tests and
+CI use fixtures only; authorization registration itself performs zero provider I/O.
 
 ## Free or Open Baseball Data
 
@@ -118,7 +117,7 @@ Kaggle connection checks passed June 4, 2026:
 
 | Provider | Env Var | Primary Use | Notes |
 | --- | --- | --- | --- |
-| The Odds API | `THE_ODDS_API_KEY` | U.S. sportsbook NFL/MLB game markets and event-level supported player props | NFL featured and prop payload contracts are fixture-tested. NFL live capture remains unauthorized until credits restore and a hard budget is approved. Current featured/event costs are estimated before I/O and reconciled from response headers. |
+| The Odds API | `THE_ODDS_API_KEY` | U.S. sportsbook NFL/MLB game markets and event-level supported player props | NFL featured and prop payload contracts are fixture-tested. Live NFL execution requires an expiring manifest-bound hard cap in addition to the shared quota gate. Current featured/event costs are estimated before I/O and reconciled from response headers. |
 | SportsDataIO | `SPORTSDATAIO_API_KEY` | MLB stats, injuries, projected/confirmed lineups, odds products | More complete but plan-gated. |
 | Odds-API.io | `ODDS_API_IO_KEY` | Alternative odds feed | Validate U.S. book and prop coverage before relying on it. |
 | SharpAPI | `SHARPAPI_KEY` | Shadow MLB moneyline, run-line, and total pricing | Free books are normalized only as complete main-market pairs; never actionable before promotion. |

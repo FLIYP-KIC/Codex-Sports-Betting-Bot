@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import json
 import subprocess
-from datetime import datetime
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
 import typer
 
 from mlb_betting_bot.config import load_settings
+from mlb_betting_bot.odds import TheOddsAPIClient, TheOddsAPIRequestError
+from mlb_betting_bot.odds_quota import quota_policy_from_settings
 from mlb_betting_bot.storage import PostgresStore
 from nfl_betting_bot.context import (
     NFLContextResponse,
@@ -68,11 +71,17 @@ from nfl_betting_bot.odds_snapshots import (
 )
 from nfl_betting_bot.pregame_features import build_nfl_pregame_feature_snapshot
 from nfl_betting_bot.prospective import (
+    NFLProspectiveCaptureBlocked,
+    NFLProspectiveCapturePlan,
     NFLProspectiveContractError,
     build_nfl_prospective_capture_plan,
     build_nfl_prospective_cohort_manifest,
+    build_nfl_prospective_credit_authorization,
     dependency_file_record,
+    due_nfl_prospective_requests,
+    execute_nfl_prospective_capture,
     load_nfl_prospective_cohort_manifest,
+    nfl_prospective_credit_authorization_from_record,
     save_nfl_prospective_cohort_manifest,
     summarize_nfl_prospective_operations,
 )
@@ -537,6 +546,58 @@ def register_prospective_cohort(
     )
 
 
+@app.command("register-prospective-authorization")
+def register_prospective_authorization(
+    manifest_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    hard_credit_budget: int = typer.Option(..., min=1),
+    approved_at: str = typer.Option(..., help="Timezone-aware ISO 8601 approval timestamp."),
+    approved_by: str = typer.Option(...),
+    approval_reference: str = typer.Option(...),
+    valid_until: str = typer.Option(..., help="Timezone-aware ISO 8601 authorization expiry."),
+) -> None:
+    """Persist a bounded human approval without contacting the odds provider."""
+
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    try:
+        manifest = load_nfl_prospective_cohort_manifest(manifest_file)
+        authorization = build_nfl_prospective_credit_authorization(
+            manifest,
+            hard_credit_budget=hard_credit_budget,
+            approved_at=_parse_aware_timestamp(approved_at, "--approved-at"),
+            approved_by=approved_by,
+            approval_reference=approval_reference,
+            valid_until=_parse_aware_timestamp(valid_until, "--valid-until"),
+        )
+        inserted = PostgresStore(
+            settings.database_url
+        ).insert_nfl_prospective_credit_authorization(authorization.as_record())
+    except NFLProspectiveContractError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        json.dumps(
+            {
+                "cohort_key": authorization.cohort_key,
+                "cohort_manifest_sha256": authorization.cohort_manifest_sha256,
+                "authorization_sha256": authorization.authorization_sha256,
+                "hard_credit_budget": authorization.hard_credit_budget,
+                "approved_at": authorization.approved_at,
+                "approved_by": authorization.approved_by,
+                "approval_reference": authorization.approval_reference,
+                "valid_until": authorization.valid_until,
+                "inserted": inserted,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+                "stakes_enabled": False,
+                "stake_units": 0,
+            },
+            indent=2,
+            default=str,
+        )
+    )
+
+
 @app.command("prospective-capture-plan")
 def prospective_capture_plan(
     manifest_file: Path = typer.Option(..., exists=True, dir_okay=False),
@@ -549,37 +610,8 @@ def prospective_capture_plan(
         raise typer.BadParameter("DATABASE_URL is required")
     try:
         manifest = load_nfl_prospective_cohort_manifest(manifest_file)
-        start = datetime.fromisoformat(str(manifest["starts_at"]))
-        end = datetime.fromisoformat(str(manifest["ends_at"]))
         store = PostgresStore(settings.database_url)
-        events = store.fetch_canonical_sports_events(
-            sport_key="nfl",
-            start_at=start,
-            end_at=end,
-        )
-        mappings = store.fetch_sports_provider_event_mappings(
-            sport_key="nfl",
-            provider="the_odds_api",
-            canonical_keys=tuple(str(event["canonical_key"]) for event in events),
-        )
-        provider_ids_by_key: dict[str, list[str]] = {}
-        for mapping in mappings:
-            if mapping["mapping_status"] == "matched":
-                provider_ids_by_key.setdefault(str(mapping["canonical_key"]), []).append(
-                    str(mapping["provider_id"])
-                )
-        events = [
-            {
-                **event,
-                **(
-                    {"odds_provider_event_id": provider_ids_by_key[event["canonical_key"]][0]}
-                    if len(provider_ids_by_key.get(event["canonical_key"], [])) == 1
-                    else {}
-                ),
-            }
-            for event in events
-        ]
-        plan = build_nfl_prospective_capture_plan(events, manifest=manifest)
+        plan = _load_prospective_capture_plan(store, manifest)
         results = store.fetch_nfl_prospective_capture_results(
             cohort_key=str(manifest["cohort_key"])
         )
@@ -599,6 +631,198 @@ def prospective_capture_plan(
             default=str,
         )
     )
+
+
+@app.command("run-prospective-capture-cycle")
+def run_prospective_capture_cycle(
+    manifest_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    as_of: str | None = typer.Option(
+        None,
+        help="Timezone-aware ISO 8601 clock override. Defaults to current UTC time.",
+    ),
+    execute: bool = typer.Option(
+        False,
+        "--execute",
+        help="Execute due requests. The default is a provider-free dry run.",
+    ),
+) -> None:
+    """Run one at-most-once prospective capture cycle through both credit gates."""
+
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    now = (
+        _parse_aware_timestamp(as_of, "--as-of")
+        if as_of is not None
+        else datetime.now(timezone.utc)
+    )
+    try:
+        manifest = load_nfl_prospective_cohort_manifest(manifest_file)
+        store = PostgresStore(settings.database_url)
+        plan = _load_prospective_capture_plan(store, manifest)
+        prior_results = store.fetch_nfl_prospective_capture_results(
+            cohort_key=str(manifest["cohort_key"])
+        )
+        completed_keys = {str(row["request_key"]) for row in prior_results}
+        due = due_nfl_prospective_requests(
+            plan,
+            as_of=now,
+            completed_request_keys=completed_keys,
+        )
+    except NFLProspectiveContractError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    if not execute:
+        typer.echo(
+            json.dumps(
+                {
+                    "cohort_key": manifest["cohort_key"],
+                    "as_of": now,
+                    "mode": "dry_run",
+                    "due_requests": [request.as_dict() for request in due],
+                    "due_credit_ceiling": sum(request.expected_credits for request in due),
+                    "provider_requests_made": 0,
+                    "paid_credits_used": 0,
+                    "stakes_enabled": False,
+                    "stake_units": 0,
+                },
+                indent=2,
+                default=str,
+            )
+        )
+        return
+
+    if not due:
+        typer.echo(
+            json.dumps(
+                {
+                    "cohort_key": manifest["cohort_key"],
+                    "as_of": now,
+                    "mode": "execute",
+                    "status": "no_due_requests",
+                    "provider_requests_made": 0,
+                    "paid_credits_used": 0,
+                    "stakes_enabled": False,
+                    "stake_units": 0,
+                },
+                indent=2,
+                default=str,
+            )
+        )
+        return
+    if not settings.the_odds_api_key:
+        raise typer.BadParameter("THE_ODDS_API_KEY is required for --execute")
+    authorization_record = store.fetch_nfl_prospective_credit_authorization(
+        cohort_key=str(manifest["cohort_key"])
+    )
+    if authorization_record is None:
+        raise typer.BadParameter(
+            "a registered prospective credit authorization is required for --execute"
+        )
+    try:
+        authorization = nfl_prospective_credit_authorization_from_record(
+            authorization_record
+        )
+    except NFLProspectiveContractError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    client = TheOddsAPIClient(settings.the_odds_api_key)
+    policy = quota_policy_from_settings(settings)
+    captures = []
+    blocked_reason: str | None = None
+    provider_error: str | None = None
+    for request in due:
+        try:
+            captures.append(
+                execute_nfl_prospective_capture(
+                    request,
+                    store=store,
+                    client=client,
+                    quota_policy=policy,
+                    authorization=authorization,
+                    as_of=now,
+                )
+            )
+        except NFLProspectiveCaptureBlocked as exc:
+            blocked_reason = str(exc)
+            break
+        except TheOddsAPIRequestError as exc:
+            provider_error = str(exc)
+            break
+
+    final_results = store.fetch_nfl_prospective_capture_results(
+        cohort_key=str(manifest["cohort_key"])
+    )
+    new_results = [
+        row for row in final_results if str(row["request_key"]) not in completed_keys
+    ]
+    payload = {
+        "cohort_key": manifest["cohort_key"],
+        "as_of": now,
+        "mode": "execute",
+        "status": "blocked" if blocked_reason else "provider_error" if provider_error else "ok",
+        "due_request_count": len(due),
+        "capture_results": new_results,
+        "blocked_reason": blocked_reason,
+        "provider_error": provider_error,
+        "provider_requests_made": sum(
+            1 for row in new_results if int(row.get("actual_credits") or 0) > 0
+        ),
+        "paid_credits_used": sum(int(row.get("actual_credits") or 0) for row in new_results),
+        "stakes_enabled": False,
+        "stake_units": 0,
+    }
+    typer.echo(json.dumps(payload, indent=2, default=str))
+    if blocked_reason or provider_error:
+        raise typer.Exit(code=1)
+
+
+@app.command("prospective-capture-scheduler")
+def prospective_capture_scheduler(
+    manifest_file: Path = typer.Option(..., dir_okay=False),
+    enabled: bool = typer.Option(
+        False,
+        "--enabled",
+        envvar="NFL_PROSPECTIVE_CAPTURE_ENABLED",
+        help="Required activation switch; disabled by default.",
+    ),
+    poll_seconds: int = typer.Option(
+        30,
+        min=15,
+        envvar="NFL_PROSPECTIVE_POLL_SECONDS",
+    ),
+    once: bool = typer.Option(False, "--once", help="Run one cycle and exit."),
+) -> None:
+    """Poll the immutable plan while leaving all authorization gates authoritative."""
+
+    if not enabled:
+        typer.echo(
+            json.dumps(
+                {
+                    "status": "disabled",
+                    "provider_requests_made": 0,
+                    "paid_credits_used": 0,
+                    "stakes_enabled": False,
+                    "stake_units": 0,
+                },
+                indent=2,
+            )
+        )
+        return
+    while True:
+        try:
+            run_prospective_capture_cycle(
+                manifest_file=manifest_file,
+                as_of=None,
+                execute=True,
+            )
+        except typer.Exit:
+            # The cycle already emitted a sanitized terminal result. Continue polling;
+            # immutable request keys and the persistent provider circuit prevent retries.
+            pass
+        if once:
+            return
+        time.sleep(poll_seconds)
 
 
 @app.command("model-card-review")
@@ -870,6 +1094,51 @@ def train_game_model(
             indent=2,
         )
     )
+
+
+def _load_prospective_capture_plan(
+    store: PostgresStore, manifest: dict[str, object]
+) -> NFLProspectiveCapturePlan:
+    start = datetime.fromisoformat(str(manifest["starts_at"]))
+    end = datetime.fromisoformat(str(manifest["ends_at"]))
+    events = store.fetch_canonical_sports_events(
+        sport_key="nfl",
+        start_at=start,
+        end_at=end,
+    )
+    mappings = store.fetch_sports_provider_event_mappings(
+        sport_key="nfl",
+        provider="the_odds_api",
+        canonical_keys=tuple(str(event["canonical_key"]) for event in events),
+    )
+    provider_ids_by_key: dict[str, list[str]] = {}
+    for mapping in mappings:
+        if mapping["mapping_status"] == "matched":
+            provider_ids_by_key.setdefault(str(mapping["canonical_key"]), []).append(
+                str(mapping["provider_id"])
+            )
+    mapped_events = [
+        {
+            **event,
+            **(
+                {"odds_provider_event_id": provider_ids_by_key[event["canonical_key"]][0]}
+                if len(provider_ids_by_key.get(event["canonical_key"], [])) == 1
+                else {}
+            ),
+        }
+        for event in events
+    ]
+    return build_nfl_prospective_capture_plan(mapped_events, manifest=manifest)
+
+
+def _parse_aware_timestamp(value: str, option_name: str) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise typer.BadParameter(f"{option_name} must be an ISO 8601 timestamp") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise typer.BadParameter(f"{option_name} must include a timezone")
+    return parsed
 
 
 def _git_commit() -> str | None:

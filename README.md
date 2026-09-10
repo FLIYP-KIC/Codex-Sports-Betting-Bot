@@ -47,10 +47,9 @@ model-backed edge exists).
   player-game participation, primary-role, position-specific count, and team-volume
   distributions from nflverse weekly rosters, player stats, snap counts, and kicking
   stats. Chronological artifacts remain zero-stake and do not price props.
-- NFL prospective evidence: Phase 6.1 freezes hash-bound cohorts, plans every fixed
-  snapshot role, requires separate hard-cap and shared-quota authorization, records
-  immutable availability/prediction evidence, and remains provider-disabled and
-  zero-stake until an exact credit budget is approved.
+- NFL prospective evidence: Phase 6.1 freezes hash-bound cohorts and plans every
+  fixed snapshot role. The activation adapter remains off by default and executes
+  only through separate expiring hard-cap authorization plus the shared quota gate.
 - Role: selection and simulated tracking only. The repository never places wagers.
 
 ## Key Documents
@@ -275,6 +274,20 @@ nfl-bot register-prospective-cohort \
 nfl-bot prospective-capture-plan \
   --manifest-file data/nfl/prospective/nfl-2026-prospective-v3/cohort-manifest.json \
   --as-of 2026-09-10T20:25:27Z
+
+# After a repository owner approves the manifest's exact markets, positive cap,
+# and expiry, register that approval without contacting the provider.
+nfl-bot register-prospective-authorization \
+  --manifest-file data/nfl/prospective/active/cohort-manifest.json \
+  --hard-credit-budget 6 \
+  --approved-at 2026-09-10T22:30:00Z \
+  --approved-by repository-owner \
+  --approval-reference task-approval \
+  --valid-until 2026-09-11T00:35:00Z
+
+# Provider-free preview is the default. Add --execute only after registration.
+nfl-bot run-prospective-capture-cycle \
+  --manifest-file data/nfl/prospective/active/cohort-manifest.json
 ```
 
 See [the NFL foundation document](docs/nfl-model-foundation.md) and the
@@ -286,9 +299,9 @@ conditional-efficiency hierarchy, joint constraints, and blocked promotion bound
 The [Phase 4 real-evidence document](docs/nfl-phase4-real-evidence.md) records the
 offline assembler, current inventory, historical credit estimate, and remaining
 authorization boundary.
-The [Phase 6.1 protocol](docs/nfl-prospective-protocol.md) records the frozen cohort,
-two credit gates, fixed-cutoff scheduler contract, local 2,448-credit dry-run
-ceiling, and exact activation checklist. It does not expose a live capture command.
+The [prospective protocol](docs/nfl-prospective-protocol.md) records the frozen
+cohort, two credit gates, fixed-cutoff scheduler contract, local 2,448-credit
+full-cohort dry-run ceiling, activation commands, and zero-stake controls.
 
 Connect an existing, secured Firecrawl instance only after it is version-pinned,
 authenticated, and published on loopback or an internal network. Set

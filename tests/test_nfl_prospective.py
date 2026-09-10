@@ -22,6 +22,7 @@ from nfl_betting_bot.prospective import (
     due_nfl_prospective_requests,
     execute_nfl_prospective_capture,
     load_nfl_prospective_cohort_manifest,
+    nfl_prospective_credit_authorization_from_record,
     save_nfl_prospective_cohort_manifest,
     summarize_nfl_prospective_operations,
 )
@@ -211,6 +212,9 @@ def test_credit_authorization_is_separate_hash_bound_and_expires() -> None:
     assert authorization.hard_credit_budget == 3
     assert len(authorization.authorization_sha256) == 64
     assert authorization.as_record()["approval_reference"] == "task-approval"
+    assert nfl_prospective_credit_authorization_from_record(
+        authorization.as_record()
+    ) == authorization
 
     with pytest.raises(NFLProspectiveContractError, match="must expire after"):
         build_nfl_prospective_credit_authorization(
@@ -645,6 +649,150 @@ def test_plan_and_registration_clis_use_local_injected_store_only(
         "featured",
         "player_props",
     }
+
+    cycle = CliRunner().invoke(
+        app,
+        [
+            "run-prospective-capture-cycle",
+            "--manifest-file",
+            str(manifest_file),
+            "--as-of",
+            "2026-09-09T00:18:00Z",
+        ],
+    )
+    assert cycle.exit_code == 0, cycle.output
+    cycle_payload = json.loads(cycle.stdout)
+    assert cycle_payload["mode"] == "dry_run"
+    assert cycle_payload["due_credit_ceiling"] == 4
+    assert cycle_payload["provider_requests_made"] == 0
+    assert cycle_payload["paid_credits_used"] == 0
+
+
+def test_authorization_registration_and_execute_cycle_are_separately_gated(
+    tmp_path: Path, monkeypatch
+) -> None:
+    manifest = _manifest(roles=("t24",))
+    manifest_file = tmp_path / "cohort.json"
+    save_nfl_prospective_cohort_manifest(manifest, manifest_file)
+    authorization_records = []
+    capture_results = []
+
+    class Store:
+        def __init__(self, _database_url: str):
+            pass
+
+        def insert_nfl_prospective_credit_authorization(self, record):
+            authorization_records.append(record)
+            return 1
+
+        def fetch_nfl_prospective_credit_authorization(self, **_kwargs):
+            return authorization_records[0] if authorization_records else None
+
+        def fetch_canonical_sports_events(self, **_kwargs):
+            return _events()[:1]
+
+        def fetch_sports_provider_event_mappings(self, **_kwargs):
+            return []
+
+        def fetch_nfl_prospective_capture_results(self, **_kwargs):
+            return list(capture_results)
+
+    settings = SimpleNamespace(
+        database_url="postgresql://fixture.invalid/test",
+        the_odds_api_key="fixture-key",
+        the_odds_api_monthly_budget=500,
+        the_odds_api_daily_budget=12,
+        the_odds_api_protected_reserve=12,
+        the_odds_api_consumer_id="test-nfl",
+    )
+    monkeypatch.setattr(nfl_cli, "load_settings", lambda: settings)
+    monkeypatch.setattr(nfl_cli, "PostgresStore", Store)
+
+    blocked = CliRunner().invoke(
+        app,
+        [
+            "run-prospective-capture-cycle",
+            "--manifest-file",
+            str(manifest_file),
+            "--as-of",
+            "2026-09-09T00:18:00Z",
+            "--execute",
+        ],
+    )
+    assert blocked.exit_code == 2
+    assert "registered prospective credit authorization" in blocked.output
+
+    registration = CliRunner().invoke(
+        app,
+        [
+            "register-prospective-authorization",
+            "--manifest-file",
+            str(manifest_file),
+            "--hard-credit-budget",
+            "3",
+            "--approved-at",
+            "2026-09-08T00:00:00Z",
+            "--approved-by",
+            "repository-owner",
+            "--approval-reference",
+            "task-approval",
+            "--valid-until",
+            "2026-09-10T00:20:00Z",
+        ],
+    )
+    assert registration.exit_code == 0, registration.output
+    registration_payload = json.loads(registration.stdout)
+    assert registration_payload["hard_credit_budget"] == 3
+    assert registration_payload["provider_requests_made"] == 0
+
+    def fake_execute(request, **_kwargs):
+        row = {
+            "request_key": request.request_key,
+            "status": "success",
+            "actual_credits": request.expected_credits,
+            "quotes_inserted": 6,
+        }
+        capture_results.append(row)
+        return SimpleNamespace(as_dict=lambda: row)
+
+    monkeypatch.setattr(nfl_cli, "execute_nfl_prospective_capture", fake_execute)
+    executed = CliRunner().invoke(
+        app,
+        [
+            "run-prospective-capture-cycle",
+            "--manifest-file",
+            str(manifest_file),
+            "--as-of",
+            "2026-09-09T00:18:00Z",
+            "--execute",
+        ],
+    )
+    assert executed.exit_code == 0, executed.output
+    executed_payload = json.loads(executed.stdout)
+    assert executed_payload["status"] == "ok"
+    assert executed_payload["provider_requests_made"] == 1
+    assert executed_payload["paid_credits_used"] == 3
+
+
+def test_prospective_scheduler_is_disabled_without_explicit_switch(tmp_path: Path) -> None:
+    manifest_file = tmp_path / "cohort.json"
+    save_nfl_prospective_cohort_manifest(_manifest(), manifest_file)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "prospective-capture-scheduler",
+            "--manifest-file",
+            str(manifest_file),
+            "--once",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["status"] == "disabled"
+    assert payload["provider_requests_made"] == 0
+    assert payload["paid_credits_used"] == 0
 
 
 def test_prospective_migration_is_append_only_credit_capped_and_zero_stake() -> None:

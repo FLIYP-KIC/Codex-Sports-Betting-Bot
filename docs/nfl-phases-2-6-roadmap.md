@@ -557,6 +557,24 @@ no credit authorization, made zero provider requests, and spent zero credits. Ph
 market scope, and expiry are mandatory before the separate capture-activation PR.
 See [the prospective protocol](nfl-prospective-protocol.md).
 
+### Capture-activation implementation contract
+
+The focused `codex/nfl-phase6-capture-activation` change adds the operational
+adapter without weakening Phase 6.1:
+
+- authorization registration is a provider-free command and persists only the
+  manifest-bound positive cap, approver/reference, approval time, and expiry;
+- the capture-cycle command is provider-free by default and reports the currently
+  due request ceiling before `--execute` is accepted;
+- live requests load the stored authorization and then pass the cohort reservation,
+  shared quota/reserve ledger, and persistent circuit breaker before transport;
+- terminal results are re-read from durable storage for sanitized usage reporting;
+- a 30-second Compose scheduler is disabled by default and retains zero-stake,
+  no-wager operation.
+
+Activation still requires an exact bounded cohort and owner-approved cap. The
+2,448-credit full-season ceiling is not implicitly authorized.
+
 ## Phase 5.3 handoff dependency
 
 Phase 5.2's implementation may merge because its unqualified and synthetic modes

@@ -511,6 +511,23 @@ not validated coupling evidence. The committed Phase 4.2 card still reports the
 game environment unavailable, so `real_timestamp_matched` execution fails closed.
 See [the Phase 5.2 contract](nfl-player-coupled-simulation.md).
 
+### Phase 5.3 passing-family implementation contract
+
+The first individual-player prop family is implemented for full-game passing
+attempts, completions, yards, touchdowns, and interceptions. Exact local quote rows
+are paired by canonical event/player, book, line, role, and provider timestamp;
+discrete push mass is preserved; and the zero-stake output records fair odds,
+no-vig probabilities, edges, and push-aware expected value. Each market is scored
+independently for CRPS, pinball loss, interval coverage, calibration, tails, line
+ranges, sample size, and identity availability.
+
+This is an implementation milestone, not completed validation evidence. The
+committed Phase 5.2 card lacks qualifying real game-environment draws, and the live
+featured-market authorization does not include props. `real_timestamp_matched`
+passing evaluation therefore fails closed, all other prop families remain blocked,
+and no stake or wager-placement path exists. See
+[the Phase 5.3 passing contract](nfl-passing-props.md).
+
 ## Phase 6 — prospective 2026 paper tracking
 
 ### Goal

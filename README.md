@@ -175,6 +175,9 @@ nfl-bot odds-credit-estimate \
 # Reviewed source decisions only: zero provider requests and zero paid credits.
 nfl-bot context-sources
 
+# Offline Phase 5.3 passing-family pricing/evaluation; reads only local artifacts.
+nfl-bot passing-prop-evaluation --help
+
 # Optional local fixture/manual import after migrations; never contacts the source.
 nfl-bot ingest-context-fixture \
   --fixture-file tests/fixtures/nfl_context/nws_weather.json \

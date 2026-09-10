@@ -668,3 +668,26 @@ def test_prospective_migration_is_append_only_credit_capped_and_zero_stake() -> 
     assert "reject_nfl_prospective_mutation" in sql
     assert "outside_capture_scope" in sql
     assert "drop table" not in sql
+
+
+def test_committed_prospective_readiness_stays_fail_closed() -> None:
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "docs"
+        / "model-cards"
+        / "nfl-prospective-v0.1.0-readiness.json"
+    )
+    card = json.loads(path.read_text())
+
+    assert card["implementation_evidence"]["status"] == "accepted"
+    assert card["implementation_evidence"]["provider_requests_made"] == 0
+    assert card["local_cohort"]["provider_authorized"] is False
+    assert card["local_cohort"]["capture_activated"] is False
+    assert card["frozen_dependency_decision"]["all_dependencies_eligible"] is False
+    assert card["readiness_decision"]["implementation_ready"] is True
+    assert card["readiness_decision"]["provider_activation_ready"] is False
+    assert card["readiness_decision"]["phase6_2_ready"] is False
+    assert card["promotion"]["eligible"] is False
+    assert card["stakes_enabled"] is False
+    assert card["stake_units"] == 0
+    assert card["automated_wager_placement"] is False

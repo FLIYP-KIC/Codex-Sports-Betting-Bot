@@ -38,6 +38,10 @@ _FIXED_ROLE_OFFSETS = {
     SnapshotRole.T30: timedelta(minutes=30),
     SnapshotRole.T5: timedelta(minutes=5),
 }
+_DEFAULT_DISPATCH_LEAD = timedelta(minutes=2)
+_DEFAULT_OPEN_TARGET_BEFORE_KICKOFF = timedelta(days=7)
+_OPEN_EXPIRES_BEFORE_KICKOFF = timedelta(hours=72)
+_DEFAULT_CLOSE_TARGET_BEFORE_KICKOFF = timedelta(minutes=1)
 _HASH_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _COHORT_KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{2,63}$")
 
@@ -85,6 +89,7 @@ class NFLProspectiveStore(Protocol):
 @dataclass(frozen=True)
 class NFLProspectiveCreditAuthorization:
     cohort_key: str
+    cohort_manifest_sha256: str
     authorization_sha256: str
     hard_credit_budget: int
     approved_at: datetime
@@ -94,6 +99,7 @@ class NFLProspectiveCreditAuthorization:
 
     def __post_init__(self) -> None:
         _cohort_key(self.cohort_key)
+        _sha256_value(self.cohort_manifest_sha256, "cohort_manifest_sha256")
         _sha256_value(self.authorization_sha256, "authorization_sha256")
         if self.hard_credit_budget <= 0:
             raise NFLProspectiveContractError("hard credit budget must be positive")
@@ -113,6 +119,7 @@ class NFLProspectiveCreditAuthorization:
 @dataclass(frozen=True)
 class NFLProspectiveCaptureRequest:
     cohort_key: str
+    cohort_manifest_sha256: str
     request_key: str
     request_kind: str
     snapshot_role: str
@@ -231,6 +238,7 @@ def build_nfl_prospective_credit_authorization(
     }
     return NFLProspectiveCreditAuthorization(
         cohort_key=str(manifest["cohort_key"]),
+        cohort_manifest_sha256=str(manifest["manifest_sha256"]),
         authorization_sha256=_sha256(payload),
         hard_credit_budget=hard_credit_budget,
         approved_at=payload["approved_at"],
@@ -316,6 +324,8 @@ def build_nfl_prospective_prediction_record(
             )
         if american_odds == 0:
             raise NFLProspectiveContractError("American odds cannot be zero")
+        if market_key != "moneyline" and line is None:
+            raise NFLProspectiveContractError("available non-moneyline prediction requires a line")
     else:
         if not missing_reason or not missing_reason.strip():
             raise NFLProspectiveContractError("unavailable prediction requires a missing reason")
@@ -323,6 +333,8 @@ def build_nfl_prospective_prediction_record(
             raise NFLProspectiveContractError(
                 "unavailable prediction cannot manufacture a book, price, or quote"
             )
+    if market_key == "player_prop" and not str(participant_key or "").strip():
+        raise NFLProspectiveContractError("player-prop prediction requires player identity")
 
     record = {
         "cohort_key": manifest["cohort_key"],
@@ -368,6 +380,9 @@ def build_nfl_prospective_cohort_manifest(
     player_prop_markets: tuple[str, ...] = (),
     regions: str = "us",
     bookmakers: tuple[str, ...] = (),
+    dispatch_lead: timedelta = _DEFAULT_DISPATCH_LEAD,
+    open_target_before_kickoff: timedelta = _DEFAULT_OPEN_TARGET_BEFORE_KICKOFF,
+    close_target_before_kickoff: timedelta = _DEFAULT_CLOSE_TARGET_BEFORE_KICKOFF,
 ) -> dict[str, Any]:
     """Freeze a deterministic zero-stake cohort without activating provider usage."""
 
@@ -413,6 +428,11 @@ def build_nfl_prospective_cohort_manifest(
     if not region_values:
         raise NFLProspectiveContractError("at least one region is required")
     book_values = tuple(dict.fromkeys(value.strip() for value in bookmakers if value.strip()))
+    _validate_capture_policy_values(
+        dispatch_lead=dispatch_lead,
+        open_target_before_kickoff=open_target_before_kickoff,
+        close_target_before_kickoff=close_target_before_kickoff,
+    )
     dependency_ready = all(
         normalized_dependencies[name]["eligible"] for name in NFL_PROSPECTIVE_DEPENDENCIES
     )
@@ -430,6 +450,19 @@ def build_nfl_prospective_cohort_manifest(
         "player_prop_markets": list(props),
         "regions": ",".join(region_values),
         "bookmakers": list(book_values),
+        "capture_policy": {
+            "dispatch_lead_seconds": int(dispatch_lead.total_seconds()),
+            "open_target_before_kickoff_seconds": int(
+                open_target_before_kickoff.total_seconds()
+            ),
+            "open_expires_before_kickoff_seconds": int(
+                _OPEN_EXPIRES_BEFORE_KICKOFF.total_seconds()
+            ),
+            "close_target_before_kickoff_seconds": int(
+                close_target_before_kickoff.total_seconds()
+            ),
+            "late_request_policy": "missed_no_relabel_no_backfill",
+        },
         "dependencies": normalized_dependencies,
         "dependency_ready": dependency_ready,
         "prediction_policy": (
@@ -479,6 +512,7 @@ def validate_nfl_prospective_cohort_manifest(manifest: dict[str, Any]) -> None:
         "player_prop_markets",
         "regions",
         "bookmakers",
+        "capture_policy",
         "dependencies",
         "dependency_ready",
         "prediction_policy",
@@ -500,6 +534,8 @@ def validate_nfl_prospective_cohort_manifest(manifest: dict[str, Any]) -> None:
         raise NFLProspectiveContractError("cohort manifest hash mismatch")
     _cohort_key(str(manifest["cohort_key"]))
     _commit(str(manifest["source_commit"]))
+    if not isinstance(manifest["season"], int) or manifest["season"] < 1999:
+        raise NFLProspectiveContractError("cohort season is invalid")
     if manifest["protocol_version"] != NFL_PROSPECTIVE_PROTOCOL_VERSION:
         raise NFLProspectiveContractError("prospective protocol version drifted")
     if manifest["feature_version"] != NFL_PREGAME_FEATURE_VERSION:
@@ -518,6 +554,34 @@ def validate_nfl_prospective_cohort_manifest(manifest: dict[str, Any]) -> None:
         raise NFLProspectiveContractError("provider activation must remain separately authorized")
     if manifest["nflverse_schedule_lines_used_as_prices"] is not False:
         raise NFLProspectiveContractError("nflverse schedule lines cannot be prices")
+    roles = manifest["snapshot_roles"]
+    if (
+        not isinstance(roles, list)
+        or not roles
+        or len(roles) != len(set(roles))
+        or set(roles) - {role.value for role in SnapshotRole}
+    ):
+        raise NFLProspectiveContractError("cohort snapshot roles are invalid")
+    if manifest["featured_markets"] != list(NFL_FEATURED_MARKETS):
+        raise NFLProspectiveContractError("cohort featured markets drifted")
+    props = manifest["player_prop_markets"]
+    if (
+        not isinstance(props, list)
+        or len(props) != len(set(props))
+        or any(
+            not isinstance(value, str) or not is_supported_nfl_player_prop(value)
+            for value in props
+        )
+    ):
+        raise NFLProspectiveContractError("cohort player prop markets are invalid")
+    if not isinstance(manifest["regions"], str) or not manifest["regions"].strip():
+        raise NFLProspectiveContractError("cohort regions are invalid")
+    bookmakers = manifest["bookmakers"]
+    if not isinstance(bookmakers, list) or any(
+        not isinstance(value, str) or not value.strip() for value in bookmakers
+    ):
+        raise NFLProspectiveContractError("cohort bookmakers are invalid")
+    _capture_policy(manifest)
     start = _aware(manifest["starts_at"], "starts_at")
     end = _aware(manifest["ends_at"], "ends_at")
     if end <= start:
@@ -527,6 +591,12 @@ def validate_nfl_prospective_cohort_manifest(manifest: dict[str, Any]) -> None:
         raise NFLProspectiveContractError("cohort dependencies must be an object")
     if set(dependencies) != set(NFL_PROSPECTIVE_DEPENDENCIES):
         raise NFLProspectiveContractError("cohort dependency set drifted")
+    for name, record in dependencies.items():
+        if not isinstance(record, dict):
+            raise NFLProspectiveContractError(f"dependency {name} must be an object")
+        _sha256_value(str(record.get("sha256") or ""), f"{name}.sha256")
+        if not isinstance(record.get("eligible"), bool):
+            raise NFLProspectiveContractError(f"dependency {name}.eligible must be boolean")
     dependency_ready = all(bool(dependencies[name].get("eligible")) for name in dependencies)
     if dependency_ready != bool(manifest["dependency_ready"]):
         raise NFLProspectiveContractError("dependency readiness is inconsistent")
@@ -539,19 +609,13 @@ def build_nfl_prospective_capture_plan(
     events: Iterable[dict[str, Any]],
     *,
     manifest: dict[str, Any],
-    dispatch_lead: timedelta = timedelta(minutes=2),
-    open_target_before_kickoff: timedelta = timedelta(days=7),
-    close_target_before_kickoff: timedelta = timedelta(minutes=1),
 ) -> NFLProspectiveCapturePlan:
     """Create the full deterministic request schedule without provider I/O."""
 
     validate_nfl_prospective_cohort_manifest(manifest)
-    if dispatch_lead <= timedelta(0):
-        raise NFLProspectiveContractError("dispatch lead must be positive")
-    if open_target_before_kickoff <= timedelta(hours=72):
-        raise NFLProspectiveContractError("open target must precede t72")
-    if not timedelta(0) < close_target_before_kickoff < timedelta(minutes=5):
-        raise NFLProspectiveContractError("close target must be between kickoff and t5")
+    dispatch_lead, open_target_before_kickoff, close_target_before_kickoff = (
+        _capture_policy(manifest)
+    )
     cohort_key = str(manifest["cohort_key"])
     cohort_start = _aware(manifest["starts_at"], "starts_at")
     cohort_end = _aware(manifest["ends_at"], "ends_at")
@@ -601,6 +665,7 @@ def build_nfl_prospective_capture_plan(
         requests.append(
             _request(
                 cohort_key=cohort_key,
+                cohort_manifest_sha256=str(manifest["manifest_sha256"]),
                 request_kind="featured",
                 snapshot_role=role,
                 events=group,
@@ -641,6 +706,7 @@ def build_nfl_prospective_capture_plan(
                 requests.append(
                     _request(
                         cohort_key=cohort_key,
+                        cohort_manifest_sha256=str(manifest["manifest_sha256"]),
                         request_kind="player_props",
                         snapshot_role=role,
                         events=[event],
@@ -713,10 +779,12 @@ def execute_nfl_prospective_capture(
         raise NFLProspectiveCaptureBlocked("prospective request is outside its safe window")
     reservation = store.claim_nfl_prospective_credit_reservation(
         cohort_key=request.cohort_key,
+        cohort_manifest_sha256=request.cohort_manifest_sha256,
         request_key=request.request_key,
         request_kind=request.request_kind,
         snapshot_role=request.snapshot_role,
         endpoint=request.endpoint,
+        provider_event_id=request.provider_event_id,
         markets=request.markets,
         regions=request.regions,
         bookmakers=request.bookmakers,
@@ -923,7 +991,7 @@ def _capture_window(
         return target - dispatch_lead, target, target
     if role is SnapshotRole.OPEN:
         target = max(cohort_start, kickoff - open_target_before_kickoff)
-        return target, target, kickoff - timedelta(hours=72)
+        return target, target, kickoff - _OPEN_EXPIRES_BEFORE_KICKOFF
     target = kickoff - close_target_before_kickoff
     return target - dispatch_lead, target, kickoff
 
@@ -931,6 +999,7 @@ def _capture_window(
 def _request(
     *,
     cohort_key: str,
+    cohort_manifest_sha256: str,
     request_kind: str,
     snapshot_role: SnapshotRole,
     events: list[dict[str, Any]],
@@ -952,6 +1021,7 @@ def _request(
     identity = {
         "protocol_version": NFL_PROSPECTIVE_PROTOCOL_VERSION,
         "cohort_key": cohort_key,
+        "cohort_manifest_sha256": cohort_manifest_sha256,
         "request_kind": request_kind,
         "snapshot_role": snapshot_role.value,
         "canonical_event_ids": event_ids,
@@ -965,6 +1035,7 @@ def _request(
     }
     return NFLProspectiveCaptureRequest(
         cohort_key=cohort_key,
+        cohort_manifest_sha256=cohort_manifest_sha256,
         request_key=_sha256(identity),
         request_kind=request_kind,
         snapshot_role=snapshot_role.value,
@@ -994,10 +1065,57 @@ def _validate_authorization(
 ) -> None:
     if authorization.cohort_key != request.cohort_key:
         raise NFLProspectiveCaptureBlocked("credit authorization belongs to another cohort")
+    if authorization.cohort_manifest_sha256 != request.cohort_manifest_sha256:
+        raise NFLProspectiveCaptureBlocked("credit authorization belongs to another manifest")
     if not authorization.approved_at <= now <= authorization.valid_until:
         raise NFLProspectiveCaptureBlocked("credit authorization is not currently valid")
     if request.expected_credits > authorization.hard_credit_budget:
         raise NFLProspectiveCaptureBlocked("request exceeds the authorized hard credit budget")
+
+
+def _capture_policy(manifest: dict[str, Any]) -> tuple[timedelta, timedelta, timedelta]:
+    policy = manifest.get("capture_policy")
+    required = {
+        "dispatch_lead_seconds",
+        "open_target_before_kickoff_seconds",
+        "open_expires_before_kickoff_seconds",
+        "close_target_before_kickoff_seconds",
+        "late_request_policy",
+    }
+    if not isinstance(policy, dict) or set(policy) != required:
+        raise NFLProspectiveContractError("cohort capture policy is invalid")
+    if policy["open_expires_before_kickoff_seconds"] != int(
+        _OPEN_EXPIRES_BEFORE_KICKOFF.total_seconds()
+    ):
+        raise NFLProspectiveContractError("open expiration policy drifted")
+    if policy["late_request_policy"] != "missed_no_relabel_no_backfill":
+        raise NFLProspectiveContractError("late request policy drifted")
+    try:
+        dispatch_lead = timedelta(seconds=int(policy["dispatch_lead_seconds"]))
+        open_target = timedelta(seconds=int(policy["open_target_before_kickoff_seconds"]))
+        close_target = timedelta(seconds=int(policy["close_target_before_kickoff_seconds"]))
+    except (TypeError, ValueError) as exc:
+        raise NFLProspectiveContractError("cohort capture policy intervals are invalid") from exc
+    _validate_capture_policy_values(
+        dispatch_lead=dispatch_lead,
+        open_target_before_kickoff=open_target,
+        close_target_before_kickoff=close_target,
+    )
+    return dispatch_lead, open_target, close_target
+
+
+def _validate_capture_policy_values(
+    *,
+    dispatch_lead: timedelta,
+    open_target_before_kickoff: timedelta,
+    close_target_before_kickoff: timedelta,
+) -> None:
+    if dispatch_lead <= timedelta(0):
+        raise NFLProspectiveContractError("dispatch lead must be positive")
+    if open_target_before_kickoff <= _OPEN_EXPIRES_BEFORE_KICKOFF:
+        raise NFLProspectiveContractError("open target must precede t72")
+    if not timedelta(0) < close_target_before_kickoff < timedelta(minutes=5):
+        raise NFLProspectiveContractError("close target must be between kickoff and t5")
 
 
 def _capture_result(

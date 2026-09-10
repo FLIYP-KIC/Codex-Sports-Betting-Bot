@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from mlb_betting_bot.actual_bets import build_actual_bet_records_from_card
+from mlb_betting_bot.odds import expected_usage_credits
 from mlb_betting_bot.paper import build_paper_bet_records
 
 
@@ -786,14 +787,15 @@ class PostgresStore:
             row = conn.execute(
                 """
                 INSERT INTO nfl_prospective_credit_authorizations (
-                    cohort_key, authorization_sha256, hard_credit_budget,
-                    approved_at, approved_by, approval_reference, valid_until,
-                    operating_mode
+                    cohort_key, cohort_manifest_sha256, authorization_sha256,
+                    hard_credit_budget, approved_at, approved_by,
+                    approval_reference, valid_until, operating_mode
                 )
                 VALUES (
-                    %(cohort_key)s, %(authorization_sha256)s,
-                    %(hard_credit_budget)s, %(approved_at)s, %(approved_by)s,
-                    %(approval_reference)s, %(valid_until)s,
+                    %(cohort_key)s, %(cohort_manifest_sha256)s,
+                    %(authorization_sha256)s, %(hard_credit_budget)s,
+                    %(approved_at)s, %(approved_by)s, %(approval_reference)s,
+                    %(valid_until)s,
                     'zero_stake_shadow'
                 )
                 ON CONFLICT (cohort_key) DO NOTHING
@@ -821,10 +823,12 @@ class PostgresStore:
         self,
         *,
         cohort_key: str,
+        cohort_manifest_sha256: str,
         request_key: str,
         request_kind: str,
         snapshot_role: str,
         endpoint: str,
+        provider_event_id: str | None,
         markets: tuple[str, ...],
         regions: str,
         bookmakers: tuple[str, ...],
@@ -842,7 +846,10 @@ class PostgresStore:
             authorization = conn.execute(
                 """
                 SELECT a.hard_credit_budget, a.approved_at, a.valid_until,
-                       c.starts_at, c.ends_at
+                       a.cohort_manifest_sha256, c.manifest_sha256,
+                       c.starts_at, c.ends_at, c.snapshot_roles,
+                       c.featured_markets, c.player_prop_markets,
+                       c.regions, c.bookmakers, c.manifest->'capture_policy'
                 FROM nfl_prospective_credit_authorizations AS a
                 JOIN nfl_prospective_cohorts AS c USING (cohort_key)
                 WHERE a.cohort_key = %s
@@ -853,11 +860,144 @@ class PostgresStore:
             ).fetchone()
             if authorization is None:
                 return {"allowed": False, "reason": "missing_credit_authorization"}
-            hard_budget, approved_at, valid_until, cohort_start, cohort_end = authorization
+            (
+                hard_budget,
+                approved_at,
+                valid_until,
+                authorized_manifest,
+                cohort_manifest,
+                cohort_start,
+                cohort_end,
+                cohort_roles,
+                cohort_featured_markets,
+                cohort_prop_markets,
+                cohort_regions,
+                cohort_bookmakers,
+                capture_policy,
+            ) = authorization
+            if (
+                cohort_manifest_sha256 != authorized_manifest
+                or cohort_manifest_sha256 != cohort_manifest
+            ):
+                return {"allowed": False, "reason": "cohort_manifest_mismatch"}
             if not approved_at <= reserved_at <= valid_until:
                 return {"allowed": False, "reason": "credit_authorization_expired"}
             if not cohort_start <= reserved_at <= cohort_end:
                 return {"allowed": False, "reason": "outside_cohort_window"}
+            if snapshot_role not in cohort_roles:
+                return {"allowed": False, "reason": "snapshot_role_outside_cohort"}
+            expected_markets = (
+                tuple(cohort_featured_markets)
+                if request_kind == "featured"
+                else tuple(cohort_prop_markets)
+                if request_kind == "player_props"
+                else ()
+            )
+            if tuple(markets) != expected_markets:
+                return {"allowed": False, "reason": "markets_outside_cohort"}
+            if regions != cohort_regions or tuple(bookmakers) != tuple(cohort_bookmakers):
+                return {"allowed": False, "reason": "provider_scope_outside_cohort"}
+            featured_endpoint = "/v4/sports/americanfootball_nfl/odds"
+            if request_kind == "featured":
+                endpoint_matches = provider_event_id is None and endpoint == featured_endpoint
+            else:
+                endpoint_matches = bool(provider_event_id) and endpoint == (
+                    f"/v4/sports/americanfootball_nfl/events/{provider_event_id}/odds"
+                )
+            if not endpoint_matches:
+                return {"allowed": False, "reason": "provider_endpoint_outside_cohort"}
+            calculated_credits = expected_usage_credits(
+                markets=tuple(markets),
+                regions=regions,
+                bookmakers=tuple(bookmakers) or None,
+            )
+            if expected_credits != calculated_credits:
+                return {"allowed": False, "reason": "expected_credit_mismatch"}
+            if not canonical_event_ids or len(set(canonical_event_ids)) != len(
+                canonical_event_ids
+            ):
+                return {"allowed": False, "reason": "canonical_event_scope_invalid"}
+            event_rows = conn.execute(
+                """
+                SELECT id, canonical_key, scheduled_start
+                FROM canonical_sports_events
+                WHERE sport_key = 'nfl'
+                  AND id = ANY(%s::uuid[])
+                """,
+                (list(canonical_event_ids),),
+            ).fetchall()
+            if len(event_rows) != len(canonical_event_ids):
+                return {"allowed": False, "reason": "canonical_event_scope_invalid"}
+            if any(
+                kickoff is None
+                or not cohort_start <= kickoff <= cohort_end
+                or reserved_at >= kickoff
+                for _, _, kickoff in event_rows
+            ):
+                return {"allowed": False, "reason": "canonical_event_window_invalid"}
+            if not isinstance(capture_policy, dict):
+                return {"allowed": False, "reason": "capture_policy_invalid"}
+            lead = timedelta(seconds=int(capture_policy["dispatch_lead_seconds"]))
+            fixed_offsets = {
+                "t72": timedelta(hours=72),
+                "t24": timedelta(hours=24),
+                "t90": timedelta(minutes=90),
+                "t30": timedelta(minutes=30),
+                "t5": timedelta(minutes=5),
+            }
+            expected_windows = set()
+            for _, _, kickoff in event_rows:
+                if snapshot_role in fixed_offsets:
+                    expected_target = kickoff - fixed_offsets[snapshot_role]
+                    expected_windows.add(
+                        (expected_target - lead, expected_target, expected_target)
+                    )
+                elif snapshot_role == "open":
+                    expected_target = max(
+                        cohort_start,
+                        kickoff
+                        - timedelta(
+                            seconds=int(
+                                capture_policy["open_target_before_kickoff_seconds"]
+                            )
+                        ),
+                    )
+                    expected_windows.add(
+                        (
+                            expected_target,
+                            expected_target,
+                            kickoff
+                            - timedelta(
+                                seconds=int(
+                                    capture_policy["open_expires_before_kickoff_seconds"]
+                                )
+                            ),
+                        )
+                    )
+                else:
+                    expected_target = kickoff - timedelta(
+                        seconds=int(capture_policy["close_target_before_kickoff_seconds"])
+                    )
+                    expected_windows.add((expected_target - lead, expected_target, kickoff))
+            if expected_windows != {(dispatch_at, target_at, expires_at)}:
+                return {"allowed": False, "reason": "capture_window_outside_cohort"}
+            if request_kind == "player_props":
+                event_mapping = conn.execute(
+                    """
+                    SELECT 1
+                    FROM sports_provider_identity_mappings
+                    WHERE sport_key = 'nfl'
+                      AND entity_type = 'event'
+                      AND provider = 'the_odds_api'
+                      AND provider_id = %s
+                      AND mapping_status = 'matched'
+                      AND canonical_key = %s
+                    LIMIT 1
+                    """,
+                    (provider_event_id, event_rows[0][1]),
+                ).fetchone()
+                if len(event_rows) != 1 or event_mapping is None:
+                    return {"allowed": False, "reason": "provider_event_mapping_invalid"}
             existing = conn.execute(
                 """
                 SELECT id
@@ -889,12 +1029,13 @@ class PostgresStore:
                 """
                 INSERT INTO nfl_prospective_capture_reservations (
                     cohort_key, request_key, request_kind, snapshot_role,
-                    endpoint, markets, regions, bookmakers, canonical_event_ids,
+                    endpoint, provider_event_id, markets, regions, bookmakers,
+                    canonical_event_ids,
                     dispatch_at, target_at, expires_at, expected_credits,
                     authorization_sha256, reserved_at
                 )
                 VALUES (
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s::uuid[],
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::uuid[],
                     %s, %s, %s, %s, %s, %s
                 )
                 RETURNING id
@@ -905,6 +1046,7 @@ class PostgresStore:
                     request_kind,
                     snapshot_role,
                     endpoint,
+                    provider_event_id,
                     list(markets),
                     regions,
                     list(bookmakers),

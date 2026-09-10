@@ -409,6 +409,7 @@ def build_nfl_prospective_cohort_manifest(
     dependencies: dict[str, dict[str, Any]],
     source_commit: str,
     snapshot_roles: tuple[str, ...] = tuple(role.value for role in SnapshotRole),
+    featured_markets: tuple[str, ...] = NFL_FEATURED_MARKETS,
     player_prop_markets: tuple[str, ...] = (),
     regions: str = "us",
     bookmakers: tuple[str, ...] = (),
@@ -432,11 +433,20 @@ def build_nfl_prospective_cohort_manifest(
         raise NFLProspectiveContractError(
             "snapshot roles are invalid" + (": " + ", ".join(unknown_roles) if unknown_roles else "")
         )
+    featured = tuple(dict.fromkeys(market.strip().lower() for market in featured_markets))
+    if featured not in ((), NFL_FEATURED_MARKETS):
+        raise NFLProspectiveContractError(
+            "featured markets must be the complete h2h/spreads/totals bundle or empty"
+        )
     props = tuple(dict.fromkeys(market.strip().lower() for market in player_prop_markets))
     invalid_props = sorted(market for market in props if not is_supported_nfl_player_prop(market))
     if invalid_props:
         raise NFLProspectiveContractError(
             "unsupported NFL player prop markets: " + ", ".join(invalid_props)
+        )
+    if not featured and not props:
+        raise NFLProspectiveContractError(
+            "a cohort must include featured markets, player props, or both"
         )
     missing_dependencies = sorted(set(NFL_PROSPECTIVE_DEPENDENCIES) - dependencies.keys())
     extra_dependencies = sorted(dependencies.keys() - set(NFL_PROSPECTIVE_DEPENDENCIES))
@@ -478,7 +488,7 @@ def build_nfl_prospective_cohort_manifest(
         "source_commit": source_commit,
         "feature_version": NFL_PREGAME_FEATURE_VERSION,
         "snapshot_roles": list(roles),
-        "featured_markets": list(NFL_FEATURED_MARKETS),
+        "featured_markets": list(featured),
         "player_prop_markets": list(props),
         "regions": ",".join(region_values),
         "bookmakers": list(book_values),
@@ -594,7 +604,8 @@ def validate_nfl_prospective_cohort_manifest(manifest: dict[str, Any]) -> None:
         or set(roles) - {role.value for role in SnapshotRole}
     ):
         raise NFLProspectiveContractError("cohort snapshot roles are invalid")
-    if manifest["featured_markets"] != list(NFL_FEATURED_MARKETS):
+    featured = manifest["featured_markets"]
+    if featured not in ([], list(NFL_FEATURED_MARKETS)):
         raise NFLProspectiveContractError("cohort featured markets drifted")
     props = manifest["player_prop_markets"]
     if (
@@ -606,6 +617,8 @@ def validate_nfl_prospective_cohort_manifest(manifest: dict[str, Any]) -> None:
         )
     ):
         raise NFLProspectiveContractError("cohort player prop markets are invalid")
+    if not featured and not props:
+        raise NFLProspectiveContractError("cohort market scope is empty")
     if not isinstance(manifest["regions"], str) or not manifest["regions"].strip():
         raise NFLProspectiveContractError("cohort regions are invalid")
     bookmakers = manifest["bookmakers"]
@@ -658,38 +671,39 @@ def build_nfl_prospective_capture_plan(
     blockers: list[dict[str, Any]] = []
 
     featured_groups: dict[tuple[SnapshotRole, datetime, datetime, datetime], list[dict[str, Any]]] = {}
-    for event in normalized_events:
-        kickoff = event["scheduled_start"]
-        for role in roles:
-            dispatch, target, expires = _capture_window(
-                role,
-                kickoff=kickoff,
-                cohort_start=cohort_start,
-                dispatch_lead=dispatch_lead,
-                open_target_before_kickoff=open_target_before_kickoff,
-                close_target_before_kickoff=close_target_before_kickoff,
-            )
-            if target > expires:
-                blockers.append(
-                    {
-                        "canonical_event_id": event["id"],
-                        "nflverse_game_id": event["provider_event_id"],
-                        "snapshot_role": role.value,
-                        "reason_code": "cohort_started_after_capture_window",
-                    }
+    if manifest["featured_markets"]:
+        for event in normalized_events:
+            kickoff = event["scheduled_start"]
+            for role in roles:
+                dispatch, target, expires = _capture_window(
+                    role,
+                    kickoff=kickoff,
+                    cohort_start=cohort_start,
+                    dispatch_lead=dispatch_lead,
+                    open_target_before_kickoff=open_target_before_kickoff,
+                    close_target_before_kickoff=close_target_before_kickoff,
                 )
-                continue
-            if dispatch >= kickoff:
-                blockers.append(
-                    {
-                        "canonical_event_id": event["id"],
-                        "nflverse_game_id": event["provider_event_id"],
-                        "snapshot_role": role.value,
-                        "reason_code": "cohort_started_after_capture_window",
-                    }
-                )
-                continue
-            featured_groups.setdefault((role, dispatch, target, expires), []).append(event)
+                if target > expires:
+                    blockers.append(
+                        {
+                            "canonical_event_id": event["id"],
+                            "nflverse_game_id": event["provider_event_id"],
+                            "snapshot_role": role.value,
+                            "reason_code": "cohort_started_after_capture_window",
+                        }
+                    )
+                    continue
+                if dispatch >= kickoff:
+                    blockers.append(
+                        {
+                            "canonical_event_id": event["id"],
+                            "nflverse_game_id": event["provider_event_id"],
+                            "snapshot_role": role.value,
+                            "reason_code": "cohort_started_after_capture_window",
+                        }
+                    )
+                    continue
+                featured_groups.setdefault((role, dispatch, target, expires), []).append(event)
 
     for (role, dispatch, target, expires), group in sorted(
         featured_groups.items(), key=lambda item: (item[0][1], item[0][0].value)

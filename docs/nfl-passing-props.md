@@ -89,3 +89,7 @@ Tonight's authorized featured-market cohort intentionally excludes player props.
 Adding passing props to live collection requires a separate exact cohort, player
 mapping review, market list, role schedule, and paid-credit cap. No existing
 featured-market authorization is broadened implicitly.
+
+A prop-only cohort uses `prepare-prospective-cohort --no-featured` so the five
+passing markets cost five credits per event and role without repeating the
+h2h/spreads/totals request. An empty featured-and-prop market scope fails closed.

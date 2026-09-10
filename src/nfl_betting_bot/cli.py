@@ -72,6 +72,7 @@ from nfl_betting_bot.passing_props import (
     save_nfl_passing_prop_artifacts,
 )
 from nfl_betting_bot.odds_snapshots import (
+    NFL_FEATURED_MARKETS,
     NFL_PLAYER_PROP_MARKETS,
     estimate_nfl_historical_snapshot_credits,
     estimate_nfl_snapshot_credits,
@@ -629,6 +630,11 @@ def prepare_prospective_cohort(
         dir_okay=False,
     ),
     snapshot_role: list[str] = typer.Option([], "--snapshot-role"),
+    include_featured: bool = typer.Option(
+        True,
+        "--include-featured/--no-featured",
+        help="Include the complete h2h/spreads/totals request bundle.",
+    ),
     player_prop_market: list[str] = typer.Option([], "--player-prop-market"),
     regions: str = typer.Option("us"),
     bookmaker: list[str] = typer.Option([], "--bookmaker"),
@@ -654,6 +660,7 @@ def prepare_prospective_cohort(
             snapshot_roles=tuple(
                 snapshot_role or [role.value for role in SnapshotRole]
             ),
+            featured_markets=NFL_FEATURED_MARKETS if include_featured else (),
             player_prop_markets=tuple(player_prop_market),
             regions=regions,
             bookmakers=tuple(bookmaker),

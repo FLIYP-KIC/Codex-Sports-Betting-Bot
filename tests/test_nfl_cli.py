@@ -73,6 +73,7 @@ def test_context_sources_cli_is_zero_io_and_lists_only_unpaid_contracts(monkeypa
         "nfl_official_reports",
         "nfl_team_publications",
         "nws_noaa",
+        "open_meteo",
         "nfl_context_manual",
     }
     assert all(source["paid"] is False for source in payload["sources"])

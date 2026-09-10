@@ -10,6 +10,7 @@ import pandas as pd
 import typer
 
 from mlb_betting_bot.config import load_settings
+from mlb_betting_bot.clients.open_meteo import OpenMeteoClient
 from mlb_betting_bot.odds import TheOddsAPIClient, TheOddsAPIRequestError
 from mlb_betting_bot.odds_quota import quota_policy_from_settings
 from mlb_betting_bot.storage import PostgresStore
@@ -91,6 +92,14 @@ from nfl_betting_bot.walk_forward import (
     run_nfl_walk_forward_benchmarks,
     save_nfl_walk_forward_artifacts,
 )
+from nfl_betting_bot.venues import get_nfl_venue, list_nfl_venues
+from nfl_betting_bot.weather import (
+    NFLWeatherContractError,
+    OPEN_METEO_ENDPOINT,
+    OPEN_METEO_SOURCE_KEY,
+    build_manual_nfl_venue_payload,
+    build_open_meteo_nfl_weather_payload,
+)
 from sports_betting_core.domain import SnapshotRole
 
 
@@ -152,6 +161,151 @@ def ingest_context_fixture(
                 "paid_credits_used": 0,
             },
             indent=2,
+        )
+    )
+
+
+@app.command("collect-open-meteo-weather")
+def collect_open_meteo_weather(
+    start_at: str = typer.Option(..., help="Timezone-aware collection window start."),
+    end_at: str = typer.Option(..., help="Timezone-aware collection window end."),
+    execute: bool = typer.Option(
+        False,
+        "--execute",
+        help="Contact the free Open-Meteo API. The default is a zero-network plan.",
+    ),
+) -> None:
+    """Collect cutoff-safe global NFL forecasts for reviewed venue coordinates."""
+
+    parsed_start = _parse_aware_timestamp(start_at, "--start-at")
+    parsed_end = _parse_aware_timestamp(end_at, "--end-at")
+    if parsed_end <= parsed_start:
+        raise typer.BadParameter("--end-at must follow --start-at")
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    store = PostgresStore(settings.database_url)
+    events = store.fetch_canonical_sports_events(
+        sport_key="nfl",
+        start_at=parsed_start,
+        end_at=parsed_end,
+    )
+    eligible = []
+    missing_venues = []
+    for event in events:
+        venue = get_nfl_venue(event.get("venue_key"))
+        if venue is None:
+            missing_venues.append(
+                {
+                    "provider_event_id": event.get("provider_event_id"),
+                    "venue_key": event.get("venue_key"),
+                }
+            )
+        else:
+            eligible.append((event, venue))
+
+    if not execute:
+        typer.echo(
+            json.dumps(
+                {
+                    "mode": "dry_run",
+                    "events_seen": len(events),
+                    "eligible_events": [
+                        {
+                            "provider_event_id": event["provider_event_id"],
+                            "scheduled_start": event["scheduled_start"],
+                            "venue": venue.as_dict(),
+                        }
+                        for event, venue in eligible
+                    ],
+                    "missing_venues": missing_venues,
+                    "provider_requests_made": 0,
+                    "paid_credits_used": 0,
+                    "stakes_enabled": False,
+                    "stake_units": 0,
+                },
+                indent=2,
+                default=str,
+            )
+        )
+        return
+
+    client = OpenMeteoClient()
+    acquired = []
+    provider_requests_made = 0
+    for event, venue in eligible:
+        fetched_at = _utc_now()
+        if fetched_at >= event["scheduled_start"]:
+            continue
+        provider_payload = client.forecast(
+            venue.latitude,
+            venue.longitude,
+            event["scheduled_start"].astimezone(timezone.utc).date(),
+        )
+        provider_requests_made += 1
+        try:
+            weather = build_open_meteo_nfl_weather_payload(
+                event,
+                venue,
+                provider_payload=provider_payload,
+                fetched_at=fetched_at,
+            )
+            venue_result = ingest_nfl_context_snapshot(
+                NFLContextResponse(
+                    payload=build_manual_nfl_venue_payload(event, venue),
+                    fetched_at=fetched_at,
+                ),
+                store=store,
+                source_key="nfl_context_manual",
+                endpoint="/registry/nfl-venues/v1",
+            )
+            weather_result = ingest_nfl_context_snapshot(
+                NFLContextResponse(payload=weather.context_payload, fetched_at=fetched_at),
+                store=store,
+                source_key=OPEN_METEO_SOURCE_KEY,
+                endpoint=OPEN_METEO_ENDPOINT,
+            )
+        except NFLWeatherContractError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        acquired.append(
+            {
+                "provider_event_id": event["provider_event_id"],
+                "venue_key": venue.canonical_key,
+                "venue_snapshot": venue_result.__dict__,
+                "weather_snapshot": weather_result.__dict__,
+            }
+        )
+    typer.echo(
+        json.dumps(
+            {
+                "mode": "execute",
+                "events_seen": len(events),
+                "acquired": acquired,
+                "missing_venues": missing_venues,
+                "provider_requests_made": provider_requests_made,
+                "paid_credits_used": 0,
+                "stakes_enabled": False,
+                "stake_units": 0,
+            },
+            indent=2,
+            default=str,
+        )
+    )
+
+
+@app.command("venues")
+def venues() -> None:
+    """List version-controlled NFL venue facts without network access."""
+
+    typer.echo(
+        json.dumps(
+            {
+                "venues": list_nfl_venues(),
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+            default=str,
         )
     )
 
@@ -654,7 +808,7 @@ def run_prospective_capture_cycle(
     now = (
         _parse_aware_timestamp(as_of, "--as-of")
         if as_of is not None
-        else datetime.now(timezone.utc)
+        else _utc_now()
     )
     try:
         manifest = load_nfl_prospective_cohort_manifest(manifest_file)
@@ -1139,6 +1293,10 @@ def _parse_aware_timestamp(value: str, option_name: str) -> datetime:
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise typer.BadParameter(f"{option_name} must include a timezone")
     return parsed
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _git_commit() -> str | None:

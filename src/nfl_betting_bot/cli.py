@@ -67,6 +67,15 @@ from nfl_betting_bot.odds_snapshots import (
     estimate_nfl_snapshot_credits,
 )
 from nfl_betting_bot.pregame_features import build_nfl_pregame_feature_snapshot
+from nfl_betting_bot.prospective import (
+    NFLProspectiveContractError,
+    build_nfl_prospective_capture_plan,
+    build_nfl_prospective_cohort_manifest,
+    dependency_file_record,
+    load_nfl_prospective_cohort_manifest,
+    save_nfl_prospective_cohort_manifest,
+    summarize_nfl_prospective_operations,
+)
 from nfl_betting_bot.walk_forward import (
     NFLWalkForwardConfig,
     load_nfl_walk_forward_frame,
@@ -426,6 +435,170 @@ def phase4_evidence_status(
         end_season=end_season,
     )
     typer.echo(json.dumps(audit_nfl_phase4_evidence_inventory(rows), indent=2))
+
+
+@app.command("prepare-prospective-cohort")
+def prepare_prospective_cohort(
+    cohort_key: str = typer.Option(...),
+    season: int = typer.Option(..., min=1999),
+    starts_at: str = typer.Option(..., help="Timezone-aware ISO 8601 cohort start."),
+    ends_at: str = typer.Option(..., help="Timezone-aware ISO 8601 cohort end."),
+    output_file: Path = typer.Option(..., dir_okay=False),
+    phase4_model_card: Path = typer.Option(
+        Path("docs/model-cards/nfl-game-distribution-v0.2.0-readiness.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    phase5_opportunity_card: Path = typer.Option(
+        Path("docs/model-cards/nfl-player-opportunity-v0.1.0-readiness.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    phase5_coupled_card: Path = typer.Option(
+        Path("docs/model-cards/nfl-player-coupled-simulation-v0.1.0-readiness.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    snapshot_role: list[str] = typer.Option([], "--snapshot-role"),
+    player_prop_market: list[str] = typer.Option([], "--player-prop-market"),
+    regions: str = typer.Option("us"),
+    bookmaker: list[str] = typer.Option([], "--bookmaker"),
+) -> None:
+    """Freeze a create-once zero-stake cohort manifest with no provider I/O."""
+
+    source_commit = _git_commit()
+    if source_commit is None:
+        raise typer.BadParameter("an exact Git source commit is required")
+    dependencies = {
+        "phase4_model_card": dependency_file_record(phase4_model_card),
+        "phase5_opportunity_card": dependency_file_record(phase5_opportunity_card),
+        "phase5_coupled_card": dependency_file_record(phase5_coupled_card),
+    }
+    try:
+        manifest = build_nfl_prospective_cohort_manifest(
+            cohort_key=cohort_key,
+            season=season,
+            starts_at=starts_at,
+            ends_at=ends_at,
+            dependencies=dependencies,
+            source_commit=source_commit,
+            snapshot_roles=tuple(
+                snapshot_role or [role.value for role in SnapshotRole]
+            ),
+            player_prop_markets=tuple(player_prop_market),
+            regions=regions,
+            bookmakers=tuple(bookmaker),
+        )
+        file_sha256 = save_nfl_prospective_cohort_manifest(manifest, output_file)
+    except NFLProspectiveContractError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        json.dumps(
+            {
+                "manifest": manifest,
+                "output_file": str(output_file),
+                "file_sha256": file_sha256,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+        )
+    )
+
+
+@app.command("register-prospective-cohort")
+def register_prospective_cohort(
+    manifest_file: Path = typer.Option(..., exists=True, dir_okay=False),
+) -> None:
+    """Register an immutable cohort without authorizing or contacting a provider."""
+
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    try:
+        manifest = load_nfl_prospective_cohort_manifest(manifest_file)
+    except NFLProspectiveContractError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    inserted = PostgresStore(settings.database_url).insert_nfl_prospective_cohort(manifest)
+    typer.echo(
+        json.dumps(
+            {
+                "cohort_key": manifest["cohort_key"],
+                "manifest_sha256": manifest["manifest_sha256"],
+                "inserted": inserted,
+                "provider_authorized": False,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+                "stakes_enabled": False,
+                "stake_units": 0,
+            },
+            indent=2,
+        )
+    )
+
+
+@app.command("prospective-capture-plan")
+def prospective_capture_plan(
+    manifest_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    as_of: str = typer.Option(..., help="Timezone-aware ISO 8601 planning timestamp."),
+) -> None:
+    """Plan fixed-cutoff requests and report local coverage with zero provider I/O."""
+
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    try:
+        manifest = load_nfl_prospective_cohort_manifest(manifest_file)
+        start = datetime.fromisoformat(str(manifest["starts_at"]))
+        end = datetime.fromisoformat(str(manifest["ends_at"]))
+        store = PostgresStore(settings.database_url)
+        events = store.fetch_canonical_sports_events(
+            sport_key="nfl",
+            start_at=start,
+            end_at=end,
+        )
+        mappings = store.fetch_sports_provider_event_mappings(
+            sport_key="nfl",
+            provider="the_odds_api",
+            canonical_keys=tuple(str(event["canonical_key"]) for event in events),
+        )
+        provider_ids_by_key: dict[str, list[str]] = {}
+        for mapping in mappings:
+            if mapping["mapping_status"] == "matched":
+                provider_ids_by_key.setdefault(str(mapping["canonical_key"]), []).append(
+                    str(mapping["provider_id"])
+                )
+        events = [
+            {
+                **event,
+                **(
+                    {"odds_provider_event_id": provider_ids_by_key[event["canonical_key"]][0]}
+                    if len(provider_ids_by_key.get(event["canonical_key"], [])) == 1
+                    else {}
+                ),
+            }
+            for event in events
+        ]
+        plan = build_nfl_prospective_capture_plan(events, manifest=manifest)
+        results = store.fetch_nfl_prospective_capture_results(
+            cohort_key=str(manifest["cohort_key"])
+        )
+        operations = summarize_nfl_prospective_operations(plan, results, as_of=as_of)
+    except NFLProspectiveContractError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        json.dumps(
+            {
+                "cohort_key": manifest["cohort_key"],
+                "plan": plan.as_dict(),
+                "operations": operations,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+            default=str,
+        )
+    )
 
 
 @app.command("model-card-review")

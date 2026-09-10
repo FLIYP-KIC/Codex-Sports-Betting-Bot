@@ -9,6 +9,11 @@ from psycopg.errors import CheckViolation, RaiseException
 
 from mlb_betting_bot.config import load_settings
 from mlb_betting_bot.storage import PostgresStore
+from nfl_betting_bot.prospective import (
+    build_nfl_prospective_cohort_manifest,
+    build_nfl_prospective_credit_authorization,
+    build_nfl_prospective_prediction_record,
+)
 
 
 pytestmark = pytest.mark.skipif(
@@ -609,4 +614,181 @@ def test_nfl_feature_snapshot_is_exact_idempotent_and_immutable() -> None:
                 "DELETE FROM sports_feature_snapshots "
                 "WHERE canonical_event_id = %s AND feature_version = 'nfl-game-pregame-v0.2.0'",
                 (event_id,),
+            )
+
+
+def test_nfl_prospective_cohort_hard_cap_predictions_and_immutability() -> None:
+    store = _store()
+    suffix = uuid4().hex
+    cohort_key = f"release-{suffix}"
+    provider_event_id = f"release-prospective-{suffix}"
+    now = datetime.now(timezone.utc)
+    kickoff = now + timedelta(hours=24, minutes=1)
+    store.upsert_canonical_sports_participants(
+        [
+            {
+                "sport_key": "nfl",
+                "participant_type": "team",
+                "canonical_key": "nfl:team:SEA",
+                "display_name": "Seattle Seahawks",
+                "metadata": {"release_test": True},
+            },
+            {
+                "sport_key": "nfl",
+                "participant_type": "team",
+                "canonical_key": "nfl:team:LA",
+                "display_name": "Los Angeles Rams",
+                "metadata": {"release_test": True},
+            },
+        ]
+    )
+    store.upsert_canonical_sports_events(
+        [
+            {
+                "sport_key": "nfl",
+                "provider": "nflverse",
+                "provider_event_id": provider_event_id,
+                "season": kickoff.year,
+                "season_phase": "REG",
+                "week": 1,
+                "event_date": kickoff.date(),
+                "scheduled_start": kickoff,
+                "home_participant_key": "nfl:team:LA",
+                "away_participant_key": "nfl:team:SEA",
+                "venue_key": None,
+                "neutral_site": False,
+                "status": "scheduled",
+                "metadata": {"release_test": True},
+            }
+        ]
+    )
+    with store._connect() as conn:
+        event_id = conn.execute(
+            """
+            SELECT id FROM canonical_sports_events
+            WHERE sport_key = 'nfl' AND provider = 'nflverse'
+              AND provider_event_id = %s
+            """,
+            (provider_event_id,),
+        ).fetchone()[0]
+
+    dependencies = {
+        name: {
+            "filename": f"{name}.json",
+            "sha256": character * 64,
+            "eligible": False,
+            "operating_mode": "zero_stake_shadow",
+        }
+        for name, character in (
+            ("phase4_model_card", "a"),
+            ("phase5_opportunity_card", "b"),
+            ("phase5_coupled_card", "c"),
+        )
+    }
+    manifest = build_nfl_prospective_cohort_manifest(
+        cohort_key=cohort_key,
+        season=kickoff.year,
+        starts_at=now - timedelta(hours=1),
+        ends_at=kickoff + timedelta(days=1),
+        dependencies=dependencies,
+        source_commit="d" * 40,
+        snapshot_roles=("t24",),
+    )
+    assert store.insert_nfl_prospective_cohort(manifest) == 1
+    assert store.insert_nfl_prospective_cohort(manifest) == 0
+    with pytest.raises(ValueError, match="divergent immutable prospective cohort"):
+        store.insert_nfl_prospective_cohort(
+            {**manifest, "manifest_sha256": "e" * 64}
+        )
+
+    authorization = build_nfl_prospective_credit_authorization(
+        manifest,
+        hard_credit_budget=3,
+        approved_at=now - timedelta(minutes=1),
+        approved_by="release-test",
+        approval_reference=f"release-test:{suffix}",
+        valid_until=kickoff,
+    )
+    assert store.insert_nfl_prospective_credit_authorization(authorization.as_record()) == 1
+    assert store.insert_nfl_prospective_credit_authorization(authorization.as_record()) == 0
+
+    request = {
+        "cohort_key": cohort_key,
+        "cohort_manifest_sha256": manifest["manifest_sha256"],
+        "request_key": "f" * 64,
+        "request_kind": "featured",
+        "snapshot_role": "t24",
+        "endpoint": "/v4/sports/americanfootball_nfl/odds",
+        "provider_event_id": None,
+        "markets": ("h2h", "spreads", "totals"),
+        "regions": "us",
+        "bookmakers": (),
+        "canonical_event_ids": (str(event_id),),
+        "dispatch_at": now - timedelta(minutes=1),
+        "target_at": now + timedelta(minutes=1),
+        "expires_at": now + timedelta(minutes=1),
+        "expected_credits": 3,
+        "authorization_sha256": authorization.authorization_sha256,
+        "reserved_at": now,
+    }
+    claim = store.claim_nfl_prospective_credit_reservation(**request)
+    assert claim["allowed"] is True
+    assert claim["reserved_credits"] == 3
+    assert store.claim_nfl_prospective_credit_reservation(**request) == {
+        "allowed": False,
+        "reason": "request_already_reserved",
+    }
+    mismatched_cost = store.claim_nfl_prospective_credit_reservation(
+        **{**request, "request_key": "1" * 64, "expected_credits": 1}
+    )
+    assert mismatched_cost == {"allowed": False, "reason": "expected_credit_mismatch"}
+    over_budget = store.claim_nfl_prospective_credit_reservation(
+        **{**request, "request_key": "2" * 64}
+    )
+    assert over_budget["allowed"] is False
+    assert over_budget["reason"] == "prospective_hard_credit_budget"
+
+    result = {
+        "cohort_key": cohort_key,
+        "request_key": request["request_key"],
+        "status": "blocked_shared_quota",
+        "observed_at": now,
+        "expected_credits": 3,
+        "actual_credits": 0,
+        "provider_credit_event_id": None,
+        "raw_provider_payload_id": None,
+        "events_seen": 0,
+        "quotes_seen": 0,
+        "quotes_inserted": 0,
+        "quarantined": 0,
+        "duplicate_quotes": 0,
+        "reason_code": "shared_quota_blocked",
+        "result_sha256": "2" * 64,
+    }
+    assert store.insert_nfl_prospective_capture_result(result) == 1
+    assert store.insert_nfl_prospective_capture_result(result) == 0
+    fetched = store.fetch_nfl_prospective_capture_results(cohort_key=cohort_key)
+    assert fetched[0]["status"] == "blocked_shared_quota"
+    assert fetched[0]["actual_credits"] == 0
+
+    unavailable = build_nfl_prospective_prediction_record(
+        manifest,
+        canonical_event_id=str(event_id),
+        snapshot_role="t24",
+        market_key="moneyline",
+        selection_key="home",
+        as_of=kickoff - timedelta(hours=24),
+        availability_status="unavailable",
+        missing_reason="phase4_game_environment_unqualified",
+    )
+    assert store.insert_nfl_prospective_predictions([unavailable]) == 1
+    assert store.insert_nfl_prospective_predictions([unavailable]) == 0
+    with pytest.raises(RaiseException, match="precede canonical kickoff"):
+        store.insert_nfl_prospective_predictions([{**unavailable, "as_of": kickoff}])
+    with pytest.raises(RaiseException, match="immutable"):
+        with store._connect() as conn:
+            conn.execute(
+                "UPDATE nfl_prospective_cohorts SET dependency_ready = true "
+                "WHERE cohort_key = %s",
+                (cohort_key,),
             )

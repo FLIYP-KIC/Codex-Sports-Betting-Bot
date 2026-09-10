@@ -249,6 +249,7 @@ def ingest_nfl_odds_snapshot(
     credit_request_id: str,
     credit_cost: int,
     provider_snapshot_at: datetime | None = None,
+    allowed_canonical_event_ids: tuple[str, ...] | None = None,
 ) -> NFLOddsIngestResult:
     """Validate, resolve, quarantine, and append one injected provider response."""
 
@@ -258,6 +259,7 @@ def ingest_nfl_odds_snapshot(
     if credit_cost <= 0:
         raise ValueError("credit_cost must be positive")
     captured_at = _require_aware(provider_snapshot_at or response.received_at, "received_at")
+    allowed_events = set(allowed_canonical_event_ids or ())
     _validate_provider_events(response.events, event_specific=event_specific)
     raw_payload_id = store.save_raw_payload(
         provider=ODDS_PROVIDER,
@@ -345,6 +347,24 @@ def ingest_nfl_odds_snapshot(
             )
             continue
         canonical_event = event_resolution["candidate"]
+        if allowed_events and str(canonical_event["id"]) not in allowed_events:
+            quarantine.append(
+                _quarantine_record(
+                    provider_event_id=provider_event_id,
+                    entity_type="event",
+                    reason_code="outside_capture_scope",
+                    snapshot_role=snapshot_role,
+                    provider_snapshot_at=captured_at,
+                    requested_snapshot_at=requested_snapshot_at,
+                    provider_event_start=event_start,
+                    raw_provider_payload_id=raw_payload_id,
+                    details={
+                        "canonical_event_id": str(canonical_event["id"]),
+                        "allowed_event_ids_sha256": _sha256(sorted(allowed_events)),
+                    },
+                )
+            )
+            continue
 
         for bookmaker in event["bookmakers"]:
             book_updated = (

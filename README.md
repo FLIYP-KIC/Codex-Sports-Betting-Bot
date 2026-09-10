@@ -19,8 +19,9 @@ model-backed edge exists).
   moneyline, spread, total, and provider-supported player prop quotes, with exact
   requested cutoffs and delayed-capture quarantine. Live capture remains disabled
   pending restored credits and an approved hard budget.
-- NFL player props: price and player-identity ingestion are ready, but projection,
-  feature integration, projection, and price evaluation are intentionally deferred.
+- NFL player props: price and player-identity ingestion, opportunity baselines, and
+  coupled-simulation machinery are ready, but every family remains unavailable
+  until its game-environment dependency and independent validation pass.
 - NFL context: immutable fixture/manual contracts cover roster identity, QB status,
   practice, injury, inactives, depth charts, weather forecasts, coaching, and venue
   windows. Source records retain published/observed/fetched/valid timestamps and
@@ -46,6 +47,10 @@ model-backed edge exists).
   player-game participation, primary-role, position-specific count, and team-volume
   distributions from nflverse weekly rosters, player stats, snap counts, and kicking
   stats. Chronological artifacts remain zero-stake and do not price props.
+- NFL prospective evidence: Phase 6.1 freezes hash-bound cohorts, plans every fixed
+  snapshot role, requires separate hard-cap and shared-quota authorization, records
+  immutable availability/prediction evidence, and remains provider-disabled and
+  zero-stake until an exact credit budget is approved.
 - Role: selection and simulated tracking only. The repository never places wagers.
 
 ## Key Documents
@@ -59,6 +64,7 @@ model-backed edge exists).
 - [NFL walk-forward benchmark contract](docs/nfl-walk-forward-benchmarks.md)
 - [NFL Phase 4 real-evidence preparation](docs/nfl-phase4-real-evidence.md)
 - [NFL player opportunity models](docs/nfl-player-opportunity-models.md)
+- [NFL prospective evidence protocol](docs/nfl-prospective-protocol.md)
 - [Prediction model v0.3](docs/model-v0.3.md)
 - [Pregame context and weather](docs/pregame-context.md)
 - [Modern odds and Statcast roadmap](docs/odds-statcast-roadmap.md)
@@ -253,6 +259,22 @@ nfl-bot coupled-player-simulation \
   --output-dir data/artifacts/nfl-player-coupled-simulation-v0.1.0 \
   --evidence-kind real_nflverse_unqualified \
   --simulation-samples 500
+
+# Freeze and register an immutable Phase 6.1 cohort, then inspect its complete
+# request/credit plan. These commands make zero sportsbook-provider requests.
+nfl-bot prepare-prospective-cohort \
+  --cohort-key nfl-2026-prospective-v3 \
+  --season 2026 \
+  --starts-at 2026-09-10T20:25:27Z \
+  --ends-at 2027-01-11T08:00:00Z \
+  --output-file data/nfl/prospective/nfl-2026-prospective-v3/cohort-manifest.json
+
+nfl-bot register-prospective-cohort \
+  --manifest-file data/nfl/prospective/nfl-2026-prospective-v3/cohort-manifest.json
+
+nfl-bot prospective-capture-plan \
+  --manifest-file data/nfl/prospective/nfl-2026-prospective-v3/cohort-manifest.json \
+  --as-of 2026-09-10T20:25:27Z
 ```
 
 See [the NFL foundation document](docs/nfl-model-foundation.md) and the
@@ -264,6 +286,9 @@ conditional-efficiency hierarchy, joint constraints, and blocked promotion bound
 The [Phase 4 real-evidence document](docs/nfl-phase4-real-evidence.md) records the
 offline assembler, current inventory, historical credit estimate, and remaining
 authorization boundary.
+The [Phase 6.1 protocol](docs/nfl-prospective-protocol.md) records the frozen cohort,
+two credit gates, fixed-cutoff scheduler contract, local 2,448-credit dry-run
+ceiling, and exact activation checklist. It does not expose a live capture command.
 
 Connect an existing, secured Firecrawl instance only after it is version-pinned,
 authenticated, and published on loopback or an internal network. Set

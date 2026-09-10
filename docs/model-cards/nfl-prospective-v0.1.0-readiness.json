@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "readiness_version": "nfl-prospective-readiness-v0.1.0",
+  "artifact_id": "nfl-prospective-v0.1.0/implementation-readiness-20260910",
+  "audit_at": "2026-09-10T20:25:27Z",
+  "protocol_version": "nfl-prospective-v0.1.0",
+  "operating_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "automated_wager_placement": false,
+  "source_provenance": {
+    "phase6_1_implementation_commit": "8e7654a0ce91da74173348eec58dcdde44e7440e",
+    "phase6_1_branch": "codex/nfl-phase6-prospective-protocol",
+    "phase4_model_card_sha256": "c67532651c7b6fe0aa40819cce2726c74f54c3dbcfb59e37bd084afc78082cc9",
+    "phase5_opportunity_card_sha256": "3ba26b69fde3708ea13a59ff345d0ad7b6540c3d7541a031644c688a05f1ed6f",
+    "phase5_coupled_card_sha256": "544478a5a32b86ff71852e6fedc76e1affda0abe11edba66cf2ba73f9344eed1"
+  },
+  "implementation_evidence": {
+    "status": "accepted",
+    "frozen_cohort_manifest": true,
+    "separate_expiring_credit_authorization": true,
+    "atomic_hard_cap_reservation": true,
+    "shared_quota_and_circuit_reused": true,
+    "all_snapshot_roles_scheduled": true,
+    "featured_kickoff_coalescing": true,
+    "event_specific_prop_mapping_required": true,
+    "outside_scope_quarantine": true,
+    "post_kickoff_prediction_rejected": true,
+    "append_only_storage": true,
+    "failure_drills_use_injected_clients": true,
+    "provider_requests_made": 0,
+    "paid_credits_used": 0
+  },
+  "local_cohort": {
+    "cohort_key": "nfl-2026-prospective-v3",
+    "season": 2026,
+    "starts_at": "2026-09-10T20:25:27Z",
+    "ends_at": "2027-01-11T08:00:00Z",
+    "manifest_sha256": "1f34d7479a5e651562c3b71bf19272d8e4b72494fc36cb1ead736b304848f639",
+    "manifest_file_sha256": "909423f5c93e4a11c4944f94b90b0c4d63272a73231c9dfca5475b86de943e8a",
+    "supersedes_local_cohort_keys": [
+      "nfl-2026-prospective-v1",
+      "nfl-2026-prospective-v2"
+    ],
+    "canonical_regular_season_games": 271,
+    "snapshot_roles": [
+      "open",
+      "t72",
+      "t24",
+      "t90",
+      "t30",
+      "t5",
+      "close"
+    ],
+    "featured_markets": [
+      "h2h",
+      "spreads",
+      "totals"
+    ],
+    "player_prop_markets": [],
+    "planned_requests": 816,
+    "planned_credit_ceiling": 2448,
+    "planning_blockers": 13,
+    "missed_at_freeze": 4,
+    "provider_authorized": false,
+    "capture_activated": false,
+    "provider_requests_made": 0,
+    "paid_credits_used": 0
+  },
+  "frozen_dependency_decision": {
+    "all_dependencies_eligible": false,
+    "prediction_policy": "observation_only_unqualified",
+    "phase4_game_model_eligible": false,
+    "phase5_opportunity_eligible": true,
+    "phase5_coupled_simulation_eligible": false
+  },
+  "readiness_decision": {
+    "implementation_ready": true,
+    "provider_activation_ready": false,
+    "prediction_evidence_ready": false,
+    "phase6_2_ready": false,
+    "decision": "protocol_ready_collection_not_authorized",
+    "blockers": [
+      "No exact positive hard credit budget, market set, and authorization expiry has been approved by the repository owner.",
+      "No live execution adapter or scheduler activation is exposed in Phase 6.1.",
+      "The frozen Phase 4 game-model dependency is not eligible.",
+      "The frozen Phase 5.2 coupled-simulation dependency is not eligible.",
+      "No completed prospective sample exists for calibration, CLV, availability, drawdown, or subgroup review."
+    ]
+  },
+  "promotion": {
+    "eligible": false,
+    "decision": "do_not_promote",
+    "stake_units": 0,
+    "separate_human_policy_pr_required": true
+  },
+  "reproduction": {
+    "contract_tests": "uv run pytest -q tests/test_nfl_prospective.py tests/test_nfl_odds_snapshots.py tests/test_scheduler_release_integration.py",
+    "dry_run_command": "uv run nfl-bot prospective-capture-plan --manifest-file data/nfl/prospective/nfl-2026-prospective-v3/cohort-manifest.json --as-of 2026-09-10T20:25:27Z",
+    "live_provider_command_exposed": false,
+    "serialized_model_written": false
+  },
+  "next_pr": "codex/nfl-phase6-capture-activation",
+  "next_pr_boundary": "After the repository owner approves an exact hard credit cap, market set, and expiry, wire only the authorized zero-stake capture slice to the scheduler; preserve both credit gates, missed-cutoff behavior, fixture-only CI, and the permanent no-wager boundary."
+}

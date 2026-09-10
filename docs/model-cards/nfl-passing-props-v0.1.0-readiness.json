@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "model_card_version": "nfl-passing-props-readiness-v0.1.0",
+  "artifact_id": "nfl-passing-props-v0.1.0/implementation-readiness-20260910",
+  "audit_at": "2026-09-10T23:10:34Z",
+  "passing_prop_version": "nfl-passing-props-v0.1.0",
+  "coupled_simulation_version": "nfl-player-coupled-simulation-v0.1.0",
+  "operating_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "source_provenance": {
+    "implementation_commit": "8f9f9d768ee7bb64e007c6d55b32981f9c6cdfcc",
+    "branch": "codex/nfl-phase5-passing-props",
+    "phase5_2_readiness_card_semantic_sha256": "d923fdd40cf181ce2ddf85e2202ffc4ae2a25ae64e490a376b6d42ce22cac1fe"
+  },
+  "passing_markets": [
+    "player_pass_attempts",
+    "player_pass_completions",
+    "player_pass_yds",
+    "player_pass_tds",
+    "player_pass_interceptions"
+  ],
+  "implementation_contract": {
+    "status": "accepted",
+    "quote_contract": "exact canonical event-player-book-line-role-time pairs",
+    "push_mass_preserved": true,
+    "fair_odds_exclude_push_conditionally": true,
+    "expected_value_preserves_push_mass": true,
+    "missing_quote_sides_visible": true,
+    "missing_player_draws_visible": true,
+    "chronological_outcome_scoring": true,
+    "independent_market_gates": true,
+    "nflverse_schedule_lines_used_as_prices": false,
+    "serialized_model_written": false,
+    "wager_placement_enabled": false
+  },
+  "predeclared_default_gates": {
+    "minimum_outcome_rows_per_market": 200,
+    "minimum_players_per_market": 20,
+    "minimum_priced_quotes_per_market": 200,
+    "minimum_identity_coverage": 0.98,
+    "maximum_calibration_error": 0.08,
+    "minimum_interval_80_coverage": 0.72,
+    "maximum_interval_80_coverage": 0.88,
+    "maximum_tail_calibration_error": 0.08,
+    "minimum_calibration_bin_rows": 20,
+    "all_line_ranges_required": true
+  },
+  "synthetic_contract_evidence": {
+    "status": "implementation_contract_accepted",
+    "events": 1,
+    "players": 1,
+    "simulation_draws": 10,
+    "passing_markets_priced": 5,
+    "complete_quote_pairs": 5,
+    "integer_line_push_verified": true,
+    "incomplete_pair_visibility_verified": true,
+    "post_kickoff_rejection_verified": true,
+    "canonical_player_identity_rejection_verified": true,
+    "create_once_artifacts_verified": true,
+    "provider_requests_made": 0,
+    "paid_credits_used": 0
+  },
+  "implementation_gate_decision": {
+    "passes_all": true,
+    "decision": "phase5_3_passing_implementation_contract_accepted",
+    "scope": "offline_zero_stake_passing_pricing_and_evaluation_only",
+    "passed_checks": [
+      "all_five_passing_market_mappings",
+      "exact_two_way_quote_pairing",
+      "discrete_push_preservation",
+      "push_aware_fair_odds_and_expected_value",
+      "pregame_timestamp_validation",
+      "canonical_player_identity_validation",
+      "distribution_and_line_calibration_metrics",
+      "line_range_and_tail_metrics",
+      "explicit_missingness",
+      "create_once_zero_stake_artifacts"
+    ]
+  },
+  "phase5_2_dependency": {
+    "eligible": false,
+    "status": "implementation_only_real_dependency_blocked",
+    "blockers": [
+      "The Phase 5.2 readiness card has no accepted real timestamp-matched coupled evidence.",
+      "The Phase 4 game-environment dependency remains unqualified.",
+      "No integrity-verified real player-draw artifact is available for passing validation."
+    ]
+  },
+  "real_passing_evidence": {
+    "status": "not_available",
+    "outcome_rows": 0,
+    "priced_quote_pairs": 0,
+    "statistical_gates_evaluated": false,
+    "tonight_featured_cohort_includes_props": false
+  },
+  "family_readiness": {
+    "passing": false,
+    "rushing": false,
+    "receiving": false,
+    "kicking": false,
+    "touchdown": false,
+    "defensive": false
+  },
+  "provider_usage": {
+    "evaluation_provider_requests": 0,
+    "the_odds_api_requests": 0,
+    "paid_credits_used": 0
+  },
+  "promotion": {
+    "eligible": false,
+    "decision": "do_not_promote",
+    "stake_units": 0,
+    "blockers": [
+      "Phase 5.2 real coupled-simulation evidence is unqualified.",
+      "No real timestamp-matched passing-family calibration or tail evidence exists.",
+      "No prospective Phase 6 passing-prop cohort has completed.",
+      "Other prop families require separate implementation and validation.",
+      "Phase 5.3 cannot authorize staking or wagering."
+    ]
+  },
+  "reproduction": {
+    "contract_tests": "uv run pytest -q tests/test_nfl_passing_props.py",
+    "offline_cli": "uv run nfl-bot passing-prop-evaluation --help",
+    "raw_artifact_location": "temporary local directory; not committed",
+    "serialized_model_written": false
+  },
+  "next_pr": "codex/nfl-phase5-passing-prop-collection",
+  "next_pr_boundary": "Create a separately authorized, bounded passing-prop prospective cohort after player mapping review; do not broaden the active featured-market cohort or claim family readiness before qualifying real evidence."
+}

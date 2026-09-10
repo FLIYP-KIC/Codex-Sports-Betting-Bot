@@ -9,7 +9,7 @@
   "stakes_enabled": false,
   "stake_units": 0,
   "source_provenance": {
-    "implementation_commit": "8756ffbe739e113f9e5050066c56382f8edf53a6",
+    "implementation_commit": "8f9f9d768ee7bb64e007c6d55b32981f9c6cdfcc",
     "branch": "codex/nfl-phase5-passing-props",
     "phase5_2_readiness_card_semantic_sha256": "d923fdd40cf181ce2ddf85e2202ffc4ae2a25ae64e490a376b6d42ce22cac1fe"
   },

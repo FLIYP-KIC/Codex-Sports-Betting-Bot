@@ -222,19 +222,20 @@ def run_nfl_passing_prop_evaluation(
         and dependency["dependency_qualified"]
         and statistical_gates_pass
     )
-    blockers = []
+    family_blockers = []
     if evidence_kind != "real_timestamp_matched":
-        blockers.append("Passing evidence is not real_timestamp_matched")
+        family_blockers.append("Passing evidence is not real_timestamp_matched")
     if not dependency["dependency_qualified"]:
-        blockers.append("Phase 5.2 real coupled-simulation dependency is unqualified")
+        family_blockers.append("Phase 5.2 real coupled-simulation dependency is unqualified")
     if not statistical_gates_pass:
-        blockers.append("At least one passing market fails its independent statistical gates")
-    blockers.extend(
-        [
-            "Prospective Phase 6 passing-prop evidence is incomplete",
-            "This artifact is zero-stake research and cannot authorize wagering",
-        ]
-    )
+        family_blockers.append(
+            "At least one passing market fails its independent statistical gates"
+        )
+    promotion_blockers = [
+        *family_blockers,
+        "Prospective Phase 6 passing-prop evidence is incomplete",
+        "This artifact is zero-stake research and cannot authorize wagering",
+    ]
     input_manifest = {
         "schema_version": 1,
         "passing_prop_version": NFL_PASSING_PROP_VERSION,
@@ -274,7 +275,7 @@ def run_nfl_passing_prop_evaluation(
                 if family_eligible
                 else "blocked",
                 "statistical_gates_pass": statistical_gates_pass,
-                "blockers": blockers[:-1] if family_eligible else blockers,
+                "blockers": family_blockers,
             },
             **{
                 family: {
@@ -288,7 +289,7 @@ def run_nfl_passing_prop_evaluation(
             "eligible": False,
             "decision": "do_not_promote",
             "stake_units": 0,
-            "blockers": blockers,
+            "blockers": promotion_blockers,
         },
         "input_provenance": {
             **input_manifest,
@@ -435,6 +436,37 @@ def _validate_draws(frame: pd.DataFrame, *, evidence_kind: str) -> pd.DataFrame:
         raise NFLPassingPropContractError(
             "real_timestamp_matched passing evaluation requires real environment draws"
         )
+    invariant_columns = [
+        "nflverse_game_id",
+        "nflverse_player_id",
+        "season",
+        "week",
+        "team",
+        "opponent",
+        "position",
+        "cutoff_role",
+        "as_of",
+        "environment_evidence_kind",
+        "phase4_model_card_sha256",
+    ]
+    grouped = canonical.groupby(
+        ["canonical_event_id", "canonical_player_id"], sort=False
+    )
+    if any((group[invariant_columns].nunique(dropna=False) != 1).any() for _, group in grouped):
+        raise NFLPassingPropContractError("player draw identity changes across simulations")
+    for event_id, event in canonical.groupby("canonical_event_id", sort=False):
+        expected_ids = sorted(event["simulation_id"].unique())
+        if expected_ids != list(range(len(expected_ids))):
+            raise NFLPassingPropContractError(
+                f"player draws for event {event_id} have noncontiguous simulation IDs"
+            )
+        if any(
+            sorted(group["simulation_id"].tolist()) != expected_ids
+            for _, group in event.groupby("canonical_player_id", sort=False)
+        ):
+            raise NFLPassingPropContractError(
+                f"player draws for event {event_id} have incomplete player simulations"
+            )
     return canonical.sort_values(keys).reset_index(drop=True)
 
 
@@ -586,6 +618,10 @@ def _price_quotes(
             selected = outcome_index.loc[outcome_key]
             if isinstance(selected, pd.DataFrame):
                 raise NFLPassingPropContractError("passing outcome identity is ambiguous")
+            if selected["canonical_event_start"] != identity["provider_event_start"]:
+                raise NFLPassingPropContractError(
+                    "passing outcome kickoff differs from the stored quote"
+                )
             actual = float(selected[statistic])
             result = "over" if actual > line else "under" if actual < line else "push"
         rows.append(
@@ -672,6 +708,18 @@ def _market_metrics(
         group = draw_groups.get(key)
         if group is None:
             continue
+        expected_identity = {
+            "nflverse_player_id": str(outcome["nflverse_player_id"]),
+            "season": int(outcome["season"]),
+            "week": int(outcome["week"]),
+            "team": str(outcome["team"]),
+        }
+        for column, expected in expected_identity.items():
+            values = set(group[column].map(str if isinstance(expected, str) else int))
+            if values != {expected}:
+                raise NFLPassingPropContractError(
+                    f"passing outcome {column} differs from player draws"
+                )
         if not (group["as_of"] < outcome["canonical_event_start"]).all():
             raise NFLPassingPropContractError("player draws contain post-kickoff outcomes")
         samples = group[statistic].to_numpy(float)

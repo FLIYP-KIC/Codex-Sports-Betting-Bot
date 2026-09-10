@@ -63,6 +63,19 @@ def test_quote_knowledge_time_and_player_identity_fail_closed() -> None:
     with pytest.raises(NFLPassingPropContractError, match="canonical player identity"):
         _run(draws=wrong_player)
 
+    mismatched_role = _quotes()
+    mismatched_role["snapshot_role"] = "close"
+    with pytest.raises(NFLPassingPropContractError, match="matching cutoff role"):
+        _run(quotes=mismatched_role)
+
+
+def test_outcome_team_must_match_the_coupled_player_draws() -> None:
+    outcomes = _outcomes()
+    outcomes["team"] = "NE"
+
+    with pytest.raises(NFLPassingPropContractError, match="team differs"):
+        _run(outcomes=outcomes)
+
 
 def test_incomplete_two_way_quote_remains_visible_as_unavailable() -> None:
     quotes = _quotes()

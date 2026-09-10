@@ -248,6 +248,38 @@ def build_nfl_prospective_credit_authorization(
     )
 
 
+def nfl_prospective_credit_authorization_from_record(
+    record: dict[str, Any],
+) -> NFLProspectiveCreditAuthorization:
+    """Rehydrate and revalidate an authorization read from durable storage."""
+
+    required = {
+        "cohort_key",
+        "cohort_manifest_sha256",
+        "authorization_sha256",
+        "hard_credit_budget",
+        "approved_at",
+        "approved_by",
+        "approval_reference",
+        "valid_until",
+    }
+    missing = sorted(required.difference(record))
+    if missing:
+        raise NFLProspectiveContractError(
+            "credit authorization missing fields: " + ", ".join(missing)
+        )
+    return NFLProspectiveCreditAuthorization(
+        cohort_key=str(record["cohort_key"]),
+        cohort_manifest_sha256=str(record["cohort_manifest_sha256"]),
+        authorization_sha256=str(record["authorization_sha256"]),
+        hard_credit_budget=int(record["hard_credit_budget"]),
+        approved_at=_aware(record["approved_at"], "approved_at"),
+        approved_by=str(record["approved_by"]),
+        approval_reference=str(record["approval_reference"]),
+        valid_until=_aware(record["valid_until"], "valid_until"),
+    )
+
+
 def build_nfl_prospective_prediction_record(
     manifest: dict[str, Any],
     *,

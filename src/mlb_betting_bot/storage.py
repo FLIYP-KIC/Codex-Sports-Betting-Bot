@@ -819,6 +819,36 @@ class PostgresStore:
             raise ValueError("divergent immutable prospective credit authorization replay")
         return 0
 
+    def fetch_nfl_prospective_credit_authorization(
+        self, *, cohort_key: str
+    ) -> dict[str, Any] | None:
+        """Return the immutable authorization needed by the live capture adapter."""
+
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT cohort_key, cohort_manifest_sha256, authorization_sha256,
+                       hard_credit_budget, approved_at, approved_by,
+                       approval_reference, valid_until
+                FROM nfl_prospective_credit_authorizations
+                WHERE cohort_key = %s
+                """,
+                (cohort_key,),
+            ).fetchone()
+        if row is None:
+            return None
+        fields = (
+            "cohort_key",
+            "cohort_manifest_sha256",
+            "authorization_sha256",
+            "hard_credit_budget",
+            "approved_at",
+            "approved_by",
+            "approval_reference",
+            "valid_until",
+        )
+        return dict(zip(fields, row, strict=True))
+
     def claim_nfl_prospective_credit_reservation(
         self,
         *,

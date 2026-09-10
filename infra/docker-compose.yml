@@ -121,5 +121,40 @@ services:
       start_period: 20s
     logging: *bot-logging
 
+  nfl-scheduler:
+    <<: *bot-security
+    image: mlb-betting-bot:${MLB_BOT_IMAGE_TAG:-local}
+    restart: "on-failure:5"
+    user: "${LOCAL_UID:?Set LOCAL_UID to id -u}:${LOCAL_GID:?Set LOCAL_GID to id -g}"
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      <<: *bot-environment
+      NFL_PROSPECTIVE_CAPTURE_ENABLED: ${NFL_PROSPECTIVE_CAPTURE_ENABLED:-false}
+      NFL_PROSPECTIVE_POLL_SECONDS: ${NFL_PROSPECTIVE_POLL_SECONDS:-30}
+      NFL_PROSPECTIVE_MANIFEST_FILE: ${NFL_PROSPECTIVE_MANIFEST_FILE:-/app/data/nfl/prospective/active/cohort-manifest.json}
+    command:
+      - nfl-bot
+      - prospective-capture-scheduler
+      - --manifest-file
+      - ${NFL_PROSPECTIVE_MANIFEST_FILE:-/app/data/nfl/prospective/active/cohort-manifest.json}
+    volumes:
+      - ${MLB_BOT_DATA_HOST_PATH:-../data}:/app/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, pathlib, psycopg; assert pathlib.Path(os.environ['NFL_PROSPECTIVE_MANIFEST_FILE']).is_file(); connection = psycopg.connect(os.environ['DATABASE_URL']); connection.execute('SELECT 1').fetchone(); connection.close()"
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging: *bot-logging
+
 volumes:
   postgres-data:

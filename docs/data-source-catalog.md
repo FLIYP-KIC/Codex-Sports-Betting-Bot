@@ -23,6 +23,7 @@ and nflverse GSIS IDs seed the canonical player mapping used by context records.
 | [NFL Football Operations](https://operations.nfl.com/calendar-events/nfl-important-dates) and linked official publications | Manual reviewed capture only | QB status, practice participation, injury/game status, and official inactives | Automated scraping is disabled. Every row requires source URL plus publication, observation, and fetch times. |
 | NFL club publications reached through [NFL.com](https://www.nfl.com/teams/) | Manual reviewed capture only | Timestamped depth charts and roster notices | Per-document source review; automated scraping is disabled; source confidence is required. |
 | [NOAA/NWS API](https://www.weather.gov/documentation/services-web-api) | Public API; identifiable User-Agent required | Pregame forecast snapshots | Store forecast issue and valid times separately. Tests and CI use fixtures only; realized weather cannot replace a forecast. |
+| [Open-Meteo Forecast API](https://open-meteo.com/en/docs) | Public API; no key for the basic endpoint | Global pregame forecasts, including international NFL venues | Only reviewed coordinates are queried. Because the generic response has no model-run issue timestamp, local capture time is stored conservatively as the first-known/issue time; raw response and forecast-valid hour are retained. |
 | Version-controlled manual registry | Repository-reviewed facts | Coaching and venue validity windows | Append-only evidence, publication/observation/fetch times, and explicit validity windows. |
 
 Migration `018_nfl_context_snapshots.sql` registers these decisions and stores
@@ -36,6 +37,14 @@ already-persisted cutoff-safe records, verifies the Phase 1 nflverse feature ver
 uses exact-role sportsbook quotes for game-market consensus, and records a source
 manifest plus deterministic hashes. Nflverse schedule lines remain diagnostic labels
 and are never accepted as entry prices or market features.
+
+Phase 3.3 adds the first live context transport: a dry-run-first Open-Meteo adapter
+for global forecasts. It queries only version-controlled venue coordinates, stores
+the exact upstream payload, and appends both venue and weather records through the
+existing cutoff and quarantine contract. The initial registry covers the 2026 Week
+1 Melbourne Cricket Ground game; unknown stadiums remain explicit collection gaps
+until reviewed coordinates are added. This source is free and consumes no Odds API
+or sportsbook credits.
 
 Phase 4.1 also adds no source or transport. Its offline walk-forward runner accepts
 only prepared v0.2 snapshots whose market provenance is `sports_market_quotes`,

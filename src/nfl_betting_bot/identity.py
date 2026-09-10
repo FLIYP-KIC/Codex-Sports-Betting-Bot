@@ -97,6 +97,15 @@ def canonical_team_key(value: object) -> str | None:
     return f"nfl:team:{abbreviation}" if abbreviation else None
 
 
+def team_display_name(value: object) -> str | None:
+    """Return the canonical display name for a team alias or canonical key."""
+
+    raw = str(value or "")
+    alias = raw.rsplit(":", 1)[-1] if raw.startswith("nfl:team:") else raw
+    abbreviation = _TEAM_ALIASES.get(normalize_identity(alias))
+    return _TEAM_NAMES[abbreviation][0] if abbreviation else None
+
+
 def team_participant_records() -> list[dict[str, Any]]:
     return [
         {

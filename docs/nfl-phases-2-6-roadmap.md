@@ -278,6 +278,26 @@ data:
 - a committed injected fixture and CLI command reproduce a snapshot with zero
   credentials, provider requests, or paid credits.
 
+### Phase 3.3 live-weather contract
+
+The focused `codex/nfl-phase3-live-weather` change begins operational context
+collection without scraping or paid-provider usage:
+
+- Open-Meteo supplies global hourly temperature, wind, and precipitation forecasts,
+  including international NFL venues outside NWS coverage;
+- a version-controlled venue registry is required for coordinates, roof, surface,
+  timezone, validity, and source evidence; unknown venue IDs remain missing;
+- the generic API's local capture time is conservatively recorded as the first-known
+  issue time because its response does not publish a model-run issue timestamp;
+- the upstream response is retained in raw provenance and every normalized record
+  passes the existing event/team/venue, pre-kickoff, and append-only checks;
+- dry run is the default, and live collection reports requests separately from paid
+  credits, which remain zero.
+
+This delivers live venue/weather collection for reviewed stadiums. Practice,
+injury, inactive, and depth-chart acquisition remain manual pending a permitted
+official or licensed transport; they are not currently automated.
+
 ## Phase 4 — walk-forward evaluation and market benchmarks
 
 ### Goal

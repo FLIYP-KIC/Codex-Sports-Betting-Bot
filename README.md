@@ -43,6 +43,9 @@ model-backed edge exists).
   v0.2 features and nflverse final-score labels, rechecks hashes and identities, and
   reports local coverage without provider I/O. The current two-season evidence
   inventory remains empty.
+- NFL live weather: the Phase 3 global collector uses reviewed venue coordinates,
+  stores raw Open-Meteo responses plus immutable venue/forecast facts, and reports
+  unknown venues instead of guessing. It uses no sportsbook credits.
 - NFL player opportunities: an offline Phase 5.1 baseline builds canonical
   player-game participation, primary-role, position-specific count, and team-volume
   distributions from nflverse weekly rosters, player stats, snap counts, and kicking
@@ -288,6 +291,11 @@ nfl-bot register-prospective-authorization \
 # Provider-free preview is the default. Add --execute only after registration.
 nfl-bot run-prospective-capture-cycle \
   --manifest-file data/nfl/prospective/active/cohort-manifest.json
+
+# Plan upcoming free global weather collection; add --execute to contact Open-Meteo.
+nfl-bot collect-open-meteo-weather \
+  --start-at 2026-09-10T22:00:00Z \
+  --end-at 2026-09-11T01:00:00Z
 ```
 
 See [the NFL foundation document](docs/nfl-model-foundation.md) and the

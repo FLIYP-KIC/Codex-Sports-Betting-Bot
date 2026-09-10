@@ -623,7 +623,7 @@ def test_nfl_prospective_cohort_hard_cap_predictions_and_immutability() -> None:
     cohort_key = f"release-{suffix}"
     provider_event_id = f"release-prospective-{suffix}"
     now = datetime.now(timezone.utc)
-    kickoff = now + timedelta(days=7)
+    kickoff = now + timedelta(hours=24, minutes=1)
     store.upsert_canonical_sports_participants(
         [
             {
@@ -714,10 +714,12 @@ def test_nfl_prospective_cohort_hard_cap_predictions_and_immutability() -> None:
 
     request = {
         "cohort_key": cohort_key,
+        "cohort_manifest_sha256": manifest["manifest_sha256"],
         "request_key": "f" * 64,
         "request_kind": "featured",
         "snapshot_role": "t24",
         "endpoint": "/v4/sports/americanfootball_nfl/odds",
+        "provider_event_id": None,
         "markets": ("h2h", "spreads", "totals"),
         "regions": "us",
         "bookmakers": (),
@@ -736,8 +738,12 @@ def test_nfl_prospective_cohort_hard_cap_predictions_and_immutability() -> None:
         "allowed": False,
         "reason": "request_already_reserved",
     }
-    over_budget = store.claim_nfl_prospective_credit_reservation(
+    mismatched_cost = store.claim_nfl_prospective_credit_reservation(
         **{**request, "request_key": "1" * 64, "expected_credits": 1}
+    )
+    assert mismatched_cost == {"allowed": False, "reason": "expected_credit_mismatch"}
+    over_budget = store.claim_nfl_prospective_credit_reservation(
+        **{**request, "request_key": "2" * 64}
     )
     assert over_budget["allowed"] is False
     assert over_budget["reason"] == "prospective_hard_credit_budget"

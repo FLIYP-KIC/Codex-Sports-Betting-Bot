@@ -919,7 +919,9 @@ class PostgresStore:
                 return {"allowed": False, "reason": "canonical_event_scope_invalid"}
             event_rows = conn.execute(
                 """
-                SELECT id, canonical_key, scheduled_start
+                SELECT id,
+                       sport_key || ':' || provider || ':' || provider_event_id,
+                       scheduled_start
                 FROM canonical_sports_events
                 WHERE sport_key = 'nfl'
                   AND id = ANY(%s::uuid[])
@@ -981,6 +983,8 @@ class PostgresStore:
                     expected_windows.add((expected_target - lead, expected_target, kickoff))
             if expected_windows != {(dispatch_at, target_at, expires_at)}:
                 return {"allowed": False, "reason": "capture_window_outside_cohort"}
+            if not dispatch_at <= reserved_at < expires_at:
+                return {"allowed": False, "reason": "outside_capture_window"}
             if request_kind == "player_props":
                 event_mapping = conn.execute(
                     """

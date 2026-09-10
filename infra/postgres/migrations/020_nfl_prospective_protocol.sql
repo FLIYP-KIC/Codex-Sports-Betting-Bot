@@ -80,11 +80,11 @@ DROP TRIGGER IF EXISTS trg_reject_nfl_prospective_authorization_mutation
     ON nfl_prospective_credit_authorizations;
 ALTER TABLE nfl_prospective_credit_authorizations
     ADD COLUMN IF NOT EXISTS cohort_manifest_sha256 TEXT;
-UPDATE nfl_prospective_credit_authorizations AS authorization
+UPDATE nfl_prospective_credit_authorizations AS auth_row
 SET cohort_manifest_sha256 = cohort.manifest_sha256
 FROM nfl_prospective_cohorts AS cohort
-WHERE authorization.cohort_key = cohort.cohort_key
-  AND authorization.cohort_manifest_sha256 IS NULL;
+WHERE auth_row.cohort_key = cohort.cohort_key
+  AND auth_row.cohort_manifest_sha256 IS NULL;
 ALTER TABLE nfl_prospective_credit_authorizations
     ALTER COLUMN cohort_manifest_sha256 SET NOT NULL,
     DROP CONSTRAINT IF EXISTS nfl_prospective_authorizations_manifest_fkey,

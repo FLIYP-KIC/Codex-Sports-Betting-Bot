@@ -72,6 +72,15 @@ realized nflverse scores and schedule lines are rejected as inputs. The currentl
 committed Phase 4 card is unqualified, so only injected/synthetic implementation
 evidence is available and every prop family remains blocked.
 
+Phase 6.1 adds no new source and exposes no live provider command. Its prospective
+planner reads canonical nflverse schedule identities and existing The Odds API
+event mappings, then dry-runs all seven capture roles. The executor reuses the Phase
+2 provider, shared quota ledger, circuit breaker, raw-payload store, quote schema,
+and mapping/quarantine path, but requires a separate immutable hard-cap
+authorization before its injected client can run. Tests and CI use fixtures only.
+The local 2026 featured-market cohort is registered but not provider-authorized;
+zero requests and zero credits have been used.
+
 ## Free or Open Baseball Data
 
 | Source | Auth | Primary Use | Notes |

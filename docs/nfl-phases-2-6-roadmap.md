@@ -48,7 +48,7 @@ not merge until Phase N's contract, provenance, and CI gates are green.
 | 5.1 | `codex/nfl-phase5-opportunity-models` | Active/starter/play-volume and opportunity distributions | Position-specific coverage and error decomposition |
 | 5.2 | `codex/nfl-phase5-coupled-simulation` | Player draws coupled to game pace, margin, total, and team constraints | Joint-coherence invariants and reproducible simulation hashes |
 | 5.3+ | `codex/nfl-phase5-props-<family>` | Passing, rushing, receiving, kicking, TD, then defensive pricing | One independently reviewed scorecard per family and line range |
-| 6.1 | `codex/nfl-phase6-prospective-protocol` | Frozen cohort, scheduler, availability ledger, monitoring, zero-stake paper records | Explicit provider budget approval, failure drills, immutable cohort manifest |
+| 6.1 | `codex/nfl-phase6-prospective-protocol` | Frozen cohort, scheduler, availability ledger, monitoring, zero-stake paper records | Failure drills, immutable cohort manifest, zero provider calls; explicit budget is required only before activation |
 | 6.2 | `codex/nfl-phase6-evidence` | Completed prospective calibration, CLV, drawdown, availability, and ROI report | Predeclared sample gates completed; separate policy decision remains required |
 
 Source acquisition and model evaluation stay in separate PRs so a provider or
@@ -522,6 +522,40 @@ models and decision policies. This is paper tracking only.
   enough for review across weeks and key subgroups.
 - A separate human-reviewed policy PR is required for any state beyond zero-stake
   shadow/paper tracking. Phase 6 itself cannot promote or automate wagering.
+
+### Phase 6.1 delivered implementation contract
+
+The prospective-protocol PR delivers the fail-closed implementation while leaving
+provider activation for a separately budgeted PR:
+
+- create-once cohorts bind the source commit, feature version, roles, market scope,
+  and exact Phase 4, Phase 5.1, and Phase 5.2 readiness-card hashes;
+- the full seven-role request schedule coalesces featured markets by kickoff and
+  plans props only for uniquely mapped provider events;
+- immutable missed windows and planning blockers stay visible instead of being sent
+  late, relabeled, or backfilled;
+- a separate expiring human authorization atomically reserves a positive hard
+  credit cap, while the shared monthly/daily/reserve ledger and persistent circuit
+  breaker remain a second pre-transport gate;
+- retries cannot make a second provider call, and failure drills record terminal
+  results with conservative credit accounting;
+- accepted provider rows reuse Phase 2 raw-payload provenance, canonical identity,
+  quote immutability, timestamp, and leakage controls; out-of-cohort events are
+  quarantined;
+- available predictions require every frozen model dependency plus exact feature
+  and quote provenance, while unqualified cohorts can record only explicit
+  unavailability;
+- database constraints reject post-kickoff predictions and all cohort,
+  authorization, request, result, and prediction records are append-only;
+- all tests use injected clients, and no live capture command or automated wager
+  path exists.
+
+The active registered local 2026 regular-season cohort is observation-only. Its dry
+run plans 816 coalesced featured-market requests with a 2,448-credit ceiling. It has
+no credit authorization, made zero provider requests, and spent zero credits. Phase
+6.1 implementation may merge in that fail-closed state; an exact numeric budget,
+market scope, and expiry are mandatory before the separate capture-activation PR.
+See [the prospective protocol](nfl-prospective-protocol.md).
 
 ## Phase 5.3 handoff dependency
 

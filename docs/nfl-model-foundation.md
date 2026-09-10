@@ -225,6 +225,22 @@ Phase 4.2 readiness card remains blocked. A real timestamp-matched run therefore
 fails closed, no prop family is priced or promoted, and all Phase 5.2 outputs retain
 zero stake.
 
+Phase 6.1 adds the prospective operating contract without claiming prospective
+evidence. A create-once cohort binds the source commit, feature version, all seven
+snapshot roles, markets, and Phase 4/5 readiness-card hashes. Its scheduler planner
+coalesces featured markets by kickoff and requires unique provider-event mappings
+for event-level props. An expiring human credit authorization and the existing
+shared quota/circuit ledger are independent pre-transport gates. Captures,
+predictions, and explicit unavailable outcomes are immutable and reject late data;
+all predictions remain zero-stake with no wager-placement path.
+
+The active locally frozen 2026 cohort is observation-only because Phase 4 and Phase
+5.2 remain unqualified. Its remaining-regular-season featured-market dry run
+contains 816 requests with a conservative 2,448-credit ceiling, but it is not
+authorized and has
+made zero provider requests. See
+[the NFL prospective protocol](nfl-prospective-protocol.md).
+
 ### Phase 1 smoke evidence
 
 The reproducible 2016–2025 smoke run used:

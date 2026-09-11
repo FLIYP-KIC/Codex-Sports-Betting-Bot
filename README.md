@@ -178,6 +178,7 @@ nfl-bot context-sources
 # Offline Phase 5.3 family pricing/evaluation; both read only local artifacts.
 nfl-bot passing-prop-evaluation --help
 nfl-bot rushing-prop-evaluation --help
+nfl-bot receiving-prop-evaluation --help
 
 # Optional local fixture/manual import after migrations; never contacts the source.
 nfl-bot ingest-context-fixture \

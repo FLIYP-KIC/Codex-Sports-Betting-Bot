@@ -576,6 +576,19 @@ rushing-price cohort has completed. Rushing touchdowns remain in the future
 touchdown family, and longest rush remains unsupported because the simulator does
 not emit that statistic. See [the Phase 5.3 rushing contract](nfl-rushing-props.md).
 
+### Phase 5.3 receiving-family implementation contract
+
+The third independently gated prop family prices full-game receptions and receiving
+yards. It applies the same exact quote/time/player contract and independently scores
+both simulated statistics for distribution quality, line calibration, tails,
+coverage, and missingness.
+
+The implementation remains blocked from real-family qualification by the Phase 4/
+5.2 dependency and the absence of a completed receiving-price cohort. Receiving
+touchdowns remain in the touchdown family, while longest reception is unsupported
+because no matching Phase 5.2 draw exists. See
+[the Phase 5.3 receiving contract](nfl-receiving-props.md).
+
 ## Phase 6 — prospective 2026 paper tracking
 
 ### Goal
@@ -667,9 +680,9 @@ cannot promote, price a prop, or hide the missing Phase 4 dependency. Running a 
 family evaluation still requires a regenerated Phase 4.2 model card backed by
 qualifying timestamp-matched game evidence and matching immutable score draws.
 
-Passing and rushing pricing contracts are now implemented independently. The next
-family branch is `codex/nfl-phase5-props-receiving`, limited to simulation-supported
-receiving markets. It must independently review calibration, CRPS/pinball loss,
+Passing, rushing, and receiving pricing contracts are now implemented independently.
+The next family branch is `codex/nfl-phase5-props-kicking`, limited to
+simulation-supported kicking markets. It must independently review calibration, CRPS/pinball loss,
 interval coverage, tails, identity/availability, and line-range behavior. No family
 may acquire prices without an approved provider budget, infer a missing price from
 nflverse, generalize another family's result, select a real wager, or add wager

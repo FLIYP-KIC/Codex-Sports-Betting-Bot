@@ -8,6 +8,7 @@ import pytest
 from nfl_betting_bot.identity import (
     NFLIdentitySchemaDriftError,
     canonical_team_key,
+    is_nflverse_game_id,
     load_nflverse_event_identity_batch,
     load_nflverse_event_records,
     load_nflverse_player_identity_records,
@@ -21,6 +22,8 @@ def test_nfl_team_aliases_share_stable_canonical_keys() -> None:
     assert canonical_team_key("Washington Commanders") == "nfl:team:WAS"
     assert canonical_team_key("WSH") == "nfl:team:WAS"
     assert canonical_team_key("not a team") is None
+    assert is_nflverse_game_id("2026_01_SEA_LA") is True
+    assert is_nflverse_game_id("release-prospective-fixture") is False
 
 
 def test_nflverse_schedule_builds_canonical_event_without_using_lines_as_prices(tmp_path) -> None:
@@ -41,6 +44,7 @@ def test_nflverse_schedule_builds_canonical_event_without_using_lines_as_prices(
                 NULL::INTEGER AS away_score,
                 false AS neutral_site,
                 'LAX01'::VARCHAR AS stadium_id,
+                'SoFi Stadium'::VARCHAR AS stadium,
                 '/fixture/games.parquet'::VARCHAR AS source_file
             """
         )
@@ -66,13 +70,15 @@ def test_nflverse_schedule_skips_rows_without_announced_kickoff(tmp_path) -> Non
             CREATE TABLE stg_nfl_games AS
             SELECT * FROM (VALUES
                 ('1999_01_ARI_PHI', 1999, 'REG', 1, DATE '1999-09-12', '',
-                 'PHI', 'ARI', 24, 21, false, 'PHI01', '/fixture/games.parquet'),
+                 'PHI', 'ARI', 24, 21, false, 'PHI01', 'Example Stadium',
+                 '/fixture/games.parquet'),
                 ('2026_01_NE_SEA', 2026, 'REG', 1, DATE '2026-09-09', '20:20',
-                 'SEA', 'NE', NULL, NULL, false, 'SEA01', '/fixture/games.parquet')
+                 'SEA', 'NE', NULL, NULL, false, 'SEA01', 'Lumen Field',
+                 '/fixture/games.parquet')
             ) AS games(
                 nflverse_game_id, season, season_phase, week, game_date,
                 kickoff_time_eastern, home_team, away_team, home_score,
-                away_score, neutral_site, stadium_id, source_file
+                away_score, neutral_site, stadium_id, stadium, source_file
             )
             """
         )

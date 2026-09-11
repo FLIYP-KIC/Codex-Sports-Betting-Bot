@@ -58,14 +58,20 @@ NFL_CONTEXT_SOURCE_CONTRACTS = {
         source_key="nflverse",
         display_name="nflverse release assets",
         access_method="checksum_manifested_release",
-        allowed_families=("roster",),
+        allowed_families=("qb_status", "roster", "practice", "injury", "depth_chart"),
         allowed_source_hosts=("github.com",),
         authentication_required=False,
         automated_acquisition=True,
         paid=False,
         fixture_only_in_tests=True,
         review_status="approved_with_attribution_and_upstream_terms_review",
-        controls=("cc_by_attribution", "artifact_sha256", "gsis_identity"),
+        controls=(
+            "cc_by_attribution",
+            "artifact_sha256",
+            "gsis_identity",
+            "provider_timestamp_when_available",
+            "local_capture_as_first_known_when_unavailable",
+        ),
     ),
     "nfl_official_reports": NFLContextSourceContract(
         source_key="nfl_official_reports",
@@ -273,6 +279,9 @@ def ingest_nfl_context_snapshot(
 
     snapshots: list[dict[str, Any]] = []
     quarantine: list[dict[str, Any]] = []
+    event_resolution_cache: dict[tuple[str, datetime, datetime], dict[str, Any]] = {}
+    player_resolution_cache: dict[tuple[str, str, datetime], dict[str, Any]] = {}
+    venue_resolution_cache: dict[tuple[str, str, datetime], dict[str, Any]] = {}
     for record in records:
         family = str(record["family"])
         event = record["event"]
@@ -285,18 +294,26 @@ def ingest_nfl_context_snapshot(
         valid_from = _optional_time(record["valid_from"], "record.valid_from")
         valid_to = _optional_time(record["valid_to"], "record.valid_to")
 
-        candidates = store.fetch_canonical_sports_events(
-            sport_key="nfl",
-            start_at=provider_event_start - timedelta(days=1),
-            end_at=provider_event_start + timedelta(days=1),
+        event_cache_key = (
+            str(event["provider_event_id"]),
+            provider_event_start,
+            observed_at,
         )
-        event_resolution = _resolve_event(
-            event,
-            candidates=candidates,
-            store=store,
-            source_key=source_key,
-            observed_at=observed_at,
-        )
+        event_resolution = event_resolution_cache.get(event_cache_key)
+        if event_resolution is None:
+            candidates = store.fetch_canonical_sports_events(
+                sport_key="nfl",
+                start_at=provider_event_start - timedelta(days=1),
+                end_at=provider_event_start + timedelta(days=1),
+            )
+            event_resolution = _resolve_event(
+                event,
+                candidates=candidates,
+                store=store,
+                source_key=source_key,
+                observed_at=observed_at,
+            )
+            event_resolution_cache[event_cache_key] = event_resolution
         if event_resolution["status"] != "matched":
             quarantine.append(
                 _quarantine_record(
@@ -379,14 +396,22 @@ def ingest_nfl_context_snapshot(
 
         participant_key: str | None = None
         if record["player"] is not None:
-            player_resolution = _resolve_mapped_identity(
-                record["player"]["provider_id"],
-                provider_name=record["player"]["name"],
-                entity_type="player",
-                source_key=source_key,
-                store=store,
-                observed_at=observed_at,
+            player_cache_key = (
+                str(record["player"]["provider_id"]),
+                str(record["player"]["name"]),
+                observed_at,
             )
+            player_resolution = player_resolution_cache.get(player_cache_key)
+            if player_resolution is None:
+                player_resolution = _resolve_mapped_identity(
+                    record["player"]["provider_id"],
+                    provider_name=record["player"]["name"],
+                    entity_type="player",
+                    source_key=source_key,
+                    store=store,
+                    observed_at=observed_at,
+                )
+                player_resolution_cache[player_cache_key] = player_resolution
             if player_resolution["status"] != "matched":
                 quarantine.append(
                     _identity_quarantine(
@@ -407,13 +432,21 @@ def ingest_nfl_context_snapshot(
 
         venue_key: str | None = None
         if record["venue"] is not None:
-            venue_resolution = _resolve_venue(
-                record["venue"],
-                canonical_event=canonical_event,
-                source_key=source_key,
-                store=store,
-                observed_at=observed_at,
+            venue_cache_key = (
+                str(record["venue"]["provider_id"]),
+                str(canonical_event.get("canonical_key") or canonical_event.get("id")),
+                observed_at,
             )
+            venue_resolution = venue_resolution_cache.get(venue_cache_key)
+            if venue_resolution is None:
+                venue_resolution = _resolve_venue(
+                    record["venue"],
+                    canonical_event=canonical_event,
+                    source_key=source_key,
+                    store=store,
+                    observed_at=observed_at,
+                )
+                venue_resolution_cache[venue_cache_key] = venue_resolution
             if venue_resolution["status"] != "matched":
                 quarantine.append(
                     _identity_quarantine(
@@ -736,6 +769,13 @@ def _resolve_mapped_identity(
     store: NFLContextStore,
     observed_at: datetime,
 ) -> dict[str, Any]:
+    if source_key == "nflverse" and entity_type == "player":
+        canonical_gsis_id = str(provider_id).strip()
+        if canonical_gsis_id.startswith("00-") and canonical_gsis_id[3:].isdigit():
+            return {
+                "status": "matched",
+                "canonical_key": f"nfl:player:{canonical_gsis_id}",
+            }
     overrides = store.fetch_nfl_context_identity_overrides(
         source_key=source_key,
         entity_type=entity_type,

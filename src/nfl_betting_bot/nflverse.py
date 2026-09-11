@@ -75,6 +75,21 @@ def list_nflverse_datasets() -> list[dict[str, object]]:
             "format": "parquet",
         },
         {
+            "dataset": "injuries",
+            "season_required": True,
+            "coverage": (
+                "weekly official-report status and practice participation; local fetch time "
+                "is the conservative first-known timestamp"
+            ),
+            "format": "parquet",
+        },
+        {
+            "dataset": "depth_charts",
+            "season_required": True,
+            "coverage": "dated team depth-chart snapshots from 2001 onward",
+            "format": "parquet",
+        },
+        {
             "dataset": "snap_counts",
             "season_required": True,
             "coverage": "offense, defense, and special-teams participation labels",
@@ -150,6 +165,22 @@ def nflverse_asset(dataset: str, *, season: int | None = None) -> NFLverseAsset:
             release_tag="weekly_rosters",
             season=season,
             description="NFL weekly roster snapshots",
+        )
+    if normalized == "injuries":
+        return NFLverseAsset(
+            dataset=normalized,
+            filename=f"injuries_{season}.parquet",
+            release_tag="injuries",
+            season=season,
+            description="NFL weekly injury and practice reports",
+        )
+    if normalized == "depth_charts":
+        return NFLverseAsset(
+            dataset=normalized,
+            filename=f"depth_charts_{season}.parquet",
+            release_tag="depth_charts",
+            season=season,
+            description="Dated NFL team depth-chart snapshots",
         )
     if normalized == "snap_counts":
         return NFLverseAsset(

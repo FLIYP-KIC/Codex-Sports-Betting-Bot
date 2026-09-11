@@ -42,7 +42,7 @@ from nfl_betting_bot.historical import (
     materialization_payload,
     materialize_nflverse_history,
 )
-from nfl_betting_bot.identity import sync_nfl_identity_spine
+from nfl_betting_bot.identity import is_nflverse_game_id, sync_nfl_identity_spine
 from nfl_betting_bot.modeling import (
     artifact_files_payload,
     load_nfl_feature_mart,
@@ -57,6 +57,12 @@ from nfl_betting_bot.model_card import (
 from nfl_betting_bot.nflverse import (
     download_nflverse_asset,
     list_nflverse_datasets,
+)
+from nfl_betting_bot.nflverse_context import (
+    NFLVERSE_CONTEXT_SOURCE_KEY,
+    NFLverseContextBuild,
+    build_nflverse_depth_chart_context,
+    build_nflverse_injury_context,
 )
 from nfl_betting_bot.opportunity import (
     NFL_OPPORTUNITY_EVIDENCE_KINDS,
@@ -197,6 +203,7 @@ def collect_open_meteo_weather(
         start_at=parsed_start,
         end_at=parsed_end,
     )
+    events = [event for event in events if is_nflverse_game_id(event["provider_event_id"])]
     eligible = []
     missing_venues = []
     for event in events:
@@ -290,6 +297,80 @@ def collect_open_meteo_weather(
                 "acquired": acquired,
                 "missing_venues": missing_venues,
                 "provider_requests_made": provider_requests_made,
+                "paid_credits_used": 0,
+                "stakes_enabled": False,
+                "stake_units": 0,
+            },
+            indent=2,
+            default=str,
+        )
+    )
+
+
+@app.command("collect-nflverse-context")
+def collect_nflverse_context(
+    injuries_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    depth_charts_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    start_at: str = typer.Option(..., help="Timezone-aware event-window start."),
+    end_at: str = typer.Option(..., help="Timezone-aware event-window end."),
+    persist: bool = typer.Option(
+        False,
+        "--persist",
+        help="Append validated context to Postgres. Default is a zero-write plan.",
+    ),
+) -> None:
+    """Normalize local nflverse injury/depth assets into cutoff-safe context."""
+
+    parsed_start = _parse_aware_timestamp(start_at, "--start-at")
+    parsed_end = _parse_aware_timestamp(end_at, "--end-at")
+    if parsed_end <= parsed_start:
+        raise typer.BadParameter("--end-at must follow --start-at")
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    store = PostgresStore(settings.database_url)
+    events = store.fetch_canonical_sports_events(
+        sport_key="nfl",
+        start_at=parsed_start,
+        end_at=parsed_end,
+    )
+    fetched_at = _utc_now()
+    builds = {
+        "injuries": build_nflverse_injury_context(
+            events,
+            injuries_file=injuries_file,
+            fetched_at=fetched_at,
+        ),
+        "depth_charts": build_nflverse_depth_chart_context(
+            events,
+            depth_charts_file=depth_charts_file,
+            fetched_at=fetched_at,
+        ),
+    }
+    ingested: dict[str, dict[str, object]] = {}
+    if persist:
+        for dataset, build in builds.items():
+            if build.payload is None:
+                continue
+            result = ingest_nfl_context_snapshot(
+                NFLContextResponse(payload=build.payload, fetched_at=fetched_at),
+                store=store,
+                source_key=NFLVERSE_CONTEXT_SOURCE_KEY,
+                endpoint=f"/nflverse/releases/{dataset}",
+            )
+            ingested[dataset] = result.__dict__
+    typer.echo(
+        json.dumps(
+            {
+                "mode": "persist" if persist else "dry_run",
+                "fetched_at": fetched_at,
+                "events_seen": len(events),
+                "builds": {
+                    dataset: _nflverse_context_build_summary(build)
+                    for dataset, build in builds.items()
+                },
+                "ingested": ingested,
+                "provider_requests_made": 0,
                 "paid_credits_used": 0,
                 "stakes_enabled": False,
                 "stake_units": 0,
@@ -1373,6 +1454,17 @@ def _load_prospective_capture_plan(
         for event in events
     ]
     return build_nfl_prospective_capture_plan(mapped_events, manifest=manifest)
+
+
+def _nflverse_context_build_summary(build: NFLverseContextBuild) -> dict[str, object]:
+    return {
+        "source_url": build.source_url,
+        "source_rows_seen": build.source_rows_seen,
+        "records_built": build.records_built,
+        "events_covered": build.events_covered,
+        "rows_skipped": build.rows_skipped,
+        "timestamp_semantics": build.timestamp_semantics,
+    }
 
 
 def _parse_aware_timestamp(value: str, option_name: str) -> datetime:

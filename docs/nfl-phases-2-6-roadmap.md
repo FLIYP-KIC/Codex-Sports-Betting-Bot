@@ -589,6 +589,18 @@ touchdowns remain in the touchdown family, while longest reception is unsupporte
 because no matching Phase 5.2 draw exists. See
 [the Phase 5.3 receiving contract](nfl-receiving-props.md).
 
+### Phase 5.3 kicking-family implementation contract
+
+The fourth independently gated prop family prices field goals made, PATs made, and
+total kicking points. Kicking points are derived per simulation draw as exactly
+three times field goals made plus PATs made; inconsistent supplied totals are
+rejected. All three markets retain independent distribution, calibration, tail,
+line-range, sample, and identity gates.
+
+This contract is implementation-complete but real-family qualification remains
+blocked by the same Phase 4/5.2 evidence boundary and the absence of a prospective
+kicking-price cohort. See [the Phase 5.3 kicking contract](nfl-kicking-props.md).
+
 ## Phase 6 — prospective 2026 paper tracking
 
 ### Goal
@@ -680,9 +692,9 @@ cannot promote, price a prop, or hide the missing Phase 4 dependency. Running a 
 family evaluation still requires a regenerated Phase 4.2 model card backed by
 qualifying timestamp-matched game evidence and matching immutable score draws.
 
-Passing, rushing, and receiving pricing contracts are now implemented independently.
-The next family branch is `codex/nfl-phase5-props-kicking`, limited to
-simulation-supported kicking markets. It must independently review calibration, CRPS/pinball loss,
+Passing, rushing, receiving, and kicking pricing contracts are now implemented
+independently. The next family branch is `codex/nfl-phase5-props-touchdown`, limited
+to simulation-supported touchdown markets. It must independently review calibration, CRPS/pinball loss,
 interval coverage, tails, identity/availability, and line-range behavior. No family
 may acquire prices without an approved provider budget, infer a missing price from
 nflverse, generalize another family's result, select a real wager, or add wager

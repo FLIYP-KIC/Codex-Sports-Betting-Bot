@@ -18,8 +18,8 @@ The source and time rules are fixed:
   input must carry the time at which it was knowable;
 - tests, CI, audits, builds, and health checks use injected fixtures and never call
   a sports provider;
-- no live The Odds API request is authorized until credits are confirmed restored
-  and a hard credit budget is explicitly approved.
+- every live The Odds API cohort requires an exact market/event/role scope, an
+  expiring hard credit cap, and enough shared quota beyond the protected reserve.
 
 ## Delivery sequence
 
@@ -57,6 +57,19 @@ database migrations are rolled back operationally by disabling their writer and
 reverting application code; immutable audit rows are retained rather than deleted.
 Any paid context source in Phase 3 or provider spend in Phase 6 is a deliberate
 pause point for credentials, terms, and a hard budget.
+
+### Current Week 1 status — September 11, 2026
+
+| Phase | Implementation | Real evidence / operating status |
+| --- | --- | --- |
+| 2 | Complete | Immutable featured and prop capture proved live; broader recurring capture still requires a new exact cap. |
+| 3 | Complete for registered sources | Full 2026 venue registry is active; nflverse injury/depth and Open-Meteo weather are collecting prospectively. Official game-day inactives remain missing. |
+| 4 | Evaluation stack complete; qualifying v0.2 model incomplete | The 2016–2025 public baseline audit is reproducible, but the 2025 holdout misses the ECE gate and historical point-in-time prices/context do not exist. |
+| 5.1 | Historical opportunity baseline accepted | Real 2022–2024 offensive opportunity research passes its implementation gates; current weekly player-stat releases are unavailable after 2024. |
+| 5.2 | Coupled simulator implementation complete | Real qualification remains blocked by the Phase 4 game-environment card. |
+| 5.3 | Passing, rushing, receiving, kicking, and touchdown pricing contracts complete; defensive labels accepted | Every family remains zero-stake and statistically unqualified on real timestamp-matched draws. Defensive opportunity, coupled draws, and pricing are next. |
+| 6.1 | Complete and activated for bounded micro-cohorts | The Week 1 SF–LA featured and passing cohorts completed 3 requests for 11 credits. The full-season cohort remains unauthorized. |
+| 6.2 | In progress through the season | Calibration, CLV, availability, drawdown, and outcome gates need prospective samples across weeks; they cannot be completed before the cohort matures. |
 
 ## Phase 2 — timestamped NFL market snapshots
 
@@ -690,10 +703,11 @@ provider activation for a separately budgeted PR:
 
 The active registered local 2026 regular-season cohort is observation-only. Its dry
 run plans 816 coalesced featured-market requests with a 2,448-credit ceiling. It has
-no credit authorization, made zero provider requests, and spent zero credits. Phase
-6.1 implementation may merge in that fail-closed state; an exact numeric budget,
-market scope, and expiry are mandatory before the separate capture-activation PR.
-See [the prospective protocol](nfl-prospective-protocol.md).
+no credit authorization, made zero provider requests, and spent zero credits. The
+separate Week 1 SF–LA micro-cohorts later proved activation with two featured
+requests (6 credits) and one passing-prop request (5 credits). Those expired caps do
+not authorize another game or the full-season plan. See
+[the prospective protocol](nfl-prospective-protocol.md).
 
 ### Capture-activation implementation contract
 
@@ -720,10 +734,12 @@ cannot promote, price a prop, or hide the missing Phase 4 dependency. Running a 
 family evaluation still requires a regenerated Phase 4.2 model card backed by
 qualifying timestamp-matched game evidence and matching immutable score draws.
 
-Passing, rushing, receiving, and kicking pricing contracts are now implemented
-independently. The next family branch is `codex/nfl-phase5-props-touchdown`, limited
-to simulation-supported touchdown markets. It must independently review calibration, CRPS/pinball loss,
-interval coverage, tails, identity/availability, and line-range behavior. No family
-may acquire prices without an approved provider budget, infer a missing price from
-nflverse, generalize another family's result, select a real wager, or add wager
-placement.
+Passing, rushing, receiving, kicking, and touchdown pricing contracts are now
+implemented independently. The defensive source audit also accepts PBP-derived
+outcome labels for all four base provider markets. The next dependency is a
+chronological defensive opportunity model, followed by coupled defensive player
+draws and only then the defensive pricing contract. Every family must independently
+review calibration, CRPS/pinball loss, interval coverage, tails,
+identity/availability, and line-range behavior. No family may acquire prices without
+an approved provider budget, infer a missing price from nflverse, generalize another
+family's result, select a real wager, or add wager placement.

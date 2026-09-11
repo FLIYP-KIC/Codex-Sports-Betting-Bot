@@ -270,6 +270,13 @@ were the price observed at the decision cutoff would be an invalid backtest.
 The sanitized artifact manifest is stored at
 [`docs/model-artifacts/nfl-game-distribution-v0.1.0.json`](model-artifacts/nfl-game-distribution-v0.1.0.json).
 
+A September 11 rerun expanded the local nflverse play-by-play inventory to
+2016–2026 and independently repeated 2024 and 2025 as chronological holdouts. The
+2025 fold's moneyline home ECE was `0.094`, above the `0.08` research ceiling, so
+the additional seasons strengthen the baseline audit but do not qualify Phase 4.
+Exact input/output hashes and both fold metrics are recorded in the
+[multi-season baseline audit](model-cards/nfl-v0.1-multiseason-baseline-audit.json).
+
 ## Reproduction
 
 Run the commands in the README's NFL section. The final training command writes:

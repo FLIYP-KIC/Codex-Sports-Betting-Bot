@@ -616,6 +616,19 @@ The implementation remains blocked from real-family qualification by the Phase
 4/5.2 dependency and the absence of a completed timestamp-matched touchdown-price
 cohort. See [the Phase 5.3 touchdown contract](nfl-touchdown-props.md).
 
+### Phase 5.3 defensive-family source boundary
+
+All four base defensive provider markets now have an audited postgame label
+contract. nflverse 2024 play-by-play reproduces published defender sacks and
+interceptions exactly and clears predeclared agreement/error gates for solo tackles
+and tackles plus assists once special-teams tackles are excluded.
+
+This closes the source-quality review only. Phase 5.1 still lacks defensive
+opportunity predictions, Phase 5.2 still lacks coupled defensive player draws, and
+there is no defensive pricing contract or prospective quote cohort. The next stack
+must build and validate those dependencies in that order. See
+[the defensive label source audit](nfl-defensive-labels.md).
+
 ## Phase 6 — prospective 2026 paper tracking
 
 ### Goal

@@ -101,6 +101,11 @@ from nfl_betting_bot.touchdown_props import (
     run_nfl_touchdown_prop_evaluation,
     save_nfl_touchdown_prop_artifacts,
 )
+from nfl_betting_bot.defensive_labels import (
+    NFLDefensiveSourceAuditConfig,
+    run_nfl_defensive_source_audit,
+    save_nfl_defensive_source_audit,
+)
 from nfl_betting_bot.odds_snapshots import (
     NFL_FEATURED_MARKETS,
     NFL_PLAYER_PROP_MARKETS,
@@ -1696,6 +1701,47 @@ def touchdown_prop_evaluation(
                 "family_readiness": evaluation.metrics["family_readiness"],
                 "promotion": evaluation.metrics["promotion"],
                 "artifacts": artifacts.__dict__,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+        )
+    )
+
+
+@app.command("defensive-source-audit")
+def defensive_source_audit(
+    pbp_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    published_defensive_stats_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    output_dir: Path = typer.Option(..., file_okay=False),
+    minimum_comparable_nonzero_rows: int = typer.Option(250, min=1),
+    minimum_exact_match_rate: float = typer.Option(0.995, min=0.0, max=1.0),
+    maximum_mean_absolute_error: float = typer.Option(0.005, min=0.0, max=1.0),
+    maximum_aggregate_relative_error: float = typer.Option(0.001, min=0.0, max=1.0),
+) -> None:
+    """Audit nflverse PBP defensive labels against its published weekly table."""
+
+    result = run_nfl_defensive_source_audit(
+        _load_local_frame(pbp_file),
+        _load_local_frame(published_defensive_stats_file),
+        config=NFLDefensiveSourceAuditConfig(
+            minimum_comparable_nonzero_rows=minimum_comparable_nonzero_rows,
+            minimum_exact_match_rate=minimum_exact_match_rate,
+            maximum_mean_absolute_error=maximum_mean_absolute_error,
+            maximum_aggregate_relative_error=maximum_aggregate_relative_error,
+        ),
+    )
+    hashes = save_nfl_defensive_source_audit(result, output_dir)
+    typer.echo(
+        json.dumps(
+            {
+                "audit_version": result.metrics["audit_version"],
+                "operating_mode": result.metrics["operating_mode"],
+                "stake_units": 0,
+                "source_gate_decision": result.metrics["source_gate_decision"],
+                "market_metrics": result.metrics["market_metrics"],
+                "phase5_dependencies": result.metrics["phase5_dependencies"],
+                "artifact_hashes": hashes,
                 "provider_requests_made": 0,
                 "paid_credits_used": 0,
             },

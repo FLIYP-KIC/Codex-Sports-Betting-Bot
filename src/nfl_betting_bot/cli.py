@@ -77,6 +77,12 @@ from nfl_betting_bot.passing_props import (
     run_nfl_passing_prop_evaluation,
     save_nfl_passing_prop_artifacts,
 )
+from nfl_betting_bot.rushing_props import (
+    NFL_RUSHING_PROP_EVIDENCE_KINDS,
+    NFLRushingPropConfig,
+    run_nfl_rushing_prop_evaluation,
+    save_nfl_rushing_prop_artifacts,
+)
 from nfl_betting_bot.odds_snapshots import (
     NFL_FEATURED_MARKETS,
     NFL_PLAYER_PROP_MARKETS,
@@ -1356,6 +1362,83 @@ def passing_prop_evaluation(
         json.dumps(
             {
                 "passing_prop_version": evaluation.metrics["passing_prop_version"],
+                "evidence_kind": evidence_kind,
+                "operating_mode": evaluation.metrics["operating_mode"],
+                "stake_units": 0,
+                "coverage": evaluation.metrics["coverage"],
+                "phase5_2_dependency": evaluation.metrics["phase5_2_dependency"],
+                "family_readiness": evaluation.metrics["family_readiness"],
+                "promotion": evaluation.metrics["promotion"],
+                "artifacts": artifacts.__dict__,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+        )
+    )
+
+
+@app.command("rushing-prop-evaluation")
+def rushing_prop_evaluation(
+    player_draws_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    market_quotes_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    phase5_2_readiness_card_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    output_dir: Path = typer.Option(..., file_okay=False),
+    outcomes_file: Path | None = typer.Option(None, exists=True, dir_okay=False),
+    evidence_kind: str = typer.Option(
+        ...,
+        help=(
+            "synthetic_fixture, real_nflverse_unqualified, or real_timestamp_matched; "
+            "never inferred automatically."
+        ),
+    ),
+    minimum_outcome_rows_per_market: int = typer.Option(200, min=1),
+    minimum_players_per_market: int = typer.Option(20, min=1),
+    minimum_priced_quotes_per_market: int = typer.Option(200, min=1),
+    minimum_identity_coverage: float = typer.Option(0.98, min=0.0, max=1.0),
+    maximum_calibration_error: float = typer.Option(0.08, min=0.0, max=1.0),
+    minimum_interval_80_coverage: float = typer.Option(0.72, min=0.0, max=1.0),
+    maximum_interval_80_coverage: float = typer.Option(0.88, min=0.0, max=1.0),
+    maximum_tail_calibration_error: float = typer.Option(0.08, min=0.0, max=1.0),
+    minimum_calibration_bin_rows: int = typer.Option(20, min=1),
+) -> None:
+    """Run the offline, zero-stake Phase 5.3 rushing-family evaluation."""
+
+    if evidence_kind not in NFL_RUSHING_PROP_EVIDENCE_KINDS:
+        raise typer.BadParameter(
+            "--evidence-kind must be one of: "
+            + ", ".join(NFL_RUSHING_PROP_EVIDENCE_KINDS)
+        )
+    source_commit = _git_commit()
+    if source_commit is None:
+        raise typer.BadParameter("an exact Git source commit is required")
+    phase5_2_readiness_card = json.loads(phase5_2_readiness_card_file.read_text())
+    if not isinstance(phase5_2_readiness_card, dict):
+        raise typer.BadParameter("Phase 5.2 readiness card must contain a JSON object")
+    evaluation = run_nfl_rushing_prop_evaluation(
+        _load_local_frame(player_draws_file),
+        _load_local_frame(market_quotes_file),
+        _load_local_frame(outcomes_file) if outcomes_file is not None else None,
+        phase5_2_readiness_card=phase5_2_readiness_card,
+        config=NFLRushingPropConfig(
+            minimum_outcome_rows_per_market=minimum_outcome_rows_per_market,
+            minimum_players_per_market=minimum_players_per_market,
+            minimum_priced_quotes_per_market=minimum_priced_quotes_per_market,
+            minimum_identity_coverage=minimum_identity_coverage,
+            maximum_calibration_error=maximum_calibration_error,
+            minimum_interval_80_coverage=minimum_interval_80_coverage,
+            maximum_interval_80_coverage=maximum_interval_80_coverage,
+            maximum_tail_calibration_error=maximum_tail_calibration_error,
+            minimum_calibration_bin_rows=minimum_calibration_bin_rows,
+        ),
+        evidence_kind=evidence_kind,
+        source_commit=source_commit,
+    )
+    artifacts = save_nfl_rushing_prop_artifacts(evaluation, output_dir)
+    typer.echo(
+        json.dumps(
+            {
+                "rushing_prop_version": evaluation.metrics["rushing_prop_version"],
                 "evidence_kind": evidence_kind,
                 "operating_mode": evaluation.metrics["operating_mode"],
                 "stake_units": 0,

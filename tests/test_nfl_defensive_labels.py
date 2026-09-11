@@ -131,6 +131,30 @@ def test_defensive_source_audit_cli_reads_local_files_only(tmp_path: Path) -> No
     assert (output / "defensive_labels.csv").exists()
 
 
+def test_committed_defensive_source_card_separates_labels_from_model_readiness() -> None:
+    root = Path(__file__).resolve().parents[1]
+    card = json.loads(
+        (
+            root
+            / "docs/model-cards/nfl-defensive-source-v0.1.0-readiness.json"
+        ).read_text()
+    )
+
+    assert card["source_gate_decision"]["passes_all"] is True
+    assert set(card["defensive_markets"]) == set(NFL_DEFENSIVE_MARKETS)
+    assert card["phase5_dependencies"]["historical_label_source_accepted"] is True
+    assert (
+        card["phase5_dependencies"]["pregame_defensive_opportunity_model_available"]
+        is False
+    )
+    assert card["family_readiness"]["defensive"] is False
+    assert card["promotion"]["eligible"] is False
+    assert card["provider_usage"]["paid_credits_used"] == 0
+    assert card["source_provenance"]["implementation_commit"] == (
+        "60b35a7beda239ba96ee294f5af406d4f7b7557e"
+    )
+
+
 def _audit(*, published: pd.DataFrame | None = None):
     return run_nfl_defensive_source_audit(
         _pbp(),

@@ -601,6 +601,21 @@ This contract is implementation-complete but real-family qualification remains
 blocked by the same Phase 4/5.2 evidence boundary and the absence of a prospective
 kicking-price cohort. See [the Phase 5.3 kicking contract](nfl-kicking-props.md).
 
+### Phase 5.3 touchdown-family implementation contract
+
+The fifth independently gated prop family prices six simulation-supported
+touchdown markets: receiving, rushing, rushing-plus-receiving, and
+passing-plus-rushing-plus-receiving counts, plus the provider's over-only and
+anytime touchdown shapes. Combined counts are derived exactly from the three
+Phase 5.2 components. One-sided offers retain fair-price and quoted-side expected
+value outputs without fabricating a no-vig comparison.
+
+First and last scorer markets remain unsupported because the coupled simulator
+does not emit scoring order. Return and defensive touchdowns are also not inferred.
+The implementation remains blocked from real-family qualification by the Phase
+4/5.2 dependency and the absence of a completed timestamp-matched touchdown-price
+cohort. See [the Phase 5.3 touchdown contract](nfl-touchdown-props.md).
+
 ## Phase 6 — prospective 2026 paper tracking
 
 ### Goal

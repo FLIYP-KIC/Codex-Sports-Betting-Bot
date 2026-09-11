@@ -180,6 +180,7 @@ nfl-bot passing-prop-evaluation --help
 nfl-bot rushing-prop-evaluation --help
 nfl-bot receiving-prop-evaluation --help
 nfl-bot kicking-prop-evaluation --help
+nfl-bot touchdown-prop-evaluation --help
 
 # Optional local fixture/manual import after migrations; never contacts the source.
 nfl-bot ingest-context-fixture \

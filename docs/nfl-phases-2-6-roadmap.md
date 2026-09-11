@@ -426,6 +426,25 @@ reported 491-credit balance. Phase 4 remains blocked; no gate or evidence
 classification is relaxed. See
 [the Phase 4 real-evidence document](nfl-phase4-real-evidence.md).
 
+### Phase 4 nflverse multi-season baseline audit
+
+The public nflverse baseline has now been expanded and materialized locally across
+2016–2026 play-by-play. The completed regular-season v0.1 feature mart contains
+2,639 games from 2016–2025. Two independent expanding folds were run:
+
+| Holdout | Train through | Calibration | Games | Margin MAE | Total MAE | ML Brier | ML ECE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2024 | 2022 | 2023 | 272 | 9.929 | 9.947 | 0.419 | 0.071 |
+| 2025 | 2023 | 2024 | 272 | 9.882 | 10.677 | 0.431 | 0.094 |
+
+This answers the season-coverage question but does not complete Phase 4. The 2025
+moneyline ECE exceeds the predeclared 0.08 ceiling, and nflverse schedule prices are
+closing diagnostic labels rather than decision-time sportsbook observations.
+Likewise, injury/depth records first fetched in 2026 cannot be backdated. The
+hash-bound [multi-season audit](model-cards/nfl-v0.1-multiseason-baseline-audit.json)
+therefore classifies both folds as baseline diagnostics only and keeps Phase 4
+ineligible.
+
 ## Phase 5 — opportunity-first player distributions
 
 ### Goal

@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "audit_id": "nfl-v0.1-multiseason-baseline-20260911",
+  "audit_at": "2026-09-11T04:20:00Z",
+  "source_commit": "d62733c2438006f1a07069e2d20bfb6324149831",
+  "model_name": "nfl-game-distribution-ensemble",
+  "model_version": "0.1.0",
+  "feature_version": "nfl-game-pregame-v0.1.0",
+  "operating_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "source_inventory": {
+    "provider": "nflverse",
+    "schedule_sha256": "5167e110a36cc7dce911315f29963072f17f470f8fbaa08cd5060aea8718a28d",
+    "play_by_play_sha256_by_season": {
+      "2016": "95eba04e2145e3c1c8ca502f2a3a76cfb0a5990680c3fb480f02a74a45f54a3b",
+      "2017": "84eacd963c1fdd45965f6222c62e9329a7f3412f029d92c1ac5e34a1bb4d3710",
+      "2018": "2e6f2dce7c7ebd46e985cabe0c17eb72b39a77f98cb4478409294f50b5820150",
+      "2019": "60c3067017db2d28a78f66a79b657268be8578d9a5288e6a827efdcd7fe42540",
+      "2020": "8889f5d8782b5c5dce3c3644acdc0322b228a7e9cb13fa36cbac250e260e9f60",
+      "2021": "333ad34378e5339d5172717cc83378e908daf02c8699416ab3e17c2ec10f78d8",
+      "2022": "931121d8897779d7944e2a293e92ed8799c8e5cceef84096ac42339003fedc09",
+      "2023": "bd3484731408def6b0ec93225bba2bd7b2c65769ca707a2b9444d891abdc6776",
+      "2024": "3fd2896bc0b911b615142d2f1fabae54a4bbba5ab7b73b28187b118ef8af6a3b",
+      "2025": "c6ecedd6d678cc37ed316b23ef84ee1ec6abb69c514bb11868a7ebd5a367df29",
+      "2026": "149b3a9077cb7891b3a4fcd2c9b926a495e72f66ca2b77dc4418f3f530f0fe50"
+    },
+    "seasons_downloaded_for_this_expansion": [
+      2016,
+      2017,
+      2018,
+      2019,
+      2020,
+      2021,
+      2022,
+      2023,
+      2024
+    ],
+    "public_download_requests": 9,
+    "sportsbook_provider_requests": 0,
+    "paid_credits_used": 0
+  },
+  "materialization": {
+    "schedule_rows": 7548,
+    "schedule_seasons": [1999, 2026],
+    "play_rows": 484420,
+    "play_seasons": [2016, 2026],
+    "feature_mart_rows": 2639,
+    "feature_mart_seasons": [2016, 2025],
+    "feature_mart_date_min": "2016-09-08",
+    "feature_mart_date_max": "2026-01-04",
+    "canonical_training_frame_sha256": "17efe126fb5d579abf4ae223108a08ad9876e6a09cd34633e400b09dd557b5f7"
+  },
+  "chronological_folds": [
+    {
+      "holdout_season": 2024,
+      "train_end_season": 2022,
+      "train_games": 1823,
+      "calibration_season": 2023,
+      "calibration_games": 272,
+      "holdout_games": 272,
+      "margin_mae": 9.929272058823528,
+      "margin_rmse": 13.011274519278006,
+      "total_mae": 9.947049019607842,
+      "total_rmse": 12.813956475291057,
+      "moneyline_multiclass_brier": 0.4194218382352941,
+      "moneyline_log_loss": 0.6367501556276018,
+      "moneyline_home_ece": 0.07096813725490199,
+      "spread_multiclass_brier": 0.532102204248366,
+      "total_line_multiclass_brier": 0.5360896053921569,
+      "model_sha256": "c5867a688ca1791d7fc5efd6dbb29a1a97d850146c97b8dcfbc4448601542411",
+      "metrics_sha256": "8eeabd05b73fae0a11acd758efccc12cdc3a56360136062a09237a5b6bb281d5",
+      "predictions_sha256": "dcc63a882ff28a0d156203676891608bfaa128d23dd89ca04f0ecd8a7eb02c6f"
+    },
+    {
+      "holdout_season": 2025,
+      "train_end_season": 2023,
+      "train_games": 2095,
+      "calibration_season": 2024,
+      "calibration_games": 272,
+      "holdout_games": 272,
+      "margin_mae": 9.881577205882351,
+      "margin_rmse": 12.582199207769811,
+      "total_mae": 10.677327205882353,
+      "total_rmse": 13.40566382102858,
+      "moneyline_multiclass_brier": 0.43149812254901965,
+      "moneyline_log_loss": 0.656908881285628,
+      "moneyline_home_ece": 0.09416176470588238,
+      "spread_multiclass_brier": 0.5141357565359477,
+      "total_line_multiclass_brier": 0.5316924648692811,
+      "model_sha256": "33009a91f7087411f32c65010340e853ec9e7257ea594bdbe58ccae53ff80cf2",
+      "metrics_sha256": "c164667ef0e3ba2e483c614931f9a031e3ca2c568e4fc8d1b25ca93b0df151bb",
+      "predictions_sha256": "64ca8200964b1c607fb269f01ba85e1e3548a4e84972f3143f364371f323b44c"
+    }
+  ],
+  "gate_review": {
+    "maximum_moneyline_home_ece": 0.08,
+    "holdout_2024_calibration_gate_pass": true,
+    "holdout_2025_calibration_gate_pass": false,
+    "all_folds_pass": false
+  },
+  "evidence_classification": {
+    "status": "baseline_diagnostics_only",
+    "valid_uses": [
+      "historical outcome and feature materialization",
+      "expanding chronological split stress tests",
+      "v0.1 predictive baseline comparison"
+    ],
+    "invalid_uses": [
+      "timestamp-matched historical sportsbook pricing",
+      "historically backdated injury or depth-chart knowledge",
+      "Phase 4 v0.2 qualification",
+      "model promotion or wagering"
+    ]
+  },
+  "phase4_readiness": {
+    "eligible": false,
+    "decision": "do_not_promote",
+    "blockers": [
+      "The 2025 moneyline home ECE exceeds the predeclared 0.08 ceiling.",
+      "nflverse schedule lines are closing diagnostic labels, not timestamp-matched decision prices.",
+      "Historical point-in-time context cannot be manufactured from records first fetched in 2026.",
+      "Prospective calibration, availability, CLV, subgroup, and drawdown evidence remains incomplete."
+    ]
+  }
+}

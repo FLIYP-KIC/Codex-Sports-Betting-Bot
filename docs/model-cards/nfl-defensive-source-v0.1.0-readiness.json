@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "model_card_version": "nfl-defensive-source-readiness-v0.1.0",
+  "artifact_id": "nfl-defensive-source-audit-v0.1.0/real-2024",
+  "audit_at": "2026-09-11T18:28:07Z",
+  "audit_version": "nfl-defensive-source-audit-v0.1.0",
+  "label_version": "nfl-defensive-pbp-label-v0.1.0",
+  "operating_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "source_provenance": {
+    "implementation_commit": "60b35a7beda239ba96ee294f5af406d4f7b7557e",
+    "branch": "codex/nfl-phase5-props-defensive-readiness",
+    "play_by_play_asset": {
+      "season": 2024,
+      "file_sha256": "3fd2896bc0b911b615142d2f1fabae54a4bbba5ab7b73b28187b118ef8af6a3b",
+      "canonical_frame_sha256": "b3a869e4f4dbd2ee809222854b62abeb77eb61f3aeb52b629c14aefdb6fea714"
+    },
+    "published_defensive_asset": {
+      "season": 2024,
+      "file_sha256": "8d4c00983e0c0c8acab2cb087c4518cc2f96b1e057154f0cde4a0ef38b470c12",
+      "canonical_frame_sha256": "2092eca047f4dcb1efa9ae4c55d90670aab6875564b4df21f34f59de1fc169d9"
+    },
+    "derived_labels_sha256": "898f49c2e17c21f83c22ea7190cce4ab8f9d9525c55b7470d4eb5d29139522bd",
+    "input_manifest_sha256": "a56a59fbc34177c686a1e69728154bbb4edf2421b6ef19d36cd9d8ec056ce72f"
+  },
+  "defensive_markets": [
+    "player_defensive_interceptions",
+    "player_sacks",
+    "player_solo_tackles",
+    "player_tackles_assists"
+  ],
+  "predeclared_source_gates": {
+    "minimum_comparable_nonzero_rows": 250,
+    "minimum_exact_match_rate": 0.995,
+    "maximum_mean_absolute_error": 0.005,
+    "maximum_aggregate_relative_error": 0.001
+  },
+  "real_source_evidence": {
+    "season": 2024,
+    "published_defender_rows": 9530,
+    "derived_positive_rows": 9537,
+    "derived_rows_outside_published_defender_candidates": 415,
+    "special_teams_tackles_excluded": true,
+    "defender_position_groups": [
+      "DB",
+      "DL",
+      "LB"
+    ],
+    "market_metrics": {
+      "player_defensive_interceptions": {
+        "comparable_nonzero_rows": 386,
+        "exact_match_rate": 1.0,
+        "mean_absolute_error": 0.0,
+        "published_total": 405.0,
+        "pbp_derived_total": 405.0,
+        "aggregate_relative_error": 0.0,
+        "passes_all": true
+      },
+      "player_sacks": {
+        "comparable_nonzero_rows": 1282,
+        "exact_match_rate": 1.0,
+        "mean_absolute_error": 0.0,
+        "published_total": 1381.0,
+        "pbp_derived_total": 1381.0,
+        "aggregate_relative_error": 0.0,
+        "passes_all": true
+      },
+      "player_solo_tackles": {
+        "comparable_nonzero_rows": 7444,
+        "exact_match_rate": 0.9975819451907576,
+        "mean_absolute_error": 0.0024180548092423426,
+        "published_total": 18554.0,
+        "pbp_derived_total": 18550.0,
+        "aggregate_relative_error": 0.00021558693543171284,
+        "passes_all": true
+      },
+      "player_tackles_assists": {
+        "comparable_nonzero_rows": 9109,
+        "exact_match_rate": 0.9969261170271161,
+        "mean_absolute_error": 0.003073882972883961,
+        "published_total": 34853.0,
+        "pbp_derived_total": 34859.0,
+        "aggregate_relative_error": 0.00017215160818293977,
+        "passes_all": true
+      }
+    }
+  },
+  "source_gate_decision": {
+    "passes_all": true,
+    "decision": "pbp_defensive_labels_accepted",
+    "scope": "postgame_market_outcomes_only"
+  },
+  "phase5_dependencies": {
+    "historical_label_source_accepted": true,
+    "current_postgame_pbp_source_available": true,
+    "pregame_defensive_opportunity_model_available": false,
+    "coupled_defensive_player_draws_available": false,
+    "defensive_pricing_contract_available": false,
+    "timestamp_matched_defensive_quote_cohort_available": false
+  },
+  "family_readiness": {
+    "passing": false,
+    "rushing": false,
+    "receiving": false,
+    "kicking": false,
+    "touchdown": false,
+    "defensive": false
+  },
+  "provider_usage": {
+    "audit_provider_requests": 0,
+    "public_nflverse_downloads": 1,
+    "sportsbook_requests": 0,
+    "paid_credits_used": 0
+  },
+  "promotion": {
+    "eligible": false,
+    "decision": "do_not_promote",
+    "stake_units": 0,
+    "blockers": [
+      "The accepted artifact validates outcomes, not pregame defensive opportunity.",
+      "Phase 5.1 does not predict defensive participation or opportunities.",
+      "Phase 5.2 does not emit coupled defensive player draws.",
+      "No defensive pricing/calibration contract or prospective quote cohort exists.",
+      "Phase 5.3 cannot authorize staking or wagering."
+    ]
+  },
+  "reproduction": {
+    "contract_tests": "uv run pytest -q tests/test_nfl_defensive_labels.py tests/test_nflverse.py",
+    "offline_cli": "uv run nfl-bot defensive-source-audit --help",
+    "raw_artifact_location": "data/artifacts/nfl-defensive-source-audit-v0.1.0/real-2024 (local, not committed)",
+    "serialized_model_written": false
+  },
+  "next_pr": "codex/nfl-phase5-defensive-opportunity",
+  "next_pr_boundary": "Build chronological defensive participation and opportunity predictions from roster, depth, snap, and accepted PBP labels before expanding Phase 5.2 or pricing any defensive market."
+}

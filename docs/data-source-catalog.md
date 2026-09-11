@@ -8,7 +8,7 @@ data.
 
 | Source | Auth | Primary Use | Notes |
 | --- | --- | --- | --- |
-| [nflverse-data](https://github.com/nflverse/nflverse-data/releases) | None | Historical schedules, results, lines, play-by-play, weekly player/kicking stats, weekly rosters, snap counts, player IDs | Primary NFL research source. Release asset URLs, download manifests, schema validation, and 2016-2025 game materialization are implemented. |
+| [nflverse-data](https://github.com/nflverse/nflverse-data/releases) | None | Historical schedules, results, lines, play-by-play, weekly player/kicking/defensive stats, weekly rosters, snap counts, player IDs | Primary NFL research source. Release asset URLs, download manifests, schema validation, and 2016-2025 game materialization are implemented. Weekly player-stat releases currently end at 2024; play-by-play remains the current postgame source. |
 
 The current NFL model uses schedules and play-by-play. Historical lines in the
 schedule release are diagnostic labels, not timestamp-matched decision prices.
@@ -87,6 +87,16 @@ It adds no live source or transport. Game-environment inputs must be explicit Ph
 realized nflverse scores and schedule lines are rejected as inputs. The currently
 committed Phase 4 card is unqualified, so only injected/synthetic implementation
 evidence is available and every prop family remains blocked.
+
+The Phase 5.3 defensive-source audit registers the separate nflverse
+`player_stats_def` release and validates all four provider defensive outcomes
+against 2024 play-by-play. Sacks and defensive interceptions match exactly;
+non-special-teams solo tackles and tackles-plus-assists exceed 99.6% nonzero-row
+agreement and pass predeclared aggregate-error gates. Because the published weekly
+defensive release ends at 2024, it is retained as a historical cross-check while
+the existing current play-by-play refresh makes the ongoing postgame source
+available. This does not supply pregame defensive opportunity predictions or
+coupled draws.
 
 Phase 6.1 adds no new source. Its prospective planner reads canonical nflverse
 schedule identities and existing The Odds API event mappings, then dry-runs all

@@ -59,7 +59,13 @@ def list_nflverse_datasets() -> list[dict[str, object]]:
         {
             "dataset": "player_stats",
             "season_required": True,
-            "coverage": "weekly player outcomes for prop research",
+            "coverage": "weekly offensive player outcomes through the 2024 release",
+            "format": "parquet",
+        },
+        {
+            "dataset": "player_stats_def",
+            "season_required": True,
+            "coverage": "weekly defensive player outcomes through the 2024 release",
             "format": "parquet",
         },
         {
@@ -149,6 +155,14 @@ def nflverse_asset(dataset: str, *, season: int | None = None) -> NFLverseAsset:
             release_tag="player_stats",
             season=season,
             description="NFL weekly player statistics",
+        )
+    if normalized == "player_stats_def":
+        return NFLverseAsset(
+            dataset=normalized,
+            filename=f"player_stats_def_{season}.parquet",
+            release_tag="player_stats",
+            season=season,
+            description="NFL weekly defensive player statistics",
         )
     if normalized == "rosters":
         return NFLverseAsset(

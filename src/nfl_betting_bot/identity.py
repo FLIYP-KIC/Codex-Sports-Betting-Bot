@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any, Iterable, Protocol
 from zoneinfo import ZoneInfo
 
+from nfl_betting_bot.venues import resolve_nflverse_venue_key
+
 
 NFLVERSE_PROVIDER = "nflverse"
 NFLVERSE_NAME_PROVIDER = "nflverse_name"
@@ -85,6 +87,12 @@ def normalize_identity(value: object) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(value or "").strip().lower())
 
 
+def is_nflverse_game_id(value: object) -> bool:
+    """Return whether a provider ID follows the canonical nflverse game shape."""
+
+    return re.fullmatch(r"\d{4}_\d{2}_[A-Z]{2,3}_[A-Z]{2,3}", str(value or "")) is not None
+
+
 _TEAM_ALIASES = {
     normalize_identity(alias): abbreviation
     for abbreviation, aliases in _TEAM_NAMES.items()
@@ -148,6 +156,7 @@ def load_nflverse_event_identity_batch(duckdb_path: Path) -> NFLverseEventIdenti
             "away_score",
             "neutral_site",
             "stadium_id",
+            "stadium",
             "source_file",
         }
         missing = sorted(required - columns)
@@ -159,7 +168,7 @@ def load_nflverse_event_identity_batch(duckdb_path: Path) -> NFLverseEventIdenti
             """
             SELECT nflverse_game_id, season, season_phase, week, game_date,
                    kickoff_time_eastern, home_team, away_team, home_score,
-                   away_score, neutral_site, stadium_id, source_file
+                   away_score, neutral_site, stadium_id, stadium, source_file
             FROM stg_nfl_games
             ORDER BY game_date, nflverse_game_id
             """
@@ -190,11 +199,17 @@ def load_nflverse_event_identity_batch(duckdb_path: Path) -> NFLverseEventIdenti
                 "scheduled_start": scheduled_start,
                 "home_participant_key": home_key,
                 "away_participant_key": away_key,
-                "venue_key": str(row[11]) if row[11] not in (None, "") else None,
+                "venue_key": resolve_nflverse_venue_key(row[11], row[12]),
                 "neutral_site": bool(row[10]),
                 "status": "final" if row[8] is not None and row[9] is not None else "scheduled",
                 "metadata": {
-                    "source_file": str(row[12]),
+                    "source_file": str(row[13]),
+                    "nflverse_stadium_id": (
+                        str(row[11]) if row[11] not in (None, "") else None
+                    ),
+                    "nflverse_stadium_name": (
+                        str(row[12]) if row[12] not in (None, "") else None
+                    ),
                     "source_role": "historical_and_schedule_identity",
                     "schedule_lines_are_diagnostic_only": True,
                 },

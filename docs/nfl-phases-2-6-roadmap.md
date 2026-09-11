@@ -298,6 +298,21 @@ This delivers live venue/weather collection for reviewed stadiums. Practice,
 injury, inactive, and depth-chart acquisition remain manual pending a permitted
 official or licensed transport; they are not currently automated.
 
+### Phase 3.4 nflverse context and full venue coverage
+
+The current prospective context slice adds all 38 unique 2026 regular-season venue
+IDs plus structured nflverse acquisition for practice/injury and dated depth-chart
+records. Injury releases do not expose publication time, so local capture is the
+conservative first-known time and historical rows downloaded later are not
+backdated. Depth charts preserve both upstream `dt` and local capture time. GSIS
+IDs resolve directly through the canonical nflverse player namespace; ambiguous
+name-only rows still quarantine.
+
+Firecrawl is not required for these structured feeds. It may be considered only
+for a specific official publication after terms, timestamp, parser, and fixture
+review. Official game-day inactives remain an explicit missing family until that
+separate source contract is approved.
+
 ## Phase 4 — walk-forward evaluation and market benchmarks
 
 ### Goal

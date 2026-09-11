@@ -19,7 +19,7 @@ and nflverse GSIS IDs seed the canonical player mapping used by context records.
 
 | Source | Access | Approved Use | Phase 3 controls |
 | --- | --- | --- | --- |
-| [nflverse-data](https://github.com/nflverse/nflverse-data) | Public release assets | Roster windows and canonical GSIS identity | CC-BY-4.0 attribution for the repository; retain asset hashes and review upstream NFL-data terms. Not a live inactive source. |
+| [nflverse-data](https://github.com/nflverse/nflverse-data) | Public release assets | Roster windows, canonical GSIS identity, practice/injury reports, and dated depth charts | Retain asset hashes and attribution. Injury rows use local capture as first-known because they lack publication timestamps. Not an official inactive source. |
 | [NFL Football Operations](https://operations.nfl.com/calendar-events/nfl-important-dates) and linked official publications | Manual reviewed capture only | QB status, practice participation, injury/game status, and official inactives | Automated scraping is disabled. Every row requires source URL plus publication, observation, and fetch times. |
 | NFL club publications reached through [NFL.com](https://www.nfl.com/teams/) | Manual reviewed capture only | Timestamped depth charts and roster notices | Per-document source review; automated scraping is disabled; source confidence is required. |
 | [NOAA/NWS API](https://www.weather.gov/documentation/services-web-api) | Public API; identifiable User-Agent required | Pregame forecast snapshots | Store forecast issue and valid times separately. Tests and CI use fixtures only; realized weather cannot replace a forecast. |
@@ -45,6 +45,13 @@ existing cutoff and quarantine contract. The initial registry covers the 2026 We
 1 Melbourne Cricket Ground game; unknown stadiums remain explicit collection gaps
 until reviewed coordinates are added. This source is free and consumes no Odds API
 or sportsbook credits.
+
+Phase 3.4 expands the venue registry to all 38 unique 2026 regular-season stadium
+IDs and adds local nflverse injury/practice and dated-depth-chart normalization.
+The adapter retains GSIS identity, provider timestamps where supplied, local fetch
+time, raw provenance, and explicit validity windows. It uses no paid credits.
+Official game-day inactives remain missing pending an approved official or licensed
+transport; Firecrawl is not used as an unreviewed substitute.
 
 Phase 4.1 also adds no source or transport. Its offline walk-forward runner accepts
 only prepared v0.2 snapshots whose market provenance is `sports_market_quotes`,

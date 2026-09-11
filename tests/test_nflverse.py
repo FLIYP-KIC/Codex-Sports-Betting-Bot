@@ -34,6 +34,12 @@ def test_nflverse_asset_contract_uses_explicit_github_release_urls() -> None:
     assert nflverse_asset("weekly_rosters", season=2025).url.endswith(
         "/weekly_rosters/roster_weekly_2025.parquet"
     )
+    assert nflverse_asset("injuries", season=2026).url.endswith(
+        "/injuries/injuries_2026.parquet"
+    )
+    assert nflverse_asset("depth_charts", season=2026).url.endswith(
+        "/depth_charts/depth_charts_2026.parquet"
+    )
     assert nflverse_asset("snap_counts", season=2025).url.endswith(
         "/snap_counts/snap_counts_2025.parquet"
     )

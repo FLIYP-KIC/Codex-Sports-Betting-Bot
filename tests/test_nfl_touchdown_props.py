@@ -219,6 +219,26 @@ def test_touchdown_prop_cli_reads_local_files_only(tmp_path: Path) -> None:
     assert (output / "touchdown_prop_prices.csv").exists()
 
 
+def test_committed_phase5_3_card_is_truthful_about_dependency() -> None:
+    root = Path(__file__).resolve().parents[1]
+    card = json.loads(
+        (
+            root
+            / "docs/model-cards/nfl-touchdown-props-v0.1.0-readiness.json"
+        ).read_text()
+    )
+
+    assert card["implementation_gate_decision"]["passes_all"] is True
+    assert set(card["touchdown_markets"]) == set(NFL_TOUCHDOWN_PROP_MARKETS)
+    assert card["phase5_2_dependency"]["eligible"] is False
+    assert card["family_readiness"]["touchdown"] is False
+    assert card["promotion"]["eligible"] is False
+    assert card["provider_usage"]["paid_credits_used"] == 0
+    assert card["source_provenance"]["implementation_commit"] == (
+        "bac9a556a5e77900bad85aa00b341b407962a12a"
+    )
+
+
 def _run(
     *,
     draws: pd.DataFrame | None = None,

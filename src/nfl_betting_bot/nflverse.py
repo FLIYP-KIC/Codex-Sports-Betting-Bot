@@ -59,13 +59,13 @@ def list_nflverse_datasets() -> list[dict[str, object]]:
         {
             "dataset": "player_stats",
             "season_required": True,
-            "coverage": "weekly offensive player outcomes through the 2024 release",
+            "coverage": "current and historical unified weekly player outcomes",
             "format": "parquet",
         },
         {
             "dataset": "player_stats_def",
             "season_required": True,
-            "coverage": "weekly defensive player outcomes through the 2024 release",
+            "coverage": "defensive fields in the unified weekly player outcomes",
             "format": "parquet",
         },
         {
@@ -151,18 +151,18 @@ def nflverse_asset(dataset: str, *, season: int | None = None) -> NFLverseAsset:
     if normalized == "player_stats":
         return NFLverseAsset(
             dataset=normalized,
-            filename=f"player_stats_{season}.parquet",
-            release_tag="player_stats",
+            filename=f"stats_player_week_{season}.parquet",
+            release_tag="stats_player",
             season=season,
-            description="NFL weekly player statistics",
+            description="NFL unified weekly player statistics",
         )
     if normalized == "player_stats_def":
         return NFLverseAsset(
             dataset=normalized,
-            filename=f"player_stats_def_{season}.parquet",
-            release_tag="player_stats",
+            filename=f"stats_player_week_{season}.parquet",
+            release_tag="stats_player",
             season=season,
-            description="NFL weekly defensive player statistics",
+            description="NFL defensive fields from unified weekly player statistics",
         )
     if normalized == "rosters":
         return NFLverseAsset(
@@ -207,10 +207,10 @@ def nflverse_asset(dataset: str, *, season: int | None = None) -> NFLverseAsset:
     if normalized == "player_stats_kicking":
         return NFLverseAsset(
             dataset=normalized,
-            filename=f"player_stats_kicking_{season}.parquet",
-            release_tag="player_stats",
+            filename=f"stats_player_week_{season}.parquet",
+            release_tag="stats_player",
             season=season,
-            description="NFL weekly kicking statistics",
+            description="NFL kicking fields from unified weekly player statistics",
         )
     raise ValueError(f"unsupported nflverse dataset: {dataset}")
 

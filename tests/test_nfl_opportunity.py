@@ -169,6 +169,18 @@ def test_player_stats_schema_drift_fails_closed() -> None:
         _build(frames)
 
 
+def test_current_unified_player_stats_team_column_is_supported() -> None:
+    frames = _frames()
+    frames["player_stats"] = frames["player_stats"].rename(
+        columns={"recent_team": "team"}
+    )
+
+    result = _build(frames)
+
+    assert result.quarantines.empty
+    assert result.player_labels["source_player_stats_present"].sum() == 72
+
+
 def test_invalid_numeric_source_value_fails_closed() -> None:
     frames = _frames()
     frames["player_stats"]["targets"] = frames["player_stats"]["targets"].astype(object)

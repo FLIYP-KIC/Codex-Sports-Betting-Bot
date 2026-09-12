@@ -156,5 +156,31 @@ services:
       start_period: 20s
     logging: *bot-logging
 
+  nflverse-scheduler:
+    <<: *bot-security
+    image: mlb-betting-bot:${MLB_BOT_IMAGE_TAG:-local}
+    restart: "on-failure:5"
+    user: "${LOCAL_UID:?Set LOCAL_UID to id -u}:${LOCAL_GID:?Set LOCAL_GID to id -g}"
+    environment:
+      NFLVERSE_REFRESH_ENABLED: ${NFLVERSE_REFRESH_ENABLED:-false}
+      NFLVERSE_REFRESH_SEASON: ${NFLVERSE_REFRESH_SEASON:-2026}
+      NFLVERSE_REFRESH_OUTPUT_DIR: ${NFLVERSE_REFRESH_OUTPUT_DIR:-/app/data/nflverse}
+      NFLVERSE_REFRESH_POLL_SECONDS: ${NFLVERSE_REFRESH_POLL_SECONDS:-300}
+      TZ: UTC
+    command: ["nfl-bot", "current-season-nflverse-scheduler"]
+    volumes:
+      - ${MLB_BOT_DATA_HOST_PATH:-../data}:/app/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, pathlib; root = pathlib.Path(os.environ['NFLVERSE_REFRESH_OUTPUT_DIR']); assert root.is_dir()"
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    logging: *bot-logging
+
 volumes:
   postgres-data:

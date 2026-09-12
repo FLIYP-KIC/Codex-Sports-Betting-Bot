@@ -118,7 +118,8 @@
   },
   "phase5_3_dependency": {
     "defensive_coupled_draw_input_accepted": true,
-    "defensive_pricing_contract_available": false,
+    "defensive_pricing_projection_sha256": "93c7f064ff367180a8bb5b0cab3fb2d7ad5198366c89a276454a84f5c77919c4",
+    "defensive_pricing_contract_available": true,
     "timestamp_matched_defensive_quote_cohort_available": false,
     "eligible": false
   },
@@ -141,7 +142,7 @@
     "The fixed 0.12 half-sack event probability is an explicit provisional prior and has not been fitted or validated prospectively.",
     "Defensive play and tackle exposures are structural approximations from the current offensive draw schema, which does not emit dropbacks or play-level tackle opportunities.",
     "Official cutoff-bound inactive and role inputs remain unavailable.",
-    "A defensive pricing evaluator must assess calibration, CRPS, interval coverage, tails, identity coverage, and provider line ranges independently."
+    "The defensive pricing evaluator still requires real timestamp-matched outcomes and provider lines before any family can qualify."
   ],
   "promotion": {
     "eligible": false,
@@ -149,7 +150,7 @@
     "stake_units": 0,
     "blockers": [
       "Phase 4.2 game-environment readiness remains blocked.",
-      "Defensive pricing and calibration are not implemented.",
+      "Defensive pricing is implemented, but real timestamp-matched calibration has not passed.",
       "Timestamp-matched prospective defensive quote evidence is unavailable.",
       "This zero-stake implementation cannot authorize wagering."
     ]
@@ -160,6 +161,6 @@
     "raw_artifact_location": "data/artifacts/nfl-defensive-coupling-v0.1.0-b9c6d97 (local, not committed)",
     "serialized_model_written": false
   },
-  "next_pr": "codex/nfl-phase5-props-defensive",
-  "next_pr_boundary": "Implement the four-market defensive pricing contract against defensive draws, while keeping real-family qualification blocked until Phase 4 and timestamp-matched quote evidence pass."
+  "next_pr": "codex/nfl-phase6-prospective-readiness",
+  "next_pr_boundary": "Unify the six independently gated prop-family readiness records and define the prospective fixed-cutoff evidence ledger without broadening paid-data authorization."
 }

@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "model_card_version": "nfl-defensive-props-readiness-v0.1.0",
+  "artifact_id": "nfl-defensive-props-v0.1.0/implementation-readiness-20260911",
+  "audit_at": "2026-09-12T01:06:37Z",
+  "defensive_prop_version": "nfl-defensive-props-v0.1.0",
+  "defensive_coupling_version": "nfl-defensive-coupling-v0.1.0",
+  "operating_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "source_provenance": {
+    "implementation_commit": "f25461650ebb6afb19cd2929225876e44df2f998",
+    "branch": "codex/nfl-phase5-props-defensive",
+    "defensive_coupling_readiness_card": "docs/model-cards/nfl-defensive-coupling-v0.1.0-readiness.json",
+    "saved_coupling_pricing_projection_sha256": "93c7f064ff367180a8bb5b0cab3fb2d7ad5198366c89a276454a84f5c77919c4"
+  },
+  "defensive_markets": [
+    "player_defensive_interceptions",
+    "player_sacks",
+    "player_solo_tackles",
+    "player_tackles_assists"
+  ],
+  "implementation_contract": {
+    "status": "accepted",
+    "quote_contract": "exact canonical event-player-book-line-role-time pairs",
+    "coupled_draw_projection_hash_bound": true,
+    "integer_and_half_sack_push_mass_preserved": true,
+    "fair_odds_exclude_push_conditionally": true,
+    "expected_value_preserves_push_mass": true,
+    "missing_quote_sides_visible": true,
+    "missing_player_draws_visible": true,
+    "chronological_outcome_scoring": true,
+    "independent_market_gates": true,
+    "nflverse_schedule_lines_used_as_prices": false,
+    "serialized_model_written": false,
+    "wager_placement_enabled": false
+  },
+  "predeclared_default_gates": {
+    "minimum_outcome_rows_per_market": 200,
+    "minimum_players_per_market": 20,
+    "minimum_priced_quotes_per_market": 200,
+    "minimum_identity_coverage": 0.98,
+    "maximum_calibration_error": 0.08,
+    "minimum_interval_80_coverage": 0.72,
+    "maximum_interval_80_coverage": 0.88,
+    "maximum_tail_calibration_error": 0.08,
+    "minimum_calibration_bin_rows": 20,
+    "all_line_ranges_required": true
+  },
+  "synthetic_contract_evidence": {
+    "status": "implementation_contract_accepted",
+    "events": 1,
+    "players": 1,
+    "simulation_draws": 10,
+    "defensive_markets_priced": 4,
+    "complete_quote_pairs": 4,
+    "fixture_draw_projection_sha256": "669adff1429542a60f8634acf1560ae5a0306f0d9d70737847ba5ce080fb8fae",
+    "integer_and_half_sack_pushes_verified": true,
+    "coupling_hash_mismatch_rejection_verified": true,
+    "incomplete_pair_visibility_verified": true,
+    "post_kickoff_rejection_verified": true,
+    "canonical_player_identity_rejection_verified": true,
+    "solo_not_above_combined_rejection_verified": true,
+    "create_once_artifacts_verified": true,
+    "provider_requests_made": 0,
+    "paid_credits_used": 0
+  },
+  "implementation_gate_decision": {
+    "passes_all": true,
+    "decision": "phase5_3_defensive_implementation_contract_accepted",
+    "scope": "offline_zero_stake_defensive_pricing_and_evaluation_only",
+    "passed_checks": [
+      "all_four_defensive_market_mappings",
+      "exact_coupled_draw_projection_hash",
+      "integer_and_half_sack_count_validation",
+      "exact_two_way_quote_pairing",
+      "discrete_push_preservation",
+      "push_aware_fair_odds_and_expected_value",
+      "pregame_timestamp_validation",
+      "canonical_player_identity_validation",
+      "distribution_and_line_calibration_metrics",
+      "line_range_and_tail_metrics",
+      "explicit_missingness",
+      "create_once_zero_stake_artifacts"
+    ]
+  },
+  "defensive_coupling_dependency": {
+    "eligible": false,
+    "status": "implementation_only_real_dependency_blocked",
+    "blockers": [
+      "The committed defensive coupling card has no accepted real timestamp-matched evidence.",
+      "The Phase 4 game-environment dependency remains unqualified.",
+      "Only the saved synthetic defensive draw projection is integrity-bound for pricing."
+    ]
+  },
+  "real_defensive_evidence": {
+    "status": "not_available",
+    "outcome_rows": 0,
+    "priced_quote_pairs": 0,
+    "statistical_gates_evaluated": false,
+    "week1_captured_cohorts_include_defensive": false
+  },
+  "family_readiness": {
+    "passing": false,
+    "rushing": false,
+    "receiving": false,
+    "kicking": false,
+    "touchdown": false,
+    "defensive": false
+  },
+  "provider_usage": {
+    "evaluation_provider_requests": 0,
+    "the_odds_api_requests": 0,
+    "paid_credits_used": 0
+  },
+  "promotion": {
+    "eligible": false,
+    "decision": "do_not_promote",
+    "stake_units": 0,
+    "blockers": [
+      "Phase 4.2 real game-environment evidence is unqualified.",
+      "No real timestamp-matched defensive-family calibration or tail evidence exists.",
+      "No prospective Phase 6 defensive-prop cohort has completed.",
+      "Phase 5.3 cannot authorize staking or wagering."
+    ]
+  },
+  "reproduction": {
+    "contract_tests": "uv run pytest -q tests/test_nfl_defensive_props.py",
+    "offline_cli": "uv run nfl-bot defensive-prop-evaluation --help",
+    "saved_coupling_artifact": "data/artifacts/nfl-defensive-coupling-v0.1.0-b9c6d97 (local, not committed)",
+    "raw_pricing_artifact_location": "temporary local directory; not committed",
+    "serialized_model_written": false
+  },
+  "next_pr": "codex/nfl-phase6-prospective-readiness",
+  "next_pr_boundary": "Unify six family cards into a zero-I/O prospective readiness ledger, then request a separate exact paid-data cap before any new transport is enabled."
+}

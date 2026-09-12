@@ -175,9 +175,10 @@ explicit residuals without changing this original artifact. The accepted evidenc
 is synthetic implementation evidence only; see
 [the defensive coupling contract](nfl-defensive-coupled-simulation.md).
 
-## Next PR boundary
+## Phase 5.3 boundary
 
-Passing, rushing, receiving, kicking, and touchdown pricing contracts now exist.
-The next family contract is defensive pricing against the defensive extension's
-draws. It must keep real qualification blocked until a qualifying Phase 4 artifact
-and exact stored timestamp-matched quotes exist.
+Passing, rushing, receiving, kicking, touchdown, and defensive pricing contracts
+now exist. All keep real qualification blocked until a qualifying Phase 4 artifact
+and exact stored timestamp-matched quotes exist. The next implementation boundary
+is the unified Phase 6 prospective readiness ledger; see
+[the defensive pricing contract](nfl-defensive-props.md).

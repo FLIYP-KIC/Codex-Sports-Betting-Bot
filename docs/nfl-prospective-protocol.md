@@ -30,6 +30,8 @@ validation, so they are retained only as audit history and are not active operat
 cohorts. Local artifacts live under ignored `data/nfl/prospective/`; the sanitized
 decision is in
 [the Phase 6.1 readiness card](model-cards/nfl-prospective-v0.1.0-readiness.json).
+The separate [prop-family readiness ledger](nfl-prop-readiness-ledger.md) now unifies
+all six Phase 5.3 family decisions without authorizing any new capture.
 
 ## Capture schedule
 

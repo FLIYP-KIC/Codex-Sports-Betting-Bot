@@ -185,6 +185,28 @@ def test_load_cards_requires_exact_paths(tmp_path: Path) -> None:
         load_nfl_prop_family_cards({"passing": tmp_path / "passing.json"})
 
 
+def test_committed_readiness_card_reports_current_blockers() -> None:
+    root = Path(__file__).resolve().parents[1]
+    card = json.loads(
+        (
+            root
+            / "docs/model-cards/nfl-prop-family-readiness-v0.1.0.json"
+        ).read_text()
+    )
+
+    assert card["implementation_gate_decision"]["passes_all"] is True
+    assert card["family_audit"]["family_count"] == 6
+    assert card["family_audit"]["market_count"] == 22
+    assert card["family_audit"]["family_implementations_complete"] is True
+    assert card["family_audit"]["families_with_qualified_real_evidence"] == 0
+    assert card["capture_boundary"]["provider_activation_authorized"] is False
+    assert card["capture_boundary"]["hard_credit_budget"] == 0
+    assert card["model_completion_boundary"]["phase4_real_point_in_time_model_qualified"] is False
+    assert card["model_completion_boundary"]["phase6_2_prospective_evidence_complete"] is False
+    assert card["promotion"]["eligible"] is False
+    assert card["provider_usage"]["paid_credits_used"] == 0
+
+
 def _ledger() -> dict[str, object]:
     return build_nfl_prop_readiness_ledger(
         _cards(),

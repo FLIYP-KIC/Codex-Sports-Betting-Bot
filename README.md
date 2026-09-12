@@ -183,6 +183,7 @@ nfl-bot kicking-prop-evaluation --help
 nfl-bot touchdown-prop-evaluation --help
 nfl-bot defensive-prop-evaluation --help
 nfl-bot defensive-source-audit --help
+nfl-bot prop-readiness-ledger --help
 
 # Optional local fixture/manual import after migrations; never contacts the source.
 nfl-bot ingest-context-fixture \

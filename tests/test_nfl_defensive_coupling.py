@@ -230,7 +230,10 @@ def test_committed_readiness_card_accepts_only_the_draw_contract() -> None:
 
     assert card["implementation_gate_decision"]["passes_all"] is True
     assert card["phase5_3_dependency"]["defensive_coupled_draw_input_accepted"] is True
-    assert card["phase5_3_dependency"]["defensive_pricing_contract_available"] is False
+    assert card["phase5_3_dependency"]["defensive_pricing_contract_available"] is True
+    assert len(
+        card["phase5_3_dependency"]["defensive_pricing_projection_sha256"]
+    ) == 64
     assert card["phase4_game_environment_dependency"]["eligible"] is False
     assert card["family_readiness"]["defensive"] is False
     assert card["promotion"]["eligible"] is False

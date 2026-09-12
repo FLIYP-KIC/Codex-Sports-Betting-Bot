@@ -147,6 +147,12 @@ from nfl_betting_bot.prospective import (
     save_nfl_prospective_cohort_manifest,
     summarize_nfl_prospective_operations,
 )
+from nfl_betting_bot.prop_readiness import (
+    NFLPropReadinessContractError,
+    build_nfl_prop_readiness_ledger,
+    load_nfl_prop_family_cards,
+    save_nfl_prop_readiness_ledger,
+)
 from nfl_betting_bot.walk_forward import (
     NFLWalkForwardConfig,
     load_nfl_walk_forward_frame,
@@ -734,6 +740,83 @@ def phase4_evidence_status(
         end_season=end_season,
     )
     typer.echo(json.dumps(audit_nfl_phase4_evidence_inventory(rows), indent=2))
+
+
+@app.command("prop-readiness-ledger")
+def prop_readiness_ledger(
+    as_of: str = typer.Option(..., help="Timezone-aware audit timestamp."),
+    output_file: Path = typer.Option(..., dir_okay=False),
+    passing_card: Path = typer.Option(
+        Path("docs/model-cards/nfl-passing-props-v0.1.0-readiness.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    rushing_card: Path = typer.Option(
+        Path("docs/model-cards/nfl-rushing-props-v0.1.0-readiness.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    receiving_card: Path = typer.Option(
+        Path("docs/model-cards/nfl-receiving-props-v0.1.0-readiness.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    kicking_card: Path = typer.Option(
+        Path("docs/model-cards/nfl-kicking-props-v0.1.0-readiness.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    touchdown_card: Path = typer.Option(
+        Path("docs/model-cards/nfl-touchdown-props-v0.1.0-readiness.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    defensive_card: Path = typer.Option(
+        Path("docs/model-cards/nfl-defensive-props-v0.1.0-readiness.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+) -> None:
+    """Build the zero-I/O six-family Phase 6 readiness ledger."""
+
+    source_commit = _git_commit()
+    if source_commit is None:
+        raise typer.BadParameter("an exact Git source commit is required")
+    try:
+        cards = load_nfl_prop_family_cards(
+            {
+                "passing": passing_card,
+                "rushing": rushing_card,
+                "receiving": receiving_card,
+                "kicking": kicking_card,
+                "touchdown": touchdown_card,
+                "defensive": defensive_card,
+            }
+        )
+        ledger = build_nfl_prop_readiness_ledger(
+            cards,
+            as_of=_parse_aware_timestamp(as_of, "--as-of"),
+            source_commit=source_commit,
+        )
+        file_sha256 = save_nfl_prop_readiness_ledger(ledger, output_file)
+    except NFLPropReadinessContractError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        json.dumps(
+            {
+                "readiness_version": ledger["readiness_version"],
+                "summary": ledger["summary"],
+                "capture_boundary": ledger["capture_boundary"],
+                "promotion": ledger["promotion"],
+                "ledger_sha256": ledger["ledger_sha256"],
+                "output_file": str(output_file),
+                "file_sha256": file_sha256,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+        )
+    )
 
 
 @app.command("prepare-prospective-cohort")

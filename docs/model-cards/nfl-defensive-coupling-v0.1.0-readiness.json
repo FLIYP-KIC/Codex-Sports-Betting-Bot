@@ -1,0 +1,165 @@
+{
+  "schema_version": 1,
+  "model_card_version": "nfl-defensive-coupling-readiness-v0.1.0",
+  "artifact_id": "nfl-defensive-coupling-v0.1.0/implementation-500-draws-20260911",
+  "audit_at": "2026-09-12T00:48:00Z",
+  "coupling_version": "nfl-defensive-coupling-v0.1.0",
+  "operating_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "source_provenance": {
+    "implementation_commit": "b9c6d97b454a906b03026c9ea56f1842545fdaf2",
+    "branch": "codex/nfl-phase5-defensive-coupling",
+    "phase5_2_readiness_card": "docs/model-cards/nfl-player-coupled-simulation-v0.1.0-readiness.json",
+    "defensive_opportunity_readiness_card": "docs/model-cards/nfl-defensive-opportunity-v0.1.0-readiness.json",
+    "defensive_opportunity_coupling_projection_sha256": "b61c30693b6593ff43d98836b21d8c3dfc9daa8c4dda59a884eabf8e11844679"
+  },
+  "simulation_contract": {
+    "defenders_per_play": 11,
+    "half_sack_event_probability": 0.12,
+    "maximum_assist_credits_per_tackle_event": 2,
+    "random_seed": 53,
+    "defensive_snap_exposure": "opponent simulated pass attempts plus rush attempts",
+    "interception_coupling": "defensive interceptions equal opponent simulated offensive interceptions, with an explicit residual when no weighted defender is available",
+    "sack_coupling": "sack events are bounded by opponent simulated pass attempts and allocated as full or paired half-sack credits",
+    "tackle_coupling": "tackle exposure uses opponent rush attempts, receptions, and simulated sack events",
+    "zero_weight_policy": "retain the event in an explicit residual bucket; never assign uniformly to a player",
+    "realized_outcome_columns_allowlisted": false
+  },
+  "real_source_projection_smoke": {
+    "status": "accepted_saved_artifact_projection_verified",
+    "source_artifact": "data/artifacts/nfl-defensive-opportunity-v0.1.0/player_predictions.csv",
+    "rows": 41543,
+    "coupling_projection_sha256": "b61c30693b6593ff43d98836b21d8c3dfc9daa8c4dda59a884eabf8e11844679",
+    "matches_defensive_opportunity_card": true,
+    "provider_requests_made": 0,
+    "paid_credits_used": 0
+  },
+  "synthetic_contract_evidence": {
+    "status": "implementation_contract_accepted",
+    "events": 1,
+    "simulation_draws": 500,
+    "defenders": 24,
+    "defensive_player_draws": 12000,
+    "defensive_team_draws": 1000,
+    "input_sha256": {
+      "offensive_player_draws": "2517356cd5af41303ad4a078de0954353d050968fcb19345e348bff9bc7a61b8",
+      "offensive_team_draws": "de99a4e398ae12ac385d84e35e8a244a484a1a3ba37dce8ce3835c38ccd44338",
+      "defensive_opportunity_projection": "37a58439fb788df74507009cf5ce5c940ada7c71e9a3371d09d7b8e5014e8e2e",
+      "phase5_2_injected_readiness_card": "514de69fad4a46f2d1ed214c5965c13641add4482f31fd30b03d28205198e1b2",
+      "defensive_opportunity_injected_readiness_card": "a8fb58639f3d903e71a7774edcd80a8b084311fda7ca8c36fcc34337e8c30dd0",
+      "input_manifest": "a1aea944747b3f54deee3b7bcc217679bf791f8eb836d9f939032ceda35c7c5e"
+    },
+    "canonical_output_sha256": {
+      "defensive_player_draws": "05ec9a8f21d2a0549ae6b7f0cbcf3a9dce52b6e0797d03c3c9437812419333c8",
+      "defensive_team_draws": "4d26777ecdc59e4eb23c9ebfb1cc45c41f165f559717f55bbc15869b011831d4"
+    },
+    "artifact_file_sha256": {
+      "defensive_player_draws.csv": "5c24fded6aa890ad0ca97d6dd60db3b0ef42e70d82ad4e7909fa2c5d334dbea6",
+      "defensive_team_draws.csv": "3d9e153e5ce54ae5883b381a77271109c663b0ed333c9c28786bab3f223fe4a5",
+      "input_manifest.json": "00bc470a77f73f64d38e3cb10654d69d73eccd8c44d43d40e370211d496afed4",
+      "metrics.json": "26a99a889deafd1085fc0620ffdf034f7ae44cb491d0a1ad04b0c605049ae44c",
+      "provenance.json": "5de28e6bf4f5c8b4344289f9c5a0d3bb55eaaf7f58b1e17413e4ed1ee535ce25"
+    },
+    "draw_means": {
+      "player_defense_snaps": 55.0,
+      "player_defensive_interceptions": 0.020833333333333332,
+      "player_sacks": 0.40525,
+      "player_solo_tackles": 0.8075,
+      "player_tackles_assists": 1.6485833333333333,
+      "team_sacks": 4.863,
+      "team_solo_tackles": 9.69,
+      "team_tackles_assists": 19.783
+    },
+    "constraint_invariants": {
+      "unique_defensive_player_draws": true,
+      "unique_defensive_team_draws": true,
+      "two_teams_per_event_draw": true,
+      "individual_snaps_not_above_plays": true,
+      "defensive_snap_slots_conserved": true,
+      "modeled_snap_sum_matches_players": true,
+      "opponent_interceptions_conserved": true,
+      "modeled_interception_sum_matches_players": true,
+      "sacks_coupled_to_pass_volume": true,
+      "sack_credits_match_players": true,
+      "half_sacks_preserved": true,
+      "solo_tackles_match_players": true,
+      "combined_tackles_match_players": true,
+      "solo_not_above_combined": true,
+      "combined_tackles_bounded_by_events": true,
+      "zero_stake": true,
+      "passes_all": true
+    }
+  },
+  "implementation_gate_decision": {
+    "passes_all": true,
+    "decision": "defensive_coupling_implementation_contract_accepted",
+    "scope": "offline_synthetic_defensive_draw_contract_only",
+    "passed_checks": [
+      "upstream_allowlist_and_hash_binding",
+      "defensive_opportunity_saved_artifact_projection_hash",
+      "chronological_training_boundary",
+      "realized_outcome_column_exclusion",
+      "deterministic_order_invariant_replay",
+      "zero_weight_residual_behavior",
+      "cross_team_interception_conservation",
+      "snap_sack_and_tackle_invariants",
+      "half_sack_support",
+      "create_once_zero_stake_artifacts"
+    ]
+  },
+  "phase4_game_environment_dependency": {
+    "eligible": false,
+    "status": "blocked",
+    "blockers": [
+      "The committed Phase 4.2 card remains unqualified on real timestamp-matched evidence.",
+      "No matching immutable real Phase 4 score-draw artifact is available."
+    ]
+  },
+  "phase5_3_dependency": {
+    "defensive_coupled_draw_input_accepted": true,
+    "defensive_pricing_contract_available": false,
+    "timestamp_matched_defensive_quote_cohort_available": false,
+    "eligible": false
+  },
+  "family_readiness": {
+    "passing": false,
+    "rushing": false,
+    "receiving": false,
+    "kicking": false,
+    "touchdown": false,
+    "defensive": false
+  },
+  "provider_usage": {
+    "evaluation_provider_requests": 0,
+    "public_nflverse_downloads": 0,
+    "sportsbook_requests": 0,
+    "paid_credits_used": 0
+  },
+  "limitations": [
+    "The accepted evidence is synthetic implementation evidence, not real end-to-end defensive calibration.",
+    "The fixed 0.12 half-sack event probability is an explicit provisional prior and has not been fitted or validated prospectively.",
+    "Defensive play and tackle exposures are structural approximations from the current offensive draw schema, which does not emit dropbacks or play-level tackle opportunities.",
+    "Official cutoff-bound inactive and role inputs remain unavailable.",
+    "A defensive pricing evaluator must assess calibration, CRPS, interval coverage, tails, identity coverage, and provider line ranges independently."
+  ],
+  "promotion": {
+    "eligible": false,
+    "decision": "do_not_promote",
+    "stake_units": 0,
+    "blockers": [
+      "Phase 4.2 game-environment readiness remains blocked.",
+      "Defensive pricing and calibration are not implemented.",
+      "Timestamp-matched prospective defensive quote evidence is unavailable.",
+      "This zero-stake implementation cannot authorize wagering."
+    ]
+  },
+  "reproduction": {
+    "contract_tests": "uv run pytest -q tests/test_nfl_defensive_coupling.py tests/test_nfl_coupled_simulation.py tests/test_nfl_defensive_opportunity.py",
+    "offline_cli": "uv run nfl-bot defensive-coupled-simulation --help",
+    "raw_artifact_location": "data/artifacts/nfl-defensive-coupling-v0.1.0-b9c6d97 (local, not committed)",
+    "serialized_model_written": false
+  },
+  "next_pr": "codex/nfl-phase5-props-defensive",
+  "next_pr_boundary": "Implement the four-market defensive pricing contract against defensive draws, while keeping real-family qualification blocked until Phase 4 and timestamp-matched quote evidence pass."
+}

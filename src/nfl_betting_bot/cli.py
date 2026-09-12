@@ -106,6 +106,13 @@ from nfl_betting_bot.defensive_labels import (
     run_nfl_defensive_source_audit,
     save_nfl_defensive_source_audit,
 )
+from nfl_betting_bot.defensive_opportunity import (
+    NFL_DEFENSIVE_OPPORTUNITY_EVIDENCE_KINDS,
+    NFLDefensiveOpportunityConfig,
+    build_nfl_defensive_opportunity_labels,
+    run_nfl_defensive_opportunity_evaluation,
+    save_nfl_defensive_opportunity_artifacts,
+)
 from nfl_betting_bot.odds_snapshots import (
     NFL_FEATURED_MARKETS,
     NFL_PLAYER_PROP_MARKETS,
@@ -1742,6 +1749,82 @@ def defensive_source_audit(
                 "market_metrics": result.metrics["market_metrics"],
                 "phase5_dependencies": result.metrics["phase5_dependencies"],
                 "artifact_hashes": hashes,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+        )
+    )
+
+
+@app.command("defensive-opportunity-benchmarks")
+def defensive_opportunity_benchmarks(
+    schedules_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    weekly_rosters_file: list[Path] = typer.Option(
+        ..., "--weekly-rosters-file", exists=True, dir_okay=False
+    ),
+    players_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    snap_counts_file: list[Path] = typer.Option(
+        ..., "--snap-counts-file", exists=True, dir_okay=False
+    ),
+    pbp_file: list[Path] = typer.Option(..., "--pbp-file", exists=True, dir_okay=False),
+    output_dir: Path = typer.Option(..., file_okay=False),
+    evidence_kind: str = typer.Option(
+        ...,
+        help="synthetic_fixture or real_nflverse; never inferred automatically.",
+    ),
+    test_season: list[int] = typer.Option(
+        [], "--test-season", help="Repeat for each untouched season holdout."
+    ),
+    minimum_train_rows: int = typer.Option(1_000, min=1),
+    minimum_train_position_rows: int = typer.Option(250, min=1),
+    minimum_test_rows: int = typer.Option(500, min=1),
+) -> None:
+    """Evaluate defensive participation and opportunity using local files only."""
+
+    seasons = tuple(sorted(set(test_season)))
+    if not seasons:
+        raise typer.BadParameter("at least one --test-season is required")
+    if evidence_kind not in NFL_DEFENSIVE_OPPORTUNITY_EVIDENCE_KINDS:
+        raise typer.BadParameter(
+            "--evidence-kind must be one of: "
+            + ", ".join(NFL_DEFENSIVE_OPPORTUNITY_EVIDENCE_KINDS)
+        )
+    source_commit = _git_commit()
+    if source_commit is None:
+        raise typer.BadParameter("an exact Git source commit is required")
+    labels = build_nfl_defensive_opportunity_labels(
+        _load_local_frame(schedules_file),
+        _load_local_frames(weekly_rosters_file, "weekly rosters"),
+        _load_local_frame(players_file),
+        _load_local_frames(snap_counts_file, "snap counts"),
+        _load_local_frames(pbp_file, "play-by-play"),
+    )
+    evaluation = run_nfl_defensive_opportunity_evaluation(
+        labels,
+        config=NFLDefensiveOpportunityConfig(
+            test_seasons=seasons,
+            minimum_train_rows=minimum_train_rows,
+            minimum_train_position_rows=minimum_train_position_rows,
+            minimum_test_rows=minimum_test_rows,
+        ),
+        evidence_kind=evidence_kind,
+        source_commit=source_commit,
+    )
+    artifacts = save_nfl_defensive_opportunity_artifacts(evaluation, output_dir)
+    typer.echo(
+        json.dumps(
+            {
+                "label_version": evaluation.metrics["label_version"],
+                "model_version": evaluation.metrics["model_version"],
+                "evidence_kind": evidence_kind,
+                "operating_mode": evaluation.metrics["operating_mode"],
+                "stake_units": 0,
+                "coverage": evaluation.metrics["coverage"],
+                "gate_results": evaluation.metrics["gate_results"],
+                "phase5_2_dependency": evaluation.metrics["phase5_2_dependency"],
+                "promotion": evaluation.metrics["promotion"],
+                "artifacts": artifacts.__dict__,
                 "provider_requests_made": 0,
                 "paid_credits_used": 0,
             },

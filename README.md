@@ -175,12 +175,13 @@ nfl-bot odds-credit-estimate \
 # Reviewed source decisions only: zero provider requests and zero paid credits.
 nfl-bot context-sources
 
-# Offline Phase 5.3 family pricing/evaluation; both read only local artifacts.
+# Offline Phase 5.3 family pricing/evaluation; all read only local artifacts.
 nfl-bot passing-prop-evaluation --help
 nfl-bot rushing-prop-evaluation --help
 nfl-bot receiving-prop-evaluation --help
 nfl-bot kicking-prop-evaluation --help
 nfl-bot touchdown-prop-evaluation --help
+nfl-bot defensive-prop-evaluation --help
 nfl-bot defensive-source-audit --help
 
 # Optional local fixture/manual import after migrations; never contacts the source.

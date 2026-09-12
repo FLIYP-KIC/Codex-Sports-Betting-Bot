@@ -67,7 +67,7 @@ pause point for credentials, terms, and a hard budget.
 | 4 | Evaluation stack complete; qualifying v0.2 model incomplete | The 2016–2025 public baseline audit is reproducible, but the 2025 holdout misses the ECE gate and historical point-in-time prices/context do not exist. |
 | 5.1 | Historical offensive and defensive opportunity baselines accepted | Real 2022–2024 offensive and defensive opportunity research passes its implementation gates; current weekly player-stat releases are unavailable after 2024. |
 | 5.2 | Offensive and defensive coupled simulator implementations complete | Defensive conservation checks pass on synthetic evidence; real qualification remains blocked by the Phase 4 game-environment card. |
-| 5.3 | Passing, rushing, receiving, kicking, and touchdown pricing contracts complete; defensive labels, opportunity, and coupling accepted | Every family remains zero-stake and statistically unqualified on real timestamp-matched draws. Defensive pricing is next. |
+| 5.3 | All six base-family pricing contracts complete | Passing, rushing, receiving, kicking, touchdown, and defensive remain zero-stake and statistically unqualified on real timestamp-matched draws. |
 | 6.1 | Complete and activated for bounded micro-cohorts | The Week 1 SF–LA featured and passing cohorts completed 3 requests for 11 credits. The full-season cohort remains unauthorized. |
 | 6.2 | In progress through the season | Calibration, CLV, availability, drawdown, and outcome gates need prospective samples across weeks; they cannot be completed before the cohort matures. |
 
@@ -653,12 +653,14 @@ interceptions exactly and clears predeclared agreement/error gates for solo tack
 and tackles plus assists once special-teams tackles are excluded.
 
 The source-quality review is now followed by an accepted historical defensive
-opportunity baseline and a synthetic defensive coupling contract. There is still
-no defensive pricing contract or prospective quote cohort. The next stack must
-build and validate those remaining dependencies in that order. See
+opportunity baseline, a synthetic defensive coupling contract, and a four-market
+pricing evaluator. The pricing implementation preserves half-sack and integer push
+mass and gates every market independently, but no real timestamp-matched defensive
+quote cohort exists. See
 [the defensive label source audit](nfl-defensive-labels.md) and
 [the defensive opportunity model](nfl-defensive-opportunity-model.md), plus
-[the defensive coupling contract](nfl-defensive-coupled-simulation.md).
+[the defensive coupling contract](nfl-defensive-coupled-simulation.md) and
+[the defensive pricing contract](nfl-defensive-props.md).
 
 ## Phase 6 — prospective 2026 paper tracking
 
@@ -752,13 +754,12 @@ cannot promote, price a prop, or hide the missing Phase 4 dependency. Running a 
 family evaluation still requires a regenerated Phase 4.2 model card backed by
 qualifying timestamp-matched game evidence and matching immutable score draws.
 
-Passing, rushing, receiving, kicking, and touchdown pricing contracts are now
-implemented independently. The defensive source audit accepts PBP-derived outcome
-labels for all four base provider markets, and the chronological defensive
-opportunity baseline now passes its real implementation gates, and the defensive
-coupling extension passes its synthetic conservation contract. The next dependency
-is the defensive pricing contract. Every family must independently
-review calibration, CRPS/pinball loss, interval coverage, tails,
+Passing, rushing, receiving, kicking, touchdown, and defensive pricing contracts
+are now implemented independently. The defensive source audit accepts PBP-derived
+outcome labels for all four base provider markets, the chronological defensive
+opportunity baseline passes its real implementation gates, and defensive coupling
+passes its synthetic conservation contract. Every family must independently review
+calibration, CRPS/pinball loss, interval coverage, tails,
 identity/availability, and line-range behavior. No family may acquire prices without
 an approved provider budget, infer a missing price from nflverse, generalize another
 family's result, select a real wager, or add wager placement.

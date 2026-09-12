@@ -72,10 +72,10 @@ The chronological defensive opportunity extension now uses defensive snap
 participation and these accepted labels; its real 2023–2024 holdouts pass the
 predeclared implementation gates. The Phase 5.2 defensive extension also couples
 interceptions to opponent pass-interception draws, sacks to opponent pass volume,
-and tackle volume to simulated plays and defensive participation. Only synthetic
-implementation evidence is accepted, so the next step is the independently gated
-four-market pricing evaluator.
+and tackle volume to simulated plays and defensive participation. The independently
+gated four-market pricing evaluator now exists, but only synthetic implementation
+evidence is accepted and no timestamp-matched defensive quote cohort exists.
 
-Until coupling, pricing, and prospective price evidence exist, defensive family
-readiness and promotion remain false. Neither a label audit nor an opportunity
-baseline is a betting model.
+Until real coupling, calibration, and prospective price evidence exist, defensive
+family readiness and promotion remain false. Neither a label audit nor an
+opportunity baseline is a betting model.

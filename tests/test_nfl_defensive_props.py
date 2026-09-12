@@ -220,6 +220,19 @@ def test_committed_phase5_3_card_records_pricing_boundary() -> None:
     assert card["promotion"]["eligible"] is False
     assert card["provider_usage"]["paid_credits_used"] == 0
 
+    prop_card = json.loads(
+        (
+            root
+            / "docs/model-cards/nfl-defensive-props-v0.1.0-readiness.json"
+        ).read_text()
+    )
+    assert prop_card["implementation_gate_decision"]["passes_all"] is True
+    assert set(prop_card["defensive_markets"]) == set(NFL_DEFENSIVE_MARKETS)
+    assert prop_card["defensive_coupling_dependency"]["eligible"] is False
+    assert prop_card["family_readiness"]["defensive"] is False
+    assert prop_card["promotion"]["eligible"] is False
+    assert prop_card["provider_usage"]["paid_credits_used"] == 0
+
 
 def _run(
     *,

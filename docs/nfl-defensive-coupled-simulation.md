@@ -72,6 +72,7 @@ The current committed Phase 5.2 synthetic artifact is not stored in the reposito
 so this example requires a locally reproduced, hash-matched upstream draw artifact
 and readiness record. It makes no network request and spends no provider credits.
 
-The next independent change is the four-market defensive pricing contract. That
-contract must remain unqualified until Phase 4 real score draws, defensive outcome
-calibration, and timestamp-matched provider quotes all pass their own gates.
+The four-market defensive pricing contract now consumes the hash-bound player
+draws. It remains unqualified until Phase 4 real score draws, defensive outcome
+calibration, and timestamp-matched provider quotes all pass their own gates. See
+[the defensive pricing contract](nfl-defensive-props.md).

@@ -171,6 +171,37 @@ def test_cli_reads_local_duckdb_and_uses_no_provider(tmp_path: Path) -> None:
     assert (output / "predictions.csv").exists()
 
 
+def test_committed_readiness_card_records_development_evidence_only() -> None:
+    root = Path(__file__).resolve().parents[1]
+    card = json.loads(
+        (
+            root
+            / "docs/model-cards/nfl-phase4-calibration-challenger-v0.1.0-readiness.json"
+        ).read_text()
+    )
+
+    assert card["evidence_kind"] == "retrospective_development_only"
+    assert card["source_provenance"]["implementation_commit"] == (
+        "154e455ed59ea629a9fd6a76ec3ef422c822e9c8"
+    )
+    assert card["method"]["raw_probability_weight"] == 0.9
+    assert card["method"]["locked_for_next_prospective_evaluation"] is True
+    assert all(
+        fold["passes_all_development_gates"]
+        for fold in card["chronological_folds"]
+    )
+    assert card["retrospective_development_gate"]["passes_all"] is True
+    assert (
+        card["retrospective_development_gate"]["phase4_qualification_granted"]
+        is False
+    )
+    assert card["phase4_readiness"]["eligible"] is False
+    assert card["promotion"]["eligible"] is False
+    assert card["promotion"]["stake_units"] == 0
+    assert card["provider_usage"]["provider_requests_made"] == 0
+    assert card["provider_usage"]["paid_credits_used"] == 0
+
+
 def _run(
     *,
     frame: pd.DataFrame | None = None,

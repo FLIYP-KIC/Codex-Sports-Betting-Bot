@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "readiness_version": "nfl-phase4-calibration-challenger-v0.1.0",
+  "audit_date": "2026-09-12",
+  "challenger_version": "nfl-phase4-calibration-challenger-v0.1.0",
+  "evidence_kind": "retrospective_development_only",
+  "operating_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "source_provenance": {
+    "implementation_commit": "154e455ed59ea629a9fd6a76ec3ef422c822e9c8",
+    "branch": "codex/nfl-phase4-calibration-challenger",
+    "baseline_audit_pull_request": "https://github.com/FLIYP-KIC/Codex-Sports-Betting-Bot/pull/52",
+    "base_model_name": "nfl-game-distribution-ensemble",
+    "base_model_version": "0.1.0",
+    "feature_version": "nfl-game-pregame-v0.1.0",
+    "canonical_training_frame_sha256": "17efe126fb5d579abf4ae223108a08ad9876e6a09cd34633e400b09dd557b5f7"
+  },
+  "method": {
+    "name": "calibration_season_home_base_rate_shrinkage",
+    "raw_probability_weight": 0.9,
+    "prior_season_home_base_rate_weight": 0.1,
+    "away_tie_ratio_policy": "preserve_raw_conditional_ratio",
+    "selection_disclosure": "The 90/10 weight was selected after inspecting 2024-2025 and those seasons are not untouched confirmation evidence.",
+    "locked_for_next_prospective_evaluation": true
+  },
+  "gate_contract": {
+    "minimum_holdout_games": 200,
+    "maximum_moneyline_home_ece": 0.08,
+    "maximum_multiclass_brier_regression": 0.01,
+    "maximum_log_loss_regression": 0.02,
+    "probability_simplex_required": true,
+    "zero_stake_required": true
+  },
+  "chronological_folds": [
+    {
+      "holdout_season": 2024,
+      "train_end_season": 2022,
+      "train_games": 1823,
+      "calibration_season": 2023,
+      "calibration_games": 272,
+      "holdout_games": 272,
+      "calibration_home_win_base_rate": 0.5551470588235294,
+      "raw_moneyline_home_ece": 0.07096813725490199,
+      "challenger_moneyline_home_ece": 0.07079132785467127,
+      "multiclass_brier_delta": 0.0028665138761107545,
+      "log_loss_delta": 0.0028692393239904135,
+      "passes_all_development_gates": true
+    },
+    {
+      "holdout_season": 2025,
+      "train_end_season": 2023,
+      "train_games": 2095,
+      "calibration_season": 2024,
+      "calibration_games": 272,
+      "holdout_games": 272,
+      "calibration_home_win_base_rate": 0.5330882352941176,
+      "raw_moneyline_home_ece": 0.09416176470588238,
+      "challenger_moneyline_home_ece": 0.07401126730103808,
+      "multiclass_brier_delta": 0.001135113809642374,
+      "log_loss_delta": 0.002282753169684515,
+      "passes_all_development_gates": true
+    }
+  ],
+  "retrospective_development_gate": {
+    "passes_all": true,
+    "decision": "candidate_locked_for_prospective_evaluation",
+    "phase4_qualification_granted": false
+  },
+  "artifact_review": {
+    "raw_artifact_location": "data/artifacts/nfl-phase4-calibration-challenger-v0.1.0-154e455 (local, not committed)",
+    "simulation_samples": 3000,
+    "serialized_model_written": false,
+    "sportsbook_prices_used": false,
+    "nflverse_schedule_lines_used_as_prices": false,
+    "input_manifest_sha256": "e8bb0edc23e79305aa0d5e16dc14ab69d9915a1142906cfae096805c14032905",
+    "prediction_frame_sha256": "c0b944857c45f658d072f24dfed7f5da99d1c34b0c26885e5382894fa08a2c98",
+    "file_sha256": {
+      "input_manifest.json": "1b525adcadc48d2e6f374c136897026965c2af9bbd511039f3ef84727c46e396",
+      "metrics.json": "337e07add6fee05cef8db790951d0d552057e6270f9ed1f7e6b7195817b2839d",
+      "predictions.csv": "216bd865b190c5b964ce98d3b1bde2f2a7e691039a482550a3a563c8ddecb6ae",
+      "provenance.json": "36246623b0d761d14acfbef248bbb6dab819ca9660e7901d8f2596919786ab8c"
+    }
+  },
+  "phase4_readiness": {
+    "eligible": false,
+    "decision": "do_not_promote",
+    "blockers": [
+      "The weight was selected during retrospective development, so the 2024-2025 folds are not untouched confirmation seasons.",
+      "No real timestamp-matched Phase 3 v0.2 context and sportsbook artifact set exists for these folds.",
+      "The locked challenger has not completed prospective 2026 evaluation.",
+      "Operational shadow integration has not bound this challenger to a new immutable prospective cohort."
+    ]
+  },
+  "promotion": {
+    "eligible": false,
+    "decision": "do_not_promote",
+    "stakes_enabled": false,
+    "stake_units": 0,
+    "automated_wager_placement": false
+  },
+  "provider_usage": {
+    "provider_requests_made": 0,
+    "paid_credits_used": 0
+  },
+  "reproduction_command": "uv run nfl-bot calibration-challenger --duckdb-path data/nfl/nfl_betting.duckdb --output-dir data/artifacts/nfl-phase4-calibration-challenger-v0.1.0-154e455"
+}

@@ -58,13 +58,13 @@ reverting application code; immutable audit rows are retained rather than delete
 Any paid context source in Phase 3 or provider spend in Phase 6 is a deliberate
 pause point for credentials, terms, and a hard budget.
 
-### Current Week 1 status — September 11, 2026
+### Current Week 1 status — September 12, 2026
 
 | Phase | Implementation | Real evidence / operating status |
 | --- | --- | --- |
 | 2 | Complete | Immutable featured and prop capture proved live; broader recurring capture still requires a new exact cap. |
 | 3 | Complete for registered sources | Full 2026 venue registry is active; nflverse injury/depth and Open-Meteo weather are collecting prospectively. Official game-day inactives remain missing. |
-| 4 | Evaluation stack complete; qualifying v0.2 model incomplete | The 2016–2025 public baseline audit is reproducible, but the 2025 holdout misses the ECE gate and historical point-in-time prices/context do not exist. |
+| 4 | Evaluation stack and retrospective calibration challenger complete; qualifying v0.2 model incomplete | A locked 90/10 prior-season base-rate shrinkage rule clears the development-only ECE and non-inferiority checks on 2024–2025, but it was selected after those seasons were inspected. Historical point-in-time prices/context still do not exist, and prospective confirmation has not completed. |
 | 5.1 | Historical offensive and defensive opportunity baselines accepted | Real 2022–2024 offensive and defensive opportunity research passes its implementation gates; current weekly player-stat releases are unavailable after 2024. |
 | 5.2 | Offensive and defensive coupled simulator implementations complete | Defensive conservation checks pass on synthetic evidence; real qualification remains blocked by the Phase 4 game-environment card. |
 | 5.3 | All six base-family pricing contracts complete | Passing, rushing, receiving, kicking, touchdown, and defensive remain zero-stake and statistically unqualified on real timestamp-matched draws. |
@@ -462,6 +462,31 @@ Likewise, injury/depth records first fetched in 2026 cannot be backdated. The
 hash-bound [multi-season audit](model-cards/nfl-v0.1-multiseason-baseline-audit.json)
 therefore classifies both folds as baseline diagnostics only and keeps Phase 4
 ineligible.
+
+### Phase 4 retrospective calibration challenger
+
+The v0.1 baseline now has a deterministic moneyline calibration challenger. For
+each holdout it refits the base model using seasons through `Y - 2`, estimates the
+home-win base rate using only calibration season `Y - 1`, and shrinks the raw home
+probability 10% toward that prior-season rate. The remaining probability mass
+preserves the raw conditional away/tie ratio. Holdout outcomes never affect that
+holdout's predictions.
+
+| Holdout | Raw home ECE | Challenger home ECE | Brier delta | Log-loss delta | Development gates |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 2024 | 0.07097 | 0.07079 | +0.00287 | +0.00287 | Pass |
+| 2025 | 0.09416 | 0.07401 | +0.00114 | +0.00228 | Pass |
+
+Both 272-game folds clear the 0.08 home-ECE ceiling and remain within the 0.01
+Brier and 0.02 log-loss non-inferiority limits. This is useful model-development
+evidence, not an independent confirmation result: the 90/10 weight was chosen
+after reviewing 2024–2025. The rule is now frozen for the next prospective cohort,
+where it must be evaluated without retuning.
+
+The challenger uses no sportsbook prices, does not repair the missing historical
+v0.2 context/market artifact set, and cannot qualify Phase 4 or unlock Phase 5.2.
+Its [readiness record](model-cards/nfl-phase4-calibration-challenger-v0.1.0-readiness.json)
+and [evaluation contract](nfl-phase4-calibration-challenger.md) remain zero-stake.
 
 ## Phase 5 — opportunity-first player distributions
 

@@ -19,6 +19,11 @@ from nfl_betting_bot.context import (
     ingest_nfl_context_snapshot,
     list_nfl_context_sources,
 )
+from nfl_betting_bot.calibration_challenger import (
+    NFLCalibrationChallengerConfig,
+    run_nfl_calibration_challenger,
+    save_nfl_calibration_challenger_artifacts,
+)
 from nfl_betting_bot.coupled_simulation import (
     NFL_COUPLED_EVIDENCE_KINDS,
     NFLCoupledSimulationConfig,
@@ -2103,6 +2108,61 @@ def build_feature_mart(
         end_season=end_season,
     )
     typer.echo(json.dumps(feature_mart_payload(result), indent=2))
+
+
+@app.command("calibration-challenger")
+def calibration_challenger(
+    duckdb_path: Path = typer.Option(
+        Path("data/nfl/nfl_betting.duckdb"), exists=True, dir_okay=False
+    ),
+    output_dir: Path = typer.Option(..., file_okay=False),
+    test_season: list[int] = typer.Option([], "--test-season"),
+    simulation_samples: int = typer.Option(3000, min=250),
+    raw_probability_weight: float = typer.Option(0.90, min=0.0, max=1.0),
+    maximum_moneyline_home_ece: float = typer.Option(0.08, min=0.0, max=1.0),
+    maximum_multiclass_brier_regression: float = typer.Option(
+        0.01, min=0.0, max=1.0
+    ),
+    maximum_log_loss_regression: float = typer.Option(0.02, min=0.0, max=1.0),
+    minimum_holdout_games: int = typer.Option(200, min=25),
+) -> None:
+    """Evaluate the locked Phase 4 calibration challenger without provider I/O."""
+
+    source_commit = _git_commit()
+    if source_commit is None:
+        raise typer.BadParameter("an exact Git source commit is required")
+    result = run_nfl_calibration_challenger(
+        load_nfl_feature_mart(duckdb_path),
+        config=NFLCalibrationChallengerConfig(
+            test_seasons=tuple(test_season or (2024, 2025)),
+            simulation_samples=simulation_samples,
+            raw_probability_weight=raw_probability_weight,
+            maximum_moneyline_home_ece=maximum_moneyline_home_ece,
+            maximum_multiclass_brier_regression=maximum_multiclass_brier_regression,
+            maximum_log_loss_regression=maximum_log_loss_regression,
+            minimum_holdout_games=minimum_holdout_games,
+        ),
+        source_commit=source_commit,
+    )
+    artifacts = save_nfl_calibration_challenger_artifacts(result, output_dir)
+    typer.echo(
+        json.dumps(
+            {
+                "challenger_version": result.metrics["challenger_version"],
+                "evidence_kind": result.metrics["evidence_kind"],
+                "folds": result.metrics["folds"],
+                "retrospective_development_gate": result.metrics[
+                    "retrospective_development_gate"
+                ],
+                "phase4_readiness": result.metrics["phase4_readiness"],
+                "promotion": result.metrics["promotion"],
+                "artifacts": artifacts.__dict__,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+        )
+    )
 
 
 @app.command("train-game-model")

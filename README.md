@@ -204,6 +204,13 @@ nfl-bot train-game-model \
   --duckdb-path data/nfl/nfl_betting.duckdb \
   --output-dir data/artifacts/models
 
+# Refit the v0.1 baseline chronologically and evaluate the locked 90/10
+# moneyline-calibration challenger. This uses only local nflverse-derived data,
+# writes zero-stake diagnostics, and does not qualify Phase 4.
+nfl-bot calibration-challenger \
+  --duckdb-path data/nfl/nfl_betting.duckdb \
+  --output-dir data/artifacts/nfl-phase4-calibration-challenger-v0.1.0
+
 # Assemble and evaluate stored Phase 4 evidence; all preparation is provider-free.
 nfl-bot phase4-evidence-status --start-season 2020 --end-season 2025
 

@@ -71,6 +71,11 @@ pause point for credentials, terms, and a hard budget.
 | 6.1 | Complete and activated for bounded micro-cohorts | The Week 1 SF–LA featured and passing cohorts completed 3 requests for 11 credits. The full-season cohort remains unauthorized. |
 | 6.2 | In progress through the season | Calibration, CLV, availability, drawdown, and outcome gates need prospective samples across weeks; they cannot be completed before the cohort matures. |
 
+The six-family [Phase 6 readiness ledger](nfl-prop-readiness-ledger.md) now verifies
+that all 22 base prop markets have implementation contracts while zero families
+have qualifying real timestamp-matched evidence. It is planning-only and cannot
+authorize provider spend.
+
 ## Phase 2 — timestamped NFL market snapshots
 
 ### Goal
@@ -746,6 +751,10 @@ adapter without weakening Phase 6.1:
 
 Activation still requires an exact bounded cohort and owner-approved cap. The
 2,448-credit full-season ceiling is not implicitly authorized.
+
+The six-family readiness audit is now an additional zero-I/O Phase 6.1 control. It
+hashes the six Phase 5.3 cards, rejects family or market drift, and reports capture
+planning separately from real-evidence readiness and provider authorization.
 
 ## Phase 5.3 handoff dependency
 

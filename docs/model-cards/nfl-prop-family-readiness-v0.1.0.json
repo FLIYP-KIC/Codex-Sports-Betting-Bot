@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "readiness_version": "nfl-prop-family-readiness-v0.1.0",
+  "artifact_id": "nfl-prop-family-readiness-v0.1.0/audit-20260912",
+  "audit_at": "2026-09-12T01:20:00Z",
+  "operating_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "source_provenance": {
+    "implementation_commit": "aa74a5a5d68ce614c7d6c5a9e4e6a92562bfece8",
+    "branch": "codex/nfl-phase6-prop-readiness",
+    "reproduced_ledger_sha256": "bf3e92c03528cccd48f33a8c839f28515f84145842ee7db308c402f9490415b9"
+  },
+  "family_audit": {
+    "family_count": 6,
+    "market_count": 22,
+    "family_implementations_complete": true,
+    "families_with_qualified_real_evidence": 0,
+    "all_families_real_evidence_ready": false,
+    "phase6_2_family_input_ready": false,
+    "phase6_2_complete": false
+  },
+  "family_market_counts": {
+    "passing": 5,
+    "rushing": 2,
+    "receiving": 2,
+    "kicking": 3,
+    "touchdown": 6,
+    "defensive": 4
+  },
+  "snapshot_roles": [
+    "open",
+    "t72",
+    "t24",
+    "t90",
+    "t30",
+    "t5",
+    "close"
+  ],
+  "implementation_gate_decision": {
+    "passes_all": true,
+    "decision": "six_family_readiness_audit_accepted",
+    "scope": "zero_io_planning_and_status_only",
+    "passed_checks": [
+      "exact_six_family_set",
+      "exact_22_market_registry",
+      "family_version_and_market_drift_rejection",
+      "typed_dependency_and_real_evidence_decisions",
+      "semantic_output_hash",
+      "create_once_output",
+      "permanent_zero_stake_and_no_promotion_boundary",
+      "zero_provider_database_and_network_io"
+    ]
+  },
+  "capture_boundary": {
+    "eligible_for_zero_io_cohort_planning": true,
+    "provider_activation_authorized": false,
+    "authorization_required": true,
+    "authorized_market_keys": [],
+    "hard_credit_budget": 0,
+    "provider_requests_made": 0,
+    "paid_credits_used": 0,
+    "decision": "plan_only_new_exact_authorization_required"
+  },
+  "model_completion_boundary": {
+    "phase4_real_point_in_time_model_qualified": false,
+    "phase5_3_family_implementations_complete": true,
+    "phase5_3_real_family_evidence_complete": false,
+    "phase6_1_collection_protocol_complete": true,
+    "phase6_2_prospective_evidence_complete": false
+  },
+  "promotion": {
+    "eligible": false,
+    "decision": "do_not_promote",
+    "stakes_enabled": false,
+    "stake_units": 0,
+    "automated_wager_placement": false,
+    "blockers": [
+      "No family has qualified real timestamp-matched evidence.",
+      "Phase 4.2 does not have a qualifying point-in-time game-environment card.",
+      "Phase 6.2 calibration, CLV, availability, drawdown, and subgroup evidence is incomplete.",
+      "No new exact provider market/event/role cap is authorized by this record."
+    ]
+  },
+  "provider_usage": {
+    "audit_provider_requests": 0,
+    "database_queries": 0,
+    "network_requests": 0,
+    "paid_credits_used": 0
+  },
+  "reproduction": {
+    "contract_tests": "uv run pytest -q tests/test_nfl_prop_readiness.py",
+    "offline_cli": "uv run nfl-bot prop-readiness-ledger --as-of 2026-09-12T01:20:00Z --output-file <create-once-local-path>",
+    "serialized_model_written": false
+  },
+  "next_boundary": "Repair Phase 4 with genuinely point-in-time inputs and operate separately authorized micro-cohorts long enough to complete Phase 6.2 evidence gates."
+}

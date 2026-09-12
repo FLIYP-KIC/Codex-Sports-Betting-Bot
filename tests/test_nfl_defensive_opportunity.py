@@ -211,6 +211,25 @@ def test_defensive_opportunity_cli_reads_local_files_only(tmp_path: Path) -> Non
     assert (output / "player_predictions.csv").exists()
 
 
+def test_committed_readiness_card_accepts_only_the_offline_dependency() -> None:
+    card = json.loads(
+        (
+            Path(__file__).parents[1]
+            / "docs/model-cards/nfl-defensive-opportunity-v0.1.0-readiness.json"
+        ).read_text()
+    )
+
+    assert card["readiness_decision"]["defensive_opportunity_input_accepted"] is True
+    assert card["readiness_decision"]["phase5_2_eligible"] is False
+    assert card["gate_results"]["passes_all"] is True
+    assert card["phase5_dependencies"]["coupled_defensive_player_draws_available"] is False
+    assert card["phase5_dependencies"]["defensive_pricing_contract_available"] is False
+    assert card["family_readiness"]["defensive"] is False
+    assert card["promotion"]["eligible"] is False
+    assert card["provider_usage"]["paid_credits_used"] == 0
+    assert len(card["source_provenance"]["implementation_commit"]) == 40
+
+
 def _build(frames: dict[str, pd.DataFrame] | None = None):
     values = frames or _frames()
     return build_nfl_defensive_opportunity_labels(

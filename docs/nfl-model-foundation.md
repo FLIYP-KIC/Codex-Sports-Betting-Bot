@@ -212,6 +212,14 @@ Its 2023 and 2024 expanding holdouts pass the predeclared opportunity research
 checks, but the card keeps Phase 5.2 blocked on the unqualified Phase 4 game
 environment, conditional efficiency, and joint simulation.
 
+The defensive Phase 5.1 extension uses weekly defender candidates, unique PFR-to-
+GSIS snap identity, and accepted PBP labels to predict participation, primary role,
+defensive snaps, and per-snap rates for interceptions, sacks, solo tackles, and
+tackles plus assists. Its hash-pinned 2023–2024 expanding holdouts pass the
+implementation gates across 41,543 rows. The result is an offline research input,
+not a coupled draw or priced prop; see
+[the defensive opportunity readiness card](model-cards/nfl-defensive-opportunity-v0.1.0-readiness.json).
+
 Phase 5.2 adds a conditional-efficiency hierarchy and deterministic joint player
 simulation. It consumes only allowlisted Phase 5.1 prediction fields and explicit
 Phase 4 score draws hash-bound to a model card. Simulated pace, margin, and total

@@ -1,0 +1,215 @@
+{
+  "schema_version": 1,
+  "model_card_version": "nfl-defensive-opportunity-readiness-v0.1.0",
+  "artifact_id": "nfl-defensive-opportunity-v0.1.0/2022-2024-expanding-holdouts-20260911",
+  "evaluated_at": "2026-09-12T00:26:50Z",
+  "label_version": "nfl-defensive-opportunity-label-v0.1.0",
+  "source_defensive_label_version": "nfl-defensive-pbp-label-v0.1.0",
+  "model_version": "nfl-defensive-opportunity-baseline-v0.1.0",
+  "operating_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "source_provenance": {
+    "implementation_commit": "3dcb8739fdcddc71b34be00e900ba3cfb9be753d",
+    "branch": "codex/nfl-phase5-defensive-opportunity",
+    "asset_file_sha256": {
+      "schedules/games.parquet": "c54893a727a2806dc834bbd9f09dfea8ad4f93978e3d92f54acfbdc1f66339ea",
+      "players/players.parquet": "cbbe55377a6c6565687e9319be1b584f5d0b397205629b10433f849f7fd5b212",
+      "weekly_rosters/2022/roster_weekly_2022.parquet": "063c0da93f612811e1c4a4c12727a56fd2716197864795f15aa2f10a591b00c0",
+      "weekly_rosters/2023/roster_weekly_2023.parquet": "0fa5abf9b462a087ecb17f3268ed7233ce9935e95d77be94ad6bac66adf8e281",
+      "weekly_rosters/2024/roster_weekly_2024.parquet": "4b144e8eda5a159f36037b02e8b7d5a7861acb65b0816b0a063244992038dcf8",
+      "snap_counts/2022/snap_counts_2022.parquet": "3cfde83eb6d859e3477aba4238fa2fb8e0592a5fc5ab8b26128fce085d4b7fea",
+      "snap_counts/2023/snap_counts_2023.parquet": "97873cab365dfb39286bc1de3ac772fa4b51f09cce52ae5f8317e006cc007f62",
+      "snap_counts/2024/snap_counts_2024.parquet": "9ec66a0c755939b329d4eba3f90e716bb874b5a6544f325ba220f003991ff99f",
+      "pbp/2022/play_by_play_2022.parquet": "931121d8897779d7944e2a293e92ed8799c8e5cceef84096ac42339003fedc09",
+      "pbp/2023/play_by_play_2023.parquet": "bd3484731408def6b0ec93225bba2bd7b2c65769ca707a2b9444d891abdc6776",
+      "pbp/2024/play_by_play_2024.parquet": "3fd2896bc0b911b615142d2f1fabae54a4bbba5ab7b73b28187b118ef8af6a3b"
+    },
+    "canonical_source_frame_sha256": {
+      "pbp_defensive_labels": "571394aa991e9801bd33c6ebf9800085fda50ec5d20e30d342033012232967e4",
+      "players": "fdfb9c9fff808d269ea7efb90cd2b3f3d3b002d69b5a01742b0285340910a2e5",
+      "schedules": "c9c5e53d9b9f65a6005819d714b5c6cc7f23fed7cfcdb0bfa064c60d623beb2a",
+      "snap_counts": "f5bec428bb865947a95acd796a95a610bd291c28539b8103b7e27b425b43a0ed",
+      "weekly_rosters": "1bde09595db5da369da1249501d93cb32526987a304fe4c7c43d2333fc60698d"
+    },
+    "derived_frame_sha256": {
+      "player_labels": "1c51c9e4a03eacf9cca51cd5b1ebf3b474e7562979ea77901752138a8393ed86",
+      "player_predictions": "98e842386a2d6eba86fba022714683e6b43e964a2b72b144ca49e835759bd8dd",
+      "split_manifest": "680b2ad997ef082d7eddc4e6b4359adcf478f4edde59bf59707df7b881d95c5e"
+    },
+    "local_artifact_sha256": {
+      "metrics.json": "abd4cf49c0f59403713b937c38af95fc8598a4a026f569286ad9b081b70f2f4c",
+      "player_labels.csv": "7ee0a84f6625a4de960e7684f8d8672d3ec089b7a9f0e00c273fa0843675bd11",
+      "player_predictions.csv": "ab7de418c6a727488aac8ed95f4cfe4d4fbee0b8ddd763253bf6fef3cc9ca59b",
+      "quarantines.csv": "e97934fb52dffd5eec94371ce0ba95417fdf4e6c475ef4c29e047f4334b2d3ce",
+      "split_manifest.json": "a01871b2a5edec3f76d8453acbfbfe14d673cc08aad9b9d0c78d3a3dd46324e8",
+      "provenance.json": "ed7c71af6d6ea4f538d21ecefe170b9a13310d7ffb3b7b398a4d32c361368bed"
+    }
+  },
+  "evaluation_contract": {
+    "training_seasons": [
+      2022,
+      2023
+    ],
+    "untouched_test_seasons": [
+      2023,
+      2024
+    ],
+    "folds": [
+      {
+        "test_season": 2023,
+        "train_seasons": [
+          2022
+        ],
+        "train_rows": 20477,
+        "test_rows": 20539,
+        "test_outcomes_used_for_fit": false
+      },
+      {
+        "test_season": 2024,
+        "train_seasons": [
+          2022,
+          2023
+        ],
+        "train_rows": 41016,
+        "test_rows": 21004,
+        "test_outcomes_used_for_fit": false
+      }
+    ],
+    "position_groups": [
+      "DB",
+      "DL",
+      "LB"
+    ],
+    "pregame_candidate_source": "nflverse weekly roster player-game rows",
+    "participation_label": "positive mapped defensive snaps",
+    "primary_role_label": "mapped defensive snap share at least 0.50",
+    "market_outcome_source": "accepted non-special-teams nflverse PBP attribution",
+    "test_outcome_mutation_invariance_tested": true
+  },
+  "predeclared_gates": {
+    "minimum_train_rows": 1000,
+    "minimum_train_position_rows": 250,
+    "minimum_test_rows": 500,
+    "maximum_active_brier": 0.25,
+    "maximum_primary_role_brier": 0.25,
+    "minimum_prediction_availability": 0.95,
+    "minimum_interval_80_coverage": 0.65,
+    "maximum_snap_interval_80_coverage": 0.95,
+    "maximum_identity_quarantine_rate": 0.02
+  },
+  "real_evidence": {
+    "test_player_rows": 41543,
+    "test_quarantined_rows": 229,
+    "identity_quarantine_rate": 0.005482141147179929,
+    "prediction_availability": 1.0,
+    "active": {
+      "brier": 0.20758107922131994,
+      "actual_rate": 0.508075969477409,
+      "predicted_rate": 0.552537043200446
+    },
+    "primary_role": {
+      "brier": 0.1559190269392234,
+      "actual_rate": 0.2859928267096743,
+      "predicted_rate": 0.31988346946779966
+    },
+    "defense_snaps": {
+      "mae": 16.651364841319005,
+      "rmse": 20.76854107432931,
+      "interval_80_coverage": 0.7420504056038322,
+      "actual_mean": 18.90823965529692,
+      "predicted_mean": 21.131050774777915
+    },
+    "market_counts": {
+      "defensive_interceptions": {
+        "mae": 0.04034535187020841,
+        "rmse": 0.14557248042811005,
+        "interval_80_coverage": 0.98457020436656
+      },
+      "sacks": {
+        "mae": 0.11245214844947403,
+        "rmse": 0.2677913504550755,
+        "interval_80_coverage": 0.9706328382639674
+      },
+      "solo_tackles": {
+        "mae": 0.9885522229938918,
+        "rmse": 1.3911448864558575,
+        "interval_80_coverage": 0.9292299545049707
+      },
+      "tackles_assists": {
+        "mae": 1.663824503993858,
+        "rmse": 2.2778489905597707,
+        "interval_80_coverage": 0.8995498639963412
+      }
+    },
+    "quarantine_reasons": {
+      "defender_game_missing_from_weekly_roster": 13,
+      "missing_or_unknown_gsis_identity": 202,
+      "missing_pfr_identity_mapping": 1,
+      "positive_defensive_stat_without_defensive_snap": 13
+    }
+  },
+  "gate_results": {
+    "passes_all": true,
+    "identity_quarantine_rate": true,
+    "active_probability_availability": true,
+    "active_brier": true,
+    "primary_role_brier": true,
+    "defense_snap_prediction_availability": true,
+    "defense_snap_interval_80_coverage": true,
+    "all_market_target_checks": true
+  },
+  "readiness_decision": {
+    "defensive_opportunity_input_accepted": true,
+    "scope": "offline_phase5_1_research_input_only",
+    "phase5_2_eligible": false
+  },
+  "phase5_dependencies": {
+    "historical_label_source_accepted": true,
+    "pregame_defensive_opportunity_baseline_available": true,
+    "prospective_official_inactive_truth_available": false,
+    "coupled_defensive_player_draws_available": false,
+    "defensive_pricing_contract_available": false,
+    "timestamp_matched_defensive_quote_cohort_available": false
+  },
+  "family_readiness": {
+    "passing": false,
+    "rushing": false,
+    "receiving": false,
+    "kicking": false,
+    "touchdown": false,
+    "defensive": false
+  },
+  "provider_usage": {
+    "evaluation_provider_requests": 0,
+    "new_public_nflverse_downloads": 6,
+    "sportsbook_requests": 0,
+    "paid_credits_used": 0
+  },
+  "limitations": [
+    "Historical weekly roster files are candidate spines and do not prove a timestamped official inactive list was available at a specific pregame cutoff.",
+    "The baseline uses prior-season player and position-group history; it does not yet use depth, injury, opponent, coordinator, or within-season trend features.",
+    "Per-snap market rates are coupling inputs, not calibrated defensive prop probabilities.",
+    "Rare interception and sack intervals are conservative and their high coverage does not establish price calibration.",
+    "Rows with positive defensive statistics but zero mapped defensive snaps are quarantined rather than forced into a per-snap model."
+  ],
+  "promotion": {
+    "eligible": false,
+    "decision": "do_not_promote",
+    "stake_units": 0,
+    "blockers": [
+      "Phase 4.2 game-environment readiness remains blocked.",
+      "Phase 5.2 does not emit coupled defensive player draws.",
+      "No defensive pricing/calibration contract or timestamp-matched prospective cohort exists.",
+      "No wagering path is authorized or implemented."
+    ]
+  },
+  "reproduction": {
+    "command": "uv run nfl-bot defensive-opportunity-benchmarks --schedules-file data/nflverse/schedules/games.parquet --weekly-rosters-file data/nflverse/weekly_rosters/2022/roster_weekly_2022.parquet --weekly-rosters-file data/nflverse/weekly_rosters/2023/roster_weekly_2023.parquet --weekly-rosters-file data/nflverse/weekly_rosters/2024/roster_weekly_2024.parquet --players-file data/nflverse/players/players.parquet --snap-counts-file data/nflverse/snap_counts/2022/snap_counts_2022.parquet --snap-counts-file data/nflverse/snap_counts/2023/snap_counts_2023.parquet --snap-counts-file data/nflverse/snap_counts/2024/snap_counts_2024.parquet --pbp-file data/nflverse/pbp/2022/play_by_play_2022.parquet --pbp-file data/nflverse/pbp/2023/play_by_play_2023.parquet --pbp-file data/nflverse/pbp/2024/play_by_play_2024.parquet --output-dir data/artifacts/nfl-defensive-opportunity-v0.1.0 --evidence-kind real_nflverse --test-season 2023 --test-season 2024",
+    "contract_tests": "uv run pytest -q tests/test_nfl_defensive_opportunity.py tests/test_nfl_defensive_labels.py tests/test_nfl_opportunity.py",
+    "raw_artifact_location": "data/artifacts/nfl-defensive-opportunity-v0.1.0 (local, not committed)",
+    "serialized_model_written": false
+  },
+  "next_pr": "codex/nfl-phase5-defensive-coupling",
+  "next_pr_boundary": "Add defense-aware team-play volume and coupled defender participation, snap, sack, interception, and tackle draws to Phase 5.2 before defining any defensive pricing contract."
+}

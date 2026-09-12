@@ -37,6 +37,7 @@
       "player_predictions": "98e842386a2d6eba86fba022714683e6b43e964a2b72b144ca49e835759bd8dd",
       "split_manifest": "680b2ad997ef082d7eddc4e6b4359adcf478f4edde59bf59707df7b881d95c5e"
     },
+    "coupling_projection_sha256": "b61c30693b6593ff43d98836b21d8c3dfc9daa8c4dda59a884eabf8e11844679",
     "local_artifact_sha256": {
       "metrics.json": "abd4cf49c0f59403713b937c38af95fc8598a4a026f569286ad9b081b70f2f4c",
       "player_labels.csv": "7ee0a84f6625a4de960e7684f8d8672d3ec089b7a9f0e00c273fa0843675bd11",

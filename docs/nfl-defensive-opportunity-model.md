@@ -79,6 +79,7 @@ uv run nfl-bot defensive-opportunity-benchmarks \
 
 The historical weekly-roster files are not timestamped official inactive reports.
 They are suitable for this research candidate spine, but prospective deployment
-still needs a cutoff-bound active/inactive source. Phase 5.2 also remains blocked
-by Phase 4.2 readiness and must add coupled defensive draws in a separate review
-before any defensive pricing work begins.
+still needs a cutoff-bound active/inactive source. The separately reviewed Phase
+5.2 defensive extension now supplies coupled implementation draws, but real use
+remains blocked by Phase 4.2 readiness. Defensive pricing must still be reviewed
+independently.

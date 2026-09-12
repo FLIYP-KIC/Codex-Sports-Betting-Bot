@@ -66,8 +66,8 @@ pause point for credentials, terms, and a hard budget.
 | 3 | Complete for registered sources | Full 2026 venue registry is active; nflverse injury/depth and Open-Meteo weather are collecting prospectively. Official game-day inactives remain missing. |
 | 4 | Evaluation stack complete; qualifying v0.2 model incomplete | The 2016–2025 public baseline audit is reproducible, but the 2025 holdout misses the ECE gate and historical point-in-time prices/context do not exist. |
 | 5.1 | Historical offensive and defensive opportunity baselines accepted | Real 2022–2024 offensive and defensive opportunity research passes its implementation gates; current weekly player-stat releases are unavailable after 2024. |
-| 5.2 | Coupled simulator implementation complete | Real qualification remains blocked by the Phase 4 game-environment card. |
-| 5.3 | Passing, rushing, receiving, kicking, and touchdown pricing contracts complete; defensive labels and opportunity accepted | Every family remains zero-stake and statistically unqualified on real timestamp-matched draws. Coupled defensive draws and defensive pricing are next. |
+| 5.2 | Offensive and defensive coupled simulator implementations complete | Defensive conservation checks pass on synthetic evidence; real qualification remains blocked by the Phase 4 game-environment card. |
+| 5.3 | Passing, rushing, receiving, kicking, and touchdown pricing contracts complete; defensive labels, opportunity, and coupling accepted | Every family remains zero-stake and statistically unqualified on real timestamp-matched draws. Defensive pricing is next. |
 | 6.1 | Complete and activated for bounded micro-cohorts | The Week 1 SF–LA featured and passing cohorts completed 3 requests for 11 credits. The full-season cohort remains unauthorized. |
 | 6.2 | In progress through the season | Calibration, CLV, availability, drawdown, and outcome gates need prospective samples across weeks; they cannot be completed before the cohort matures. |
 
@@ -527,7 +527,7 @@ and 1,088 team rows while retaining zero stake, zero sportsbook prices, and zero
 paid credits. That evidence accepts this baseline's research contract only; it does
 not qualify the Phase 4 dependency or authorize prop pricing.
 
-The separate defensive extension uses the same chronological boundary with weekly
+The separate defensive opportunity extension uses the same chronological boundary with weekly
 roster candidates, player identity, defensive snaps, and the accepted PBP labels.
 Its 2023 and 2024 holdouts pass every predeclared implementation gate across 41,543
 player-game rows. It emits active/primary-role probabilities, snap distributions,
@@ -535,6 +535,13 @@ and per-snap rates for all four audited markets. The result is accepted only as 
 offline Phase 5.2 input; timestamped official inactives, coupled defensive draws,
 and pricing remain unavailable. See
 [the defensive opportunity model](nfl-defensive-opportunity-model.md).
+
+The Phase 5.2 defensive extension then binds the saved opportunity projection to
+the existing offensive draws. It conserves opponent interceptions, defensive snap
+slots, sack credits including halves, and bounded solo/combined tackle credits
+through explicit residuals. Its 500-draw synthetic contract passes every invariant,
+but real coupling remains blocked by Phase 4. See
+[the defensive coupled simulation](nfl-defensive-coupled-simulation.md).
 
 ### Phase 5.2 delivered implementation contract
 
@@ -646,11 +653,12 @@ interceptions exactly and clears predeclared agreement/error gates for solo tack
 and tackles plus assists once special-teams tackles are excluded.
 
 The source-quality review is now followed by an accepted historical defensive
-opportunity baseline. Phase 5.2 still lacks coupled defensive player draws, and
-there is no defensive pricing contract or prospective quote cohort. The next stack
-must build and validate those remaining dependencies in that order. See
+opportunity baseline and a synthetic defensive coupling contract. There is still
+no defensive pricing contract or prospective quote cohort. The next stack must
+build and validate those remaining dependencies in that order. See
 [the defensive label source audit](nfl-defensive-labels.md) and
-[the defensive opportunity model](nfl-defensive-opportunity-model.md).
+[the defensive opportunity model](nfl-defensive-opportunity-model.md), plus
+[the defensive coupling contract](nfl-defensive-coupled-simulation.md).
 
 ## Phase 6 — prospective 2026 paper tracking
 
@@ -747,9 +755,9 @@ qualifying timestamp-matched game evidence and matching immutable score draws.
 Passing, rushing, receiving, kicking, and touchdown pricing contracts are now
 implemented independently. The defensive source audit accepts PBP-derived outcome
 labels for all four base provider markets, and the chronological defensive
-opportunity baseline now passes its real implementation gates. The next dependency
-is coupled defensive player draws, followed by the defensive pricing contract.
-Every family must independently
+opportunity baseline now passes its real implementation gates, and the defensive
+coupling extension passes its synthetic conservation contract. The next dependency
+is the defensive pricing contract. Every family must independently
 review calibration, CRPS/pinball loss, interval coverage, tails,
 identity/availability, and line-range behavior. No family may acquire prices without
 an approved provider budget, infer a missing price from nflverse, generalize another

@@ -103,8 +103,10 @@ chronological participation, primary-role, snap, count, and per-snap-rate
 predictions for offline Phase 5 research. Identity conflicts and positive outcomes
 without defensive snaps are quarantined. The 2022–2024 evidence uses only local
 nflverse assets and zero sportsbook credits. Historical weekly rosters are not
-timestamped official inactive reports, and coupled defensive draws remain
-unavailable.
+timestamped official inactive reports. A later Phase 5.2 extension supplies
+synthetic-contract defensive draws from these predictions and the existing
+offensive draws; it adds no source or transport and is not real calibration
+evidence.
 
 Phase 6.1 adds no new source. Its prospective planner reads canonical nflverse
 schedule identities and existing The Odds API event mappings, then dry-runs all

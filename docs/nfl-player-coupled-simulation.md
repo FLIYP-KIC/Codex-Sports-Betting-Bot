@@ -166,10 +166,18 @@ The command reads local files only. With the currently committed blocked Phase 4
 card, `real_nflverse_unqualified` is the strongest truthful classification and the
 output remains unavailable for prop pricing.
 
+## Defensive extension
+
+A separately reviewed extension now couples defensive player snaps, interceptions,
+sacks, solo tackles, and tackles plus assists to these offensive draws. It preserves
+cross-team interception identity, half sacks, snap capacity, tackle bounds, and
+explicit residuals without changing this original artifact. The accepted evidence
+is synthetic implementation evidence only; see
+[the defensive coupling contract](nfl-defensive-coupled-simulation.md).
+
 ## Next PR boundary
 
-The next model PR should validate the passing family only after a qualifying Phase 4
-draw artifact exists. It should preserve discrete completions/touchdowns and pushes,
-evaluate player and line-range calibration and tails, and consume exact stored
-timestamp-matched quotes only for economic diagnostics. It must not infer a missing
-price from nflverse or generalize a passing result to another prop family.
+Passing, rushing, receiving, kicking, and touchdown pricing contracts now exist.
+The next family contract is defensive pricing against the defensive extension's
+draws. It must keep real qualification blocked until a qualifying Phase 4 artifact
+and exact stored timestamp-matched quotes exist.

@@ -35,7 +35,11 @@ kickers. A missing snap-count mapping leaves primary role unavailable; it does n
 silently become a negative label.
 
 Routes and defensive opportunities remain explicitly unavailable because the
-approved v0.1 sources do not establish those labels at acceptable quality.
+approved original v0.1 offensive sources do not establish those labels at
+acceptable quality. The later, separately reviewed
+[defensive opportunity extension](nfl-defensive-opportunity-model.md) closes the
+historical defensive gap without changing this artifact or supplying official
+pregame inactive truth.
 
 ## Baseline distributions
 

@@ -68,12 +68,13 @@ release download is public and unauthenticated.
 
 ## Remaining defensive path
 
-The next implementation must use chronological defensive snap participation and
-these accepted labels to predict player defensive opportunity. Phase 5.2 must then
-couple interceptions to opponent pass-interception draws, sacks to opponent pass
-volume, and tackle volume to simulated plays and defensive participation. Only
-after that draw contract is independently validated should the four-market pricing
-evaluator be added.
+The chronological defensive opportunity extension now uses defensive snap
+participation and these accepted labels; its real 2023–2024 holdouts pass the
+predeclared implementation gates. Phase 5.2 must next couple interceptions to
+opponent pass-interception draws, sacks to opponent pass volume, and tackle volume
+to simulated plays and defensive participation. Only after that draw contract is
+independently validated should the four-market pricing evaluator be added.
 
-Until those dependencies exist, defensive family readiness and promotion remain
-false. A label audit is not a betting model.
+Until coupling, pricing, and prospective price evidence exist, defensive family
+readiness and promotion remain false. Neither a label audit nor an opportunity
+baseline is a betting model.

@@ -76,8 +76,7 @@ uses them with schedules, players, and weekly player stats to construct regular
 season player-game outcome labels. The weekly roster defines the candidate set;
 GSIS/PFR identity conflicts and source rows without a candidate are quarantined.
 Snap/stat presence is an observed-participation proxy, not an official game-day
-active list. Routes and defensive opportunities remain unavailable pending an
-approved source-quality contract. Evaluation reads local files only, uses no
+active list. Routes remain unavailable. Evaluation reads local files only, uses no
 sportsbook price, and spends no paid credits.
 
 Phase 5.2 reuses the local weekly player and kicking releases for conditional
@@ -97,6 +96,15 @@ defensive release ends at 2024, it is retained as a historical cross-check while
 the existing current play-by-play refresh makes the ongoing postgame source
 available. This does not supply pregame defensive opportunity predictions or
 coupled draws.
+
+The defensive opportunity extension joins weekly defender candidates to the player
+identity spine, defensive snap counts, and accepted PBP outcomes. It emits
+chronological participation, primary-role, snap, count, and per-snap-rate
+predictions for offline Phase 5 research. Identity conflicts and positive outcomes
+without defensive snaps are quarantined. The 2022–2024 evidence uses only local
+nflverse assets and zero sportsbook credits. Historical weekly rosters are not
+timestamped official inactive reports, and coupled defensive draws remain
+unavailable.
 
 Phase 6.1 adds no new source. Its prospective planner reads canonical nflverse
 schedule identities and existing The Odds API event mappings, then dry-runs all

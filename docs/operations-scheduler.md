@@ -87,7 +87,8 @@ LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) \
   docker compose --env-file .env -f infra/docker-compose.yml up -d --build
 
 docker compose --env-file .env -f infra/docker-compose.yml ps
-docker compose --env-file .env -f infra/docker-compose.yml logs -f worker scheduler
+docker compose --env-file .env -f infra/docker-compose.yml logs -f \
+  worker scheduler nflverse-scheduler
 ```
 
 The worker is available at `http://127.0.0.1:8000` by default. Postgres stays on
@@ -110,6 +111,37 @@ idempotent:
 docker compose --env-file .env -f infra/docker-compose.yml run --rm migrate
 docker compose --env-file .env -f infra/docker-compose.yml restart scheduler
 ```
+
+## NFLverse current-season refresh
+
+The separate `nflverse-scheduler` service collects only public nflverse releases;
+it does not depend on Postgres and never calls a sportsbook provider. It is disabled
+by default and enters its polling loop only when `NFLVERSE_REFRESH_ENABLED=true` is
+present in the container environment.
+
+Its schedule is game-relative postgame collection at kickoff plus 270 minutes,
+daily overnight refresh at 10:00 UTC, and a Thursday correction refresh at 13:00
+UTC. The daily and correction jobs run only inside the active NFL season window.
+Immutable run keys and reports are stored under
+`data/nflverse/current_season/<season>/`; a restart cannot repeat a completed run.
+
+```dotenv
+NFLVERSE_REFRESH_ENABLED=true
+NFLVERSE_REFRESH_SEASON=2026
+NFLVERSE_REFRESH_OUTPUT_DIR=/app/data/nflverse
+NFLVERSE_REFRESH_POLL_SECONDS=300
+```
+
+Run a network-free audit at any time with:
+
+```bash
+uv run nfl-bot audit-current-season-nflverse \
+  --season 2026 \
+  --output-dir data/nflverse
+```
+
+See [the NFLverse refresh runbook](nflverse-current-season-refresh.md) for feed
+contracts, completeness gates, and the first live validation.
 
 Back up both the `postgres-data` volume and the host `data/` directory. Postgres
 contains the audit trail; `data/` contains DuckDB and trained model artifacts.

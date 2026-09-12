@@ -49,7 +49,9 @@ model-backed edge exists).
 - NFL player opportunities: an offline Phase 5.1 baseline builds canonical
   player-game participation, primary-role, position-specific count, and team-volume
   distributions from nflverse weekly rosters, player stats, snap counts, and kicking
-  stats. Chronological artifacts remain zero-stake and do not price props.
+  stats. The current-season refresh consumes nflverse's unified weekly player-stat
+  release and audits every final game's PBP, player-stat, and snap-count coverage.
+  Chronological artifacts remain zero-stake and do not price props.
 - NFL prospective evidence: Phase 6.1 freezes hash-bound cohorts and plans every
   fixed snapshot role. The activation adapter remains off by default and executes
   only through separate expiring hard-cap authorization plus the shared quota gate.
@@ -65,6 +67,7 @@ model-backed edge exists).
 - [NFL phases 2–6 execution roadmap](docs/nfl-phases-2-6-roadmap.md)
 - [NFL walk-forward benchmark contract](docs/nfl-walk-forward-benchmarks.md)
 - [NFL Phase 4 real-evidence preparation](docs/nfl-phase4-real-evidence.md)
+- [NFLverse current-season refresh](docs/nflverse-current-season-refresh.md)
 - [NFL player opportunity models](docs/nfl-player-opportunity-models.md)
 - [NFL prospective evidence protocol](docs/nfl-prospective-protocol.md)
 - [Prediction model v0.3](docs/model-v0.3.md)
@@ -145,6 +148,23 @@ nfl-bot fetch-nflverse players --output-dir data/nflverse
 for season in {2016..2025}; do
   nfl-bot fetch-nflverse pbp --season "$season" --output-dir data/nflverse
 done
+
+# Refresh the current public season and audit every finalized game.
+nfl-bot refresh-current-season-nflverse \
+  --season 2026 \
+  --role postgame \
+  --output-dir data/nflverse
+
+# Re-run the completeness audit from local files only (zero network requests).
+nfl-bot audit-current-season-nflverse \
+  --season 2026 \
+  --output-dir data/nflverse
+
+# Execute one idempotent scheduler planning cycle.
+NFLVERSE_REFRESH_ENABLED=true nfl-bot current-season-nflverse-scheduler \
+  --season 2026 \
+  --output-dir data/nflverse \
+  --once
 
 nfl-bot materialize-nflverse \
   --schedules-file data/nflverse/schedules/games.parquet \

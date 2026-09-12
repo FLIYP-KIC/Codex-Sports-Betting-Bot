@@ -68,7 +68,6 @@ _PLAYER_STATS_COLUMNS = {
     "player_id",
     "player_display_name",
     "position",
-    "recent_team",
     "season",
     "week",
     "season_type",
@@ -211,6 +210,10 @@ def build_nfl_opportunity_labels(
     _require_columns(weekly_rosters, _ROSTER_COLUMNS, "weekly rosters")
     _require_columns(players, _PLAYER_COLUMNS, "players")
     _require_columns(player_stats, _PLAYER_STATS_COLUMNS, "player stats")
+    if not {"recent_team", "team"} & set(player_stats.columns):
+        raise NFLOpportunityContractError(
+            "player stats requires recent_team or the current stats_player team column"
+        )
     _require_columns(snap_counts, _SNAP_COLUMNS, "snap counts")
     _require_columns(kicking_stats, _KICKING_COLUMNS, "kicking stats")
 
@@ -756,6 +759,8 @@ def _normalize_player_stats(
     quarantines: list[dict[str, Any]],
 ) -> dict[tuple[int, int, str, str, str, str], dict[str, Any]]:
     frame = player_stats.copy()
+    if "recent_team" not in frame.columns:
+        frame["recent_team"] = frame["team"]
     frame = frame[frame["season_type"].astype(str) == "REG"].copy()
     frame["season"] = pd.to_numeric(frame["season"], errors="raise").astype(int)
     frame["week"] = pd.to_numeric(frame["week"], errors="raise").astype(int)

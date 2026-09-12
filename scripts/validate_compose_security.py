@@ -10,7 +10,15 @@ from typing import Any
 
 def validate(config: dict[str, Any]) -> None:
     services = config.get("services") or {}
-    required = {"postgres", "migrate", "worker", "scheduler", "crawl4ai"}
+    required = {
+        "postgres",
+        "migrate",
+        "worker",
+        "scheduler",
+        "nfl-scheduler",
+        "nflverse-scheduler",
+        "crawl4ai",
+    }
     missing = sorted(required - set(services))
     if missing:
         raise ValueError("Missing required services: " + ", ".join(missing))
@@ -19,7 +27,14 @@ def validate(config: dict[str, Any]) -> None:
     _loopback_port(services["worker"], 8000)
     _loopback_port(services["crawl4ai"], 11235)
 
-    for name in ("migrate", "worker", "scheduler", "crawl4ai"):
+    for name in (
+        "migrate",
+        "worker",
+        "scheduler",
+        "nfl-scheduler",
+        "nflverse-scheduler",
+        "crawl4ai",
+    ):
         service = services[name]
         _require(service.get("read_only") is True, f"{name} root filesystem is not read-only")
         _require("ALL" in (service.get("cap_drop") or []), f"{name} does not drop all caps")
@@ -30,7 +45,14 @@ def validate(config: dict[str, Any]) -> None:
         _require(int(service.get("pids_limit") or 0) > 0, f"{name} lacks a process limit")
         _require(int(service.get("mem_limit") or 0) > 0, f"{name} lacks a memory limit")
 
-    for name in ("postgres", "worker", "scheduler", "crawl4ai"):
+    for name in (
+        "postgres",
+        "worker",
+        "scheduler",
+        "nfl-scheduler",
+        "nflverse-scheduler",
+        "crawl4ai",
+    ):
         _require(services[name].get("healthcheck"), f"{name} lacks a health check")
 
     _require(
@@ -45,7 +67,13 @@ def validate(config: dict[str, Any]) -> None:
         set(services["crawl4ai"].get("networks") or {}) == {"crawler"},
         "crawl4ai must be isolated from the application network",
     )
-    for name in ("postgres", "migrate", "scheduler"):
+    for name in (
+        "postgres",
+        "migrate",
+        "scheduler",
+        "nfl-scheduler",
+        "nflverse-scheduler",
+    ):
         _require(
             "crawler" not in (services[name].get("networks") or {}),
             f"{name} must not join the crawler network",

@@ -43,11 +43,14 @@ def test_nflverse_asset_contract_uses_explicit_github_release_urls() -> None:
     assert nflverse_asset("snap_counts", season=2025).url.endswith(
         "/snap_counts/snap_counts_2025.parquet"
     )
+    assert nflverse_asset("player_stats", season=2026).url.endswith(
+        "/stats_player/stats_player_week_2026.parquet"
+    )
     assert nflverse_asset("player_stats_kicking", season=2025).url.endswith(
-        "/player_stats/player_stats_kicking_2025.parquet"
+        "/stats_player/stats_player_week_2025.parquet"
     )
     assert nflverse_asset("player_stats_def", season=2024).url.endswith(
-        "/player_stats/player_stats_def_2024.parquet"
+        "/stats_player/stats_player_week_2024.parquet"
     )
     with pytest.raises(ValueError, match="season is required"):
         nflverse_asset("player_stats")

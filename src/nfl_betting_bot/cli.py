@@ -5,6 +5,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.error import URLError
 
 import pandas as pd
 import typer
@@ -74,6 +75,14 @@ from nfl_betting_bot.model_card import (
 from nfl_betting_bot.nflverse import (
     download_nflverse_asset,
     list_nflverse_datasets,
+)
+from nfl_betting_bot.nflverse_refresh import (
+    NFLVERSE_REFRESH_ROLES,
+    NFLverseRefreshConfig,
+    NFLverseRefreshJob,
+    audit_nflverse_game_completeness,
+    execute_nflverse_refresh_job,
+    run_nflverse_refresh_scheduler_cycle,
 )
 from nfl_betting_bot.nflverse_context import (
     NFLVERSE_CONTEXT_SOURCE_KEY,
@@ -466,6 +475,169 @@ def fetch_nflverse(
     """Download and hash one explicit nflverse GitHub release asset."""
     result = download_nflverse_asset(dataset, output_dir, season=season)
     typer.echo(json.dumps(result.__dict__, indent=2))
+
+
+@app.command("refresh-current-season-nflverse")
+def refresh_current_season_nflverse(
+    season: int = typer.Option(datetime.now(timezone.utc).year),
+    role: str = typer.Option("overnight"),
+    output_dir: Path = typer.Option(Path("data/nflverse"), file_okay=False),
+    as_of: str | None = typer.Option(
+        None,
+        help="Aware ISO-8601 audit time; defaults to the current UTC time.",
+    ),
+) -> None:
+    """Refresh one current-season public-data role and audit every final game."""
+
+    if role not in NFLVERSE_REFRESH_ROLES:
+        raise typer.BadParameter("--role must be one of: " + ", ".join(NFLVERSE_REFRESH_ROLES))
+    now = _parse_aware_timestamp(as_of, "--as-of") if as_of else _utc_now()
+    job = NFLverseRefreshJob(
+        run_key=f"nflverse:{season}:{role}:manual:{now.astimezone(timezone.utc).isoformat()}",
+        role=role,
+        scheduled_for=now.astimezone(timezone.utc),
+        expires_at=now.astimezone(timezone.utc),
+        game_ids=(),
+    )
+    execution = execute_nflverse_refresh_job(
+        job,
+        output_dir=output_dir,
+        config=NFLverseRefreshConfig(season=season),
+        as_of=now,
+    )
+    typer.echo(
+        json.dumps(
+            {
+                "refresh_version": execution.report["refresh_version"],
+                "season": season,
+                "role": role,
+                "summary": execution.report["summary"],
+                "report_path": execution.report_path,
+                "report_sha256": execution.report_sha256,
+                "public_nflverse_requests_made": execution.public_nflverse_requests_made,
+                "sportsbook_provider_requests_made": 0,
+                "paid_credits_used": 0,
+                "stakes_enabled": False,
+                "stake_units": 0,
+            },
+            indent=2,
+        )
+    )
+
+
+@app.command("audit-current-season-nflverse")
+def audit_current_season_nflverse(
+    season: int = typer.Option(datetime.now(timezone.utc).year),
+    output_dir: Path = typer.Option(Path("data/nflverse"), file_okay=False),
+    as_of: str | None = typer.Option(
+        None,
+        help="Aware ISO-8601 audit time; defaults to the current UTC time.",
+    ),
+    completeness_grace_hours: int = typer.Option(36, min=1, max=168),
+) -> None:
+    """Audit local current-season PBP, unified player stats, and snap counts."""
+
+    paths = {
+        "schedules": output_dir / "schedules" / "games.parquet",
+        "pbp": output_dir / "pbp" / str(season) / f"play_by_play_{season}.parquet",
+        "player_stats": output_dir
+        / "player_stats"
+        / str(season)
+        / f"stats_player_week_{season}.parquet",
+        "snap_counts": output_dir
+        / "snap_counts"
+        / str(season)
+        / f"snap_counts_{season}.parquet",
+    }
+    missing = [f"{name}={path}" for name, path in paths.items() if not path.is_file()]
+    if missing:
+        raise typer.BadParameter("missing local NFLVerse files: " + ", ".join(missing))
+    now = _parse_aware_timestamp(as_of, "--as-of") if as_of else _utc_now()
+    report = audit_nflverse_game_completeness(
+        pd.read_parquet(paths["schedules"]),
+        pd.read_parquet(paths["pbp"]),
+        pd.read_parquet(paths["player_stats"]),
+        pd.read_parquet(paths["snap_counts"]),
+        config=NFLverseRefreshConfig(
+            season=season,
+            completeness_grace_hours=completeness_grace_hours,
+        ),
+        as_of=now,
+    )
+    typer.echo(json.dumps(report, indent=2, default=str))
+
+
+@app.command("current-season-nflverse-scheduler")
+def current_season_nflverse_scheduler(
+    season: int = typer.Option(
+        datetime.now(timezone.utc).year,
+        envvar="NFLVERSE_REFRESH_SEASON",
+    ),
+    output_dir: Path = typer.Option(
+        Path("data/nflverse"),
+        file_okay=False,
+        envvar="NFLVERSE_REFRESH_OUTPUT_DIR",
+    ),
+    enabled: bool = typer.Option(
+        False,
+        "--enabled",
+        envvar="NFLVERSE_REFRESH_ENABLED",
+        help="Required activation switch for public NFLVerse release downloads.",
+    ),
+    poll_seconds: int = typer.Option(
+        300,
+        min=60,
+        envvar="NFLVERSE_REFRESH_POLL_SECONDS",
+    ),
+    once: bool = typer.Option(False, "--once", help="Run one scheduler cycle and exit."),
+) -> None:
+    """Run coalesced postgame, overnight, and Thursday correction refreshes."""
+
+    if not enabled:
+        typer.echo(
+            json.dumps(
+                {
+                    "status": "disabled",
+                    "public_nflverse_requests_made": 0,
+                    "sportsbook_provider_requests_made": 0,
+                    "paid_credits_used": 0,
+                    "stakes_enabled": False,
+                    "stake_units": 0,
+                },
+                indent=2,
+            )
+        )
+        return
+    config = NFLverseRefreshConfig(season=season)
+    while True:
+        try:
+            report = run_nflverse_refresh_scheduler_cycle(
+                output_dir=output_dir,
+                config=config,
+                as_of=_utc_now(),
+            )
+        except (OSError, URLError) as exc:
+            typer.echo(
+                json.dumps(
+                    {
+                        "status": "transient_public_source_error",
+                        "error_type": type(exc).__name__,
+                        "public_nflverse_requests_made": None,
+                        "sportsbook_provider_requests_made": 0,
+                        "paid_credits_used": 0,
+                        "stakes_enabled": False,
+                        "stake_units": 0,
+                    },
+                    indent=2,
+                )
+            )
+            if once:
+                raise typer.Exit(code=1) from exc
+        else:
+            typer.echo(json.dumps(report, indent=2, default=str))
+        if once:
+            return
+        time.sleep(poll_seconds)
 
 
 @app.command("materialize-nflverse")

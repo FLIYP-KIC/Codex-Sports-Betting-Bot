@@ -26,6 +26,12 @@ from nfl_betting_bot.coupled_simulation import (
     run_nfl_coupled_simulation,
     save_nfl_coupled_simulation_artifacts,
 )
+from nfl_betting_bot.defensive_coupling import (
+    NFL_DEFENSIVE_COUPLING_EVIDENCE_KINDS,
+    NFLDefensiveCouplingConfig,
+    run_nfl_defensive_coupling,
+    save_nfl_defensive_coupling_artifacts,
+)
 from nfl_betting_bot.evidence import (
     NFLPhase4EvidenceError,
     audit_nfl_phase4_evidence_inventory,
@@ -1320,6 +1326,83 @@ def coupled_player_simulation(
                 "coverage": evaluation.metrics["coverage"],
                 "research_gate_results": evaluation.metrics["research_gate_results"],
                 "phase4_dependency": evaluation.metrics["phase4_dependency"],
+                "family_readiness": evaluation.metrics["family_readiness"],
+                "promotion": evaluation.metrics["promotion"],
+                "artifacts": artifacts.__dict__,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            },
+            indent=2,
+        )
+    )
+
+
+@app.command("defensive-coupled-simulation")
+def defensive_coupled_simulation(
+    player_draws_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    team_draws_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    defensive_opportunity_predictions_file: Path = typer.Option(
+        ..., exists=True, dir_okay=False
+    ),
+    phase5_2_readiness_card_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    defensive_opportunity_readiness_card_file: Path = typer.Option(
+        ..., exists=True, dir_okay=False
+    ),
+    output_dir: Path = typer.Option(..., file_okay=False),
+    evidence_kind: str = typer.Option(
+        ...,
+        help=(
+            "synthetic_fixture, real_nflverse_unqualified, or real_timestamp_matched; "
+            "never inferred automatically."
+        ),
+    ),
+    random_seed: int = typer.Option(53),
+    half_sack_event_probability: float = typer.Option(0.12, min=0.0, max=1.0),
+) -> None:
+    """Couple defensive player draws to existing Phase 5.2 offensive draws."""
+
+    if evidence_kind not in NFL_DEFENSIVE_COUPLING_EVIDENCE_KINDS:
+        raise typer.BadParameter(
+            "--evidence-kind must be one of: "
+            + ", ".join(NFL_DEFENSIVE_COUPLING_EVIDENCE_KINDS)
+        )
+    source_commit = _git_commit()
+    if source_commit is None:
+        raise typer.BadParameter("an exact Git source commit is required")
+    phase5_2_readiness_card = json.loads(phase5_2_readiness_card_file.read_text())
+    defensive_opportunity_readiness_card = json.loads(
+        defensive_opportunity_readiness_card_file.read_text()
+    )
+    if not isinstance(phase5_2_readiness_card, dict):
+        raise typer.BadParameter("Phase 5.2 readiness card must contain a JSON object")
+    if not isinstance(defensive_opportunity_readiness_card, dict):
+        raise typer.BadParameter(
+            "defensive opportunity readiness card must contain a JSON object"
+        )
+    evaluation = run_nfl_defensive_coupling(
+        _load_local_frame(player_draws_file),
+        _load_local_frame(team_draws_file),
+        _load_local_frame(defensive_opportunity_predictions_file),
+        phase5_2_readiness_card=phase5_2_readiness_card,
+        defensive_opportunity_readiness_card=defensive_opportunity_readiness_card,
+        config=NFLDefensiveCouplingConfig(
+            random_seed=random_seed,
+            half_sack_event_probability=half_sack_event_probability,
+        ),
+        evidence_kind=evidence_kind,
+        source_commit=source_commit,
+    )
+    artifacts = save_nfl_defensive_coupling_artifacts(evaluation, output_dir)
+    typer.echo(
+        json.dumps(
+            {
+                "coupling_version": evaluation.metrics["coupling_version"],
+                "evidence_kind": evidence_kind,
+                "operating_mode": evaluation.metrics["operating_mode"],
+                "stake_units": 0,
+                "coverage": evaluation.metrics["coverage"],
+                "research_gate_results": evaluation.metrics["research_gate_results"],
+                "phase5_3_dependency": evaluation.metrics["phase5_3_dependency"],
                 "family_readiness": evaluation.metrics["family_readiness"],
                 "promotion": evaluation.metrics["promotion"],
                 "artifacts": artifacts.__dict__,

@@ -516,6 +516,52 @@ def _validate_cross_input_identities(
         raise NFLDefensiveCouplingContractError(
             "offensive player draws do not cover every simulated team draw"
         )
+    team_index = offensive_teams.set_index(["canonical_event_id", "simulation_id", "team"])
+    for _, player in offensive_players.iterrows():
+        key = (
+            str(player["canonical_event_id"]),
+            int(player["simulation_id"]),
+            str(player["team"]),
+        )
+        expected = team_index.loc[key]
+        for column in (
+            "nflverse_game_id",
+            "season",
+            "week",
+            "opponent",
+            "environment_evidence_kind",
+        ):
+            if str(player[column]) != str(expected[column]):
+                raise NFLDefensiveCouplingContractError(
+                    f"offensive player and team {column} identities differ"
+                )
+    for _, group in offensive_teams.groupby(
+        ["canonical_event_id", "simulation_id"], sort=True
+    ):
+        if len(group) != 2:
+            raise NFLDefensiveCouplingContractError("each event draw must contain two teams")
+        rows = list(group.to_dict("records"))
+        if rows[0]["team"] != rows[1]["opponent"] or rows[1]["team"] != rows[0]["opponent"]:
+            raise NFLDefensiveCouplingContractError("team draw opponents are not reciprocal")
+        if (
+            rows[0]["team_score"] != rows[1]["opponent_score"]
+            or rows[1]["team_score"] != rows[0]["opponent_score"]
+        ):
+            raise NFLDefensiveCouplingContractError("team draw scores are not reciprocal")
+        for column in (
+            "nflverse_game_id",
+            "season",
+            "week",
+            "cutoff_role",
+            "as_of",
+            "environment_model_version",
+            "environment_evidence_kind",
+            "phase4_model_card_sha256",
+        ):
+            if str(rows[0][column]) != str(rows[1][column]):
+                raise NFLDefensiveCouplingContractError(
+                    f"team draw changes {column} between opponents"
+                )
     event_identity = offensive_teams.groupby("canonical_event_id")
     for event_id, group in event_identity:
         if group["team"].nunique() != 2:
@@ -530,6 +576,20 @@ def _validate_cross_input_identities(
         for _, defender in selected.iterrows():
             if {str(defender["team"]), str(defender["opponent"])} != expected_teams:
                 raise NFLDefensiveCouplingContractError("defender opponent identity is inconsistent")
+            for column in ("nflverse_game_id", "season", "week"):
+                if str(defender[column]) != str(group.iloc[0][column]):
+                    raise NFLDefensiveCouplingContractError(
+                        f"defender and offensive {column} identities differ"
+                    )
+    if (
+        defenders.groupby(["canonical_event_id", "team"])["training_season_max"]
+        .nunique()
+        .gt(1)
+        .any()
+    ):
+        raise NFLDefensiveCouplingContractError(
+            "defensive training season changes within an event-team"
+        )
 
 
 def _simulate_defense(

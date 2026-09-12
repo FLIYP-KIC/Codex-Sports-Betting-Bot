@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "readiness_version": "nflverse-current-season-v0.1.0",
+  "artifact_id": "nflverse-current-season-v0.1.0/live-audit-20260912",
+  "audit_at": "2026-09-12T17:46:08.253339Z",
+  "operating_mode": "data_collection_only",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "automated_wager_placement": false,
+  "source_provenance": {
+    "implementation_commit": "c83a0504572b30faa7ea15068bceeff8f61d3ecd",
+    "branch": "codex/nfl-current-season-refresh",
+    "local_report": "data/nflverse/current_season/2026/audits/postgame/20260912T174608Z-08a9aac12de7.json",
+    "local_report_sha256": "331aa04b6bce7f69f7db7ab63f2f6a18d79d85edb0e43e9b14b977788f611b08",
+    "release_assets": {
+      "schedules": {
+        "path": "schedules/games.parquet",
+        "sha256": "892a10e57183ecb3765474cad80dfd639ef87c68ce638bd54e13bc98e8c593e7"
+      },
+      "pbp": {
+        "path": "pbp/play_by_play_2026.parquet",
+        "sha256": "a2d0e6da2689e3af8cb02f748dbe595ff7af002889a0b66e4f063732abee87a1"
+      },
+      "player_stats": {
+        "path": "stats_player/stats_player_week_2026.parquet",
+        "sha256": "feb84feee2e1252b78e9c03848d9c6a348b4eaca8b59e36a07f2ab465bb222af"
+      },
+      "snap_counts": {
+        "path": "snap_counts/snap_counts_2026.parquet",
+        "sha256": "d35ca04d05d7469353aa121ec07adbdc231f2c04f0d24d56151fa68fe1ce6703"
+      }
+    }
+  },
+  "implementation_evidence": {
+    "status": "accepted",
+    "unified_current_player_stats_supported": true,
+    "postgame_refresh_scheduled": true,
+    "overnight_refresh_scheduled": true,
+    "thursday_correction_refresh_scheduled": true,
+    "immutable_run_keys": true,
+    "immutable_audit_reports": true,
+    "local_only_reaudit": true,
+    "schema_drift_fails_closed": true,
+    "per_game_pbp_gate": true,
+    "per_game_player_stats_gate": true,
+    "per_game_snap_counts_gate": true
+  },
+  "schedule_contract": {
+    "postgame_delay_minutes": 270,
+    "postgame_catchup_hours": 30,
+    "overnight_hour_utc": 10,
+    "thursday_correction_hour_utc": 13,
+    "thursday_correction_catchup_hours": 72,
+    "completeness_grace_hours": 36,
+    "poll_seconds": 300
+  },
+  "live_validation": {
+    "season": 2026,
+    "final_games": 2,
+    "complete_games": 2,
+    "pending_games": 0,
+    "incomplete_overdue_games": 0,
+    "all_final_games_complete": true,
+    "games": [
+      {
+        "game_id": "2026_01_NE_SEA",
+        "pbp_rows": 166,
+        "player_stat_rows": 67,
+        "identified_player_stat_rows": 66,
+        "anonymous_aggregate_rows": 1,
+        "snap_count_rows": 93,
+        "status": "complete"
+      },
+      {
+        "game_id": "2026_01_SF_LA",
+        "pbp_rows": 157,
+        "player_stat_rows": 68,
+        "identified_player_stat_rows": 68,
+        "anonymous_aggregate_rows": 0,
+        "snap_count_rows": 94,
+        "status": "complete"
+      }
+    ]
+  },
+  "provider_usage": {
+    "accepted_validation_public_nflverse_downloads": 4,
+    "implementation_session_public_nflverse_downloads": 12,
+    "sportsbook_provider_requests": 0,
+    "paid_credits_used": 0
+  },
+  "readiness_decision": {
+    "current_season_importer_ready": true,
+    "scheduler_contract_ready": true,
+    "per_game_completeness_audit_ready": true,
+    "official_game_day_inactives_available": false,
+    "sportsbook_prices_available": false,
+    "phase4_game_model_eligible": false,
+    "prop_families_statistically_qualified": false,
+    "promotion_eligible": false,
+    "decision": "current_season_public_label_collection_accepted"
+  },
+  "reproduction": {
+    "contract_tests": "uv run pytest -q tests/test_nflverse.py tests/test_nfl_opportunity.py tests/test_nflverse_refresh.py",
+    "offline_audit": "uv run nfl-bot audit-current-season-nflverse --season 2026 --output-dir data/nflverse",
+    "serialized_model_written": false
+  },
+  "next_pr": "codex/nfl-prospective-prop-expansion",
+  "next_pr_boundary": "Expand prospective prop collection one bounded family at a time with an exact market set, expiry, and hard credit cap; do not treat public label completeness as pricing or promotion evidence."
+}

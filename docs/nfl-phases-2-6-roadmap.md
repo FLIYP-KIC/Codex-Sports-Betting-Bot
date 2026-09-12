@@ -65,7 +65,7 @@ pause point for credentials, terms, and a hard budget.
 | 2 | Complete | Immutable featured and prop capture proved live; broader recurring capture still requires a new exact cap. |
 | 3 | Complete for registered sources | Full 2026 venue registry is active; nflverse injury/depth and Open-Meteo weather are collecting prospectively. Official game-day inactives remain missing. |
 | 4 | Evaluation stack and retrospective calibration challenger complete; qualifying v0.2 model incomplete | A locked 90/10 prior-season base-rate shrinkage rule clears the development-only ECE and non-inferiority checks on 2024–2025, but it was selected after those seasons were inspected. Historical point-in-time prices/context still do not exist, and prospective confirmation has not completed. |
-| 5.1 | Historical offensive and defensive opportunity baselines accepted | Real 2022–2024 offensive and defensive opportunity research passes its implementation gates; current weekly player-stat releases are unavailable after 2024. |
+| 5.1 | Historical baselines accepted; current-season refresh active | Real 2022–2024 offensive and defensive opportunity research passes its implementation gates. The unified current-season nflverse player-stat release is now supported, and the first two 2026 finals pass PBP, player-stat, and snap-count completeness. |
 | 5.2 | Offensive and defensive coupled simulator implementations complete | Defensive conservation checks pass on synthetic evidence; real qualification remains blocked by the Phase 4 game-environment card. |
 | 5.3 | All six base-family pricing contracts complete | Passing, rushing, receiving, kicking, touchdown, and defensive remain zero-stake and statistically unqualified on real timestamp-matched draws. |
 | 6.1 | Complete and activated for bounded micro-cohorts | The Week 1 SF–LA featured and passing cohorts completed 3 requests for 11 credits. The full-season cohort remains unauthorized. |
@@ -556,6 +556,15 @@ two expanding holdouts. Its opportunity-only checks pass across 28,102 player ro
 and 1,088 team rows while retaining zero stake, zero sportsbook prices, and zero
 paid credits. That evidence accepts this baseline's research contract only; it does
 not qualify the Phase 4 dependency or authorize prop pricing.
+
+The current-season extension now consumes nflverse's unified
+`stats_player/stats_player_week_<season>.parquet` release, preserving the historical
+`recent_team` contract internally. An idempotent scheduler refreshes public PBP,
+player stats, and snap counts after each kickoff cohort, overnight at 10:00 UTC, and
+again Thursday at 13:00 UTC for upstream corrections. Every finalized game is
+classified as complete, pending within a 36-hour grace period, or overdue against
+all three feeds. The September 12 live audit found both available 2026 Week 1 finals
+complete. See [the current-season refresh runbook](nflverse-current-season-refresh.md).
 
 The separate defensive opportunity extension uses the same chronological boundary with weekly
 roster candidates, player identity, defensive snaps, and the accepted PBP labels.

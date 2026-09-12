@@ -342,6 +342,30 @@ def test_config_rejects_unsafe_schedule_values() -> None:
         replace(NFLverseRefreshConfig(season=2026), postgame_delay_minutes=10)
 
 
+def test_committed_readiness_card_preserves_live_validation_contract() -> None:
+    path = (
+        Path(__file__).parents[1]
+        / "docs"
+        / "model-cards"
+        / "nflverse-current-season-v0.1.0-readiness.json"
+    )
+    card = json.loads(path.read_text())
+
+    assert card["readiness_version"] == "nflverse-current-season-v0.1.0"
+    assert card["source_provenance"]["implementation_commit"] == (
+        "c83a0504572b30faa7ea15068bceeff8f61d3ecd"
+    )
+    assert card["live_validation"]["all_final_games_complete"] is True
+    assert card["live_validation"]["complete_games"] == 2
+    assert card["provider_usage"] == {
+        "accepted_validation_public_nflverse_downloads": 4,
+        "implementation_session_public_nflverse_downloads": 12,
+        "sportsbook_provider_requests": 0,
+        "paid_credits_used": 0,
+    }
+    assert card["readiness_decision"]["promotion_eligible"] is False
+
+
 def _schedules(*, final: bool = True) -> pd.DataFrame:
     return pd.DataFrame(
         [

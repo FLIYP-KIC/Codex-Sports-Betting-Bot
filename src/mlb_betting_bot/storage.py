@@ -721,6 +721,7 @@ class PostgresStore:
             "cohort_key": manifest["cohort_key"],
             "protocol_version": manifest["protocol_version"],
             "season": manifest["season"],
+            "nflverse_game_ids": manifest.get("nflverse_game_ids", []),
             "starts_at": manifest["starts_at"],
             "ends_at": manifest["ends_at"],
             "source_commit": manifest["source_commit"],
@@ -743,7 +744,8 @@ class PostgresStore:
             row = conn.execute(
                 """
                 INSERT INTO nfl_prospective_cohorts (
-                    cohort_key, protocol_version, season, starts_at, ends_at,
+                    cohort_key, protocol_version, season, nflverse_game_ids,
+                    starts_at, ends_at,
                     source_commit, feature_version, snapshot_roles,
                     featured_markets, player_prop_markets, regions, bookmakers,
                     dependencies, dependency_ready, prediction_policy, manifest,
@@ -751,6 +753,7 @@ class PostgresStore:
                 )
                 VALUES (
                     %(cohort_key)s, %(protocol_version)s, %(season)s,
+                    %(nflverse_game_ids)s,
                     %(starts_at)s, %(ends_at)s, %(source_commit)s,
                     %(feature_version)s, %(snapshot_roles)s,
                     %(featured_markets)s, %(player_prop_markets)s, %(regions)s,
@@ -879,7 +882,8 @@ class PostgresStore:
                        a.cohort_manifest_sha256, c.manifest_sha256,
                        c.starts_at, c.ends_at, c.snapshot_roles,
                        c.featured_markets, c.player_prop_markets,
-                       c.regions, c.bookmakers, c.manifest->'capture_policy'
+                       c.regions, c.bookmakers, c.manifest->'capture_policy',
+                       c.protocol_version, c.nflverse_game_ids
                 FROM nfl_prospective_credit_authorizations AS a
                 JOIN nfl_prospective_cohorts AS c USING (cohort_key)
                 WHERE a.cohort_key = %s
@@ -904,6 +908,8 @@ class PostgresStore:
                 cohort_regions,
                 cohort_bookmakers,
                 capture_policy,
+                cohort_protocol_version,
+                cohort_nflverse_game_ids,
             ) = authorization
             if (
                 cohort_manifest_sha256 != authorized_manifest
@@ -949,7 +955,7 @@ class PostgresStore:
                 return {"allowed": False, "reason": "canonical_event_scope_invalid"}
             event_rows = conn.execute(
                 """
-                SELECT id,
+                SELECT id, provider_event_id,
                        sport_key || ':' || provider || ':' || provider_event_id,
                        scheduled_start
                 FROM canonical_sports_events
@@ -964,9 +970,17 @@ class PostgresStore:
                 kickoff is None
                 or not cohort_start <= kickoff <= cohort_end
                 or reserved_at >= kickoff
-                for _, _, kickoff in event_rows
+                for _, _, _, kickoff in event_rows
             ):
                 return {"allowed": False, "reason": "canonical_event_window_invalid"}
+            if cohort_protocol_version == "nfl-prospective-v0.2.0" and (
+                not cohort_nflverse_game_ids
+                or any(
+                    nflverse_game_id not in cohort_nflverse_game_ids
+                    for _, nflverse_game_id, _, _ in event_rows
+                )
+            ):
+                return {"allowed": False, "reason": "canonical_event_outside_exact_scope"}
             if not isinstance(capture_policy, dict):
                 return {"allowed": False, "reason": "capture_policy_invalid"}
             lead = timedelta(seconds=int(capture_policy["dispatch_lead_seconds"]))
@@ -978,7 +992,7 @@ class PostgresStore:
                 "t5": timedelta(minutes=5),
             }
             expected_windows = set()
-            for _, _, kickoff in event_rows:
+            for _, _, _, kickoff in event_rows:
                 if snapshot_role in fixed_offsets:
                     expected_target = kickoff - fixed_offsets[snapshot_role]
                     expected_windows.add(
@@ -1028,7 +1042,7 @@ class PostgresStore:
                       AND canonical_key = %s
                     LIMIT 1
                     """,
-                    (provider_event_id, event_rows[0][1]),
+                    (provider_event_id, event_rows[0][2]),
                 ).fetchone()
                 if len(event_rows) != 1 or event_mapping is None:
                     return {"allowed": False, "reason": "provider_event_mapping_invalid"}
@@ -1181,6 +1195,49 @@ class PostgresStore:
             }
             for row in rows
         ]
+
+    def fetch_nfl_prospective_capture_quotes(
+        self, *, cohort_key: str
+    ) -> list[dict[str, Any]]:
+        """Return normalized quotes linked to one prospective cohort's raw payloads."""
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT result.request_key, quote.market_key, quote.bookmaker,
+                       quote.participant_key, quote.selection_key, quote.line,
+                       quote.american_odds, quote.snapshot_role,
+                       quote.provider_event_id, quote.provider_participant_id,
+                       quote.provider_participant_name,
+                       quote.provider_snapshot_at, quote.requested_snapshot_at,
+                       quote.provider_credit_cost, quote.raw_outcome_sha256
+                FROM nfl_prospective_capture_results AS result
+                JOIN sports_market_quotes AS quote
+                  ON quote.raw_provider_payload_id = result.raw_provider_payload_id
+                WHERE result.cohort_key = %s
+                ORDER BY result.request_key, quote.market_key, quote.bookmaker,
+                         quote.participant_key, quote.line, quote.selection_key
+                """,
+                (cohort_key,),
+            ).fetchall()
+        fields = (
+            "request_key",
+            "market_key",
+            "bookmaker",
+            "participant_key",
+            "selection_key",
+            "line",
+            "american_odds",
+            "snapshot_role",
+            "provider_event_id",
+            "provider_participant_id",
+            "provider_participant_name",
+            "provider_snapshot_at",
+            "requested_snapshot_at",
+            "provider_credit_cost",
+            "raw_outcome_sha256",
+        )
+        return [dict(zip(fields, row, strict=True)) for row in rows]
 
     def insert_nfl_prospective_predictions(self, records: Iterable[dict[str, Any]]) -> int:
         inserted = 0

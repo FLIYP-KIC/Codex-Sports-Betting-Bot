@@ -621,7 +621,8 @@ def test_nfl_prospective_cohort_hard_cap_predictions_and_immutability() -> None:
     store = _store()
     suffix = uuid4().hex
     cohort_key = f"release-{suffix}"
-    provider_event_id = f"release-prospective-{suffix}"
+    provider_event_id = f"{datetime.now(timezone.utc).year}_99_SEA_LA"
+    outside_provider_event_id = f"{datetime.now(timezone.utc).year}_98_SEA_LA"
     now = datetime.now(timezone.utc)
     kickoff = now + timedelta(hours=24, minutes=1)
     store.upsert_canonical_sports_participants(
@@ -659,7 +660,23 @@ def test_nfl_prospective_cohort_hard_cap_predictions_and_immutability() -> None:
                 "neutral_site": False,
                 "status": "scheduled",
                 "metadata": {"release_test": True},
-            }
+            },
+            {
+                "sport_key": "nfl",
+                "provider": "nflverse",
+                "provider_event_id": outside_provider_event_id,
+                "season": kickoff.year,
+                "season_phase": "REG",
+                "week": 98,
+                "event_date": kickoff.date(),
+                "scheduled_start": kickoff,
+                "home_participant_key": "nfl:team:LA",
+                "away_participant_key": "nfl:team:SEA",
+                "venue_key": None,
+                "neutral_site": False,
+                "status": "scheduled",
+                "metadata": {"release_test": True},
+            },
         ]
     )
     with store._connect() as conn:
@@ -670,6 +687,14 @@ def test_nfl_prospective_cohort_hard_cap_predictions_and_immutability() -> None:
               AND provider_event_id = %s
             """,
             (provider_event_id,),
+        ).fetchone()[0]
+        outside_event_id = conn.execute(
+            """
+            SELECT id FROM canonical_sports_events
+            WHERE sport_key = 'nfl' AND provider = 'nflverse'
+              AND provider_event_id = %s
+            """,
+            (outside_provider_event_id,),
         ).fetchone()[0]
 
     dependencies = {
@@ -692,6 +717,7 @@ def test_nfl_prospective_cohort_hard_cap_predictions_and_immutability() -> None:
         ends_at=kickoff + timedelta(days=1),
         dependencies=dependencies,
         source_commit="d" * 40,
+        nflverse_game_ids=(provider_event_id,),
         snapshot_roles=("t24",),
     )
     assert store.insert_nfl_prospective_cohort(manifest) == 1
@@ -703,6 +729,7 @@ def test_nfl_prospective_cohort_hard_cap_predictions_and_immutability() -> None:
         ends_at=kickoff + timedelta(days=1),
         dependencies=dependencies,
         source_commit="d" * 40,
+        nflverse_game_ids=(provider_event_id,),
         snapshot_roles=("close",),
         featured_markets=(),
         player_prop_markets=("player_pass_yds",),
@@ -749,6 +776,17 @@ def test_nfl_prospective_cohort_hard_cap_predictions_and_immutability() -> None:
         "expected_credits": 3,
         "authorization_sha256": authorization.authorization_sha256,
         "reserved_at": now,
+    }
+    outside_scope = store.claim_nfl_prospective_credit_reservation(
+        **{
+            **request,
+            "request_key": "0" * 64,
+            "canonical_event_ids": (str(outside_event_id),),
+        }
+    )
+    assert outside_scope == {
+        "allowed": False,
+        "reason": "canonical_event_outside_exact_scope",
     }
     claim = store.claim_nfl_prospective_credit_reservation(**request)
     assert claim["allowed"] is True

@@ -154,6 +154,14 @@ windows are not missed. It exits without network access unless
 `NFL_PROSPECTIVE_CAPTURE_ENABLED=true`; the manifest must be mounted from the local
 data directory and already registered with its separate authorization.
 
+One primary manifest and up to seven comma-separated additional manifests can be
+polled by the same scheduler. Startup loads and validates every manifest before a
+cycle begins. Duplicate paths or cohort names fail closed, as does any overlap on
+exact game, snapshot role, and market. Iteration order is stable, each cohort keeps
+its own immutable authorization, and all requests share the atomic provider quota
+and circuit-breaker gate. A missing authorization for one due cohort is reported
+without suppressing a later independent cohort.
+
 After a prop request reaches a terminal state, the local audit verifies that every
 requested market was stored, player identities are canonical, at least one usable
 over/under pair exists for every market/player, timestamps are cutoff-safe, and the

@@ -15,7 +15,7 @@ from nfl_betting_bot.prospective import (
 )
 
 
-NFL_PROSPECTIVE_PROP_AUDIT_VERSION = "nfl-prospective-prop-audit-v0.1.0"
+NFL_PROSPECTIVE_PROP_AUDIT_VERSION = "nfl-prospective-prop-audit-v0.2.0"
 _CANONICAL_PLAYER_PATTERN = re.compile(r"^nfl:player:00-\d{7}$")
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
@@ -27,7 +27,7 @@ def audit_nfl_prospective_prop_collection(
     quotes: Iterable[dict[str, Any]],
     *,
     as_of: datetime,
-    minimum_identified_players: int = 2,
+    minimum_identified_players_per_market: int = 2,
 ) -> dict[str, Any]:
     """Audit exact-role prop availability without provider I/O or pricing claims."""
 
@@ -75,7 +75,9 @@ def audit_nfl_prospective_prop_collection(
             result=result_by_key.get(request.request_key),
             quotes=quotes_by_key[request.request_key],
             as_of=now,
-            minimum_identified_players=minimum_identified_players,
+            minimum_identified_players_per_market=(
+                minimum_identified_players_per_market
+            ),
         )
         for request in requests
     ]
@@ -116,6 +118,9 @@ def audit_nfl_prospective_prop_collection(
                 for result in result_by_key.values()
             ),
             "quote_rows": sum(len(rows) for rows in quotes_by_key.values()),
+            "minimum_identified_players_per_market": (
+                minimum_identified_players_per_market
+            ),
             "all_markets_observed": all(
                 row["observed_in_every_completed_request"]
                 for row in market_audits.values()
@@ -123,6 +128,11 @@ def audit_nfl_prospective_prop_collection(
             "identity_complete": bool(audited_terminal_requests)
             and all(
                 row["checks"]["canonical_player_identity"]
+                for row in audited_terminal_requests
+            ),
+            "player_coverage_complete": bool(audited_terminal_requests)
+            and all(
+                row["checks"]["minimum_identified_players_per_market"]
                 for row in audited_terminal_requests
             ),
             "pairing_complete": bool(audited_terminal_requests)
@@ -164,11 +174,11 @@ def _audit_request(
     result: dict[str, Any] | None,
     quotes: list[dict[str, Any]],
     as_of: datetime,
-    minimum_identified_players: int,
+    minimum_identified_players_per_market: int,
 ) -> dict[str, Any]:
-    if minimum_identified_players < 1:
+    if minimum_identified_players_per_market < 1:
         raise NFLProspectiveContractError(
-            "minimum identified players must be positive"
+            "minimum identified players per market must be positive"
         )
     expected_markets = set(request.markets)
     observed_markets = {str(quote.get("market_key") or "") for quote in quotes}
@@ -178,6 +188,15 @@ def _audit_request(
         str(quote.get("participant_key") or "")
         for quote in quotes
         if _canonical_player(quote)
+    }
+    identities_by_market = {
+        market: {
+            str(quote.get("participant_key") or "")
+            for quote in quotes
+            if str(quote.get("market_key") or "") == market
+            and _canonical_player(quote)
+        }
+        for market in expected_markets
     }
     pair_groups: dict[tuple[str, str, str, float], set[str]] = {}
     cutoff_safe = True
@@ -233,7 +252,10 @@ def _audit_request(
         "capture_succeeded": result_success,
         "quotes_persisted": bool(quotes),
         "all_markets_observed": observed_markets == expected_markets,
-        "minimum_identified_players": len(identities) >= minimum_identified_players,
+        "minimum_identified_players_per_market": all(
+            len(players) >= minimum_identified_players_per_market
+            for players in identities_by_market.values()
+        ),
         "canonical_player_identity": bool(quotes)
         and all(_canonical_player(quote) for quote in quotes),
         "paired_over_under": bool(market_players)
@@ -263,6 +285,13 @@ def _audit_request(
         "actual_credits": int(result.get("actual_credits") or 0) if result else 0,
         "quote_rows": len(quotes),
         "identified_players": sorted(identities),
+        "identified_players_by_market": {
+            market: sorted(identities_by_market[market])
+            for market in sorted(identities_by_market)
+        },
+        "minimum_identified_players_per_market": (
+            minimum_identified_players_per_market
+        ),
         "bookmakers": sorted(
             {str(quote.get("bookmaker") or "") for quote in quotes}
         ),

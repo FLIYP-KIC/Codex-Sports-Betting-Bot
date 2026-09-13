@@ -67,8 +67,8 @@ pause point for credentials, terms, and a hard budget.
 | 4 | Evaluation stack and retrospective calibration challenger complete; qualifying v0.2 model incomplete | A locked 90/10 prior-season base-rate shrinkage rule clears the development-only ECE and non-inferiority checks on 2024–2025, but it was selected after those seasons were inspected. Historical point-in-time prices/context still do not exist, and prospective confirmation has not completed. |
 | 5.1 | Historical baselines accepted; current-season refresh active | Real 2022–2024 offensive and defensive opportunity research passes its implementation gates. The unified current-season nflverse player-stat release is now supported, and the first two 2026 finals pass PBP, player-stat, and snap-count completeness. |
 | 5.2 | Offensive and defensive coupled simulator implementations complete | Defensive conservation checks pass on synthetic evidence; real qualification remains blocked by the Phase 4 game-environment card. |
-| 5.3 | All six base-family pricing contracts complete | Passing live transport and identity completeness are now proved on one close capture; passing calibration and all six families remain zero-stake and statistically unqualified on real timestamp-matched draws. |
-| 6.1 | Complete and activated for bounded micro-cohorts | The Week 1 SF–LA featured and passing cohorts completed 3 requests for 11 credits. Protocol v0.2 now enforces exact game allowlists, and the next DAL–NYG passing slice is limited to `t90`/`close` and 10 additional credits. The full-season cohort remains unauthorized. |
+| 5.3 | All six base-family pricing contracts complete | Passing live transport and identity completeness are proved on one close capture. Exact DAL–NYG passing and rushing `t90`/`close` slices are the next evidence step; all six families remain zero-stake and statistically unqualified on real timestamp-matched draws. |
+| 6.1 | Complete and activated for bounded micro-cohorts | The Week 1 SF–LA featured and passing cohorts completed 3 requests for 11 credits. Protocol v0.2 enforces exact game allowlists; multi-manifest scheduling preserves separate passing/rushing caps and rejects overlapping scopes. The full-season cohort remains unauthorized. |
 | 6.2 | In progress through the season | Calibration, CLV, availability, drawdown, and outcome gates need prospective samples across weeks; they cannot be completed before the cohort matures. |
 
 The six-family [Phase 6 readiness ledger](nfl-prop-readiness-ledger.md) now verifies
@@ -798,6 +798,13 @@ cohort to DAL–NYG only; a broad time window can no longer sweep unrelated game
 the same kickoff. The planned `t90` and `close` requests add the first within-game
 passing line-movement sample while retaining the separate 10-credit authorization,
 shared quota reserve, zero-stake state, and no-wager boundary.
+
+The next independently bounded family is rushing attempts and yards for the same
+DAL–NYG cutoffs. Its two requests have a four-credit ceiling and require at least
+four canonical players in each market during the provider-free completeness audit.
+The scheduler can now poll both exact manifests in stable order while rejecting any
+duplicate game/role/market intersection. Passing and rushing still retain separate
+authorizations; the shared provider gate remains the final concurrency-safe limit.
 
 ## Phase 5.3 handoff dependency
 

@@ -88,14 +88,28 @@ The output directory is create-once and contains the price table, metrics, input
 manifest, and provenance hashes. The command makes zero provider requests and uses
 zero paid credits.
 
-## Next evidence boundary
+## Prospective evidence boundary
 
-Tonight's authorized featured-market cohort intentionally excludes player props.
-Adding rushing props to live collection requires a separate exact cohort, player
-mapping review, market list, role schedule, and paid-credit cap. No existing
-featured-market authorization is broadened implicitly.
+The first bounded rushing slice is the exact `2026_01_DAL_NYG` game at `t90` and
+`close`. It requests only rushing attempts and rushing yards, consumes two credits
+per cutoff, and has a four-credit hard ceiling. The audit predeclares at least four
+canonically identified players separately in each market; fewer players, a missing
+market, incomplete two-sided pairing, or an unsafe timestamp remains explicit
+incomplete evidence.
+
+The multi-manifest scheduler runs this cohort after the already-authorized passing
+cohort without combining their immutable budgets. It rejects overlapping
+game/role/market scopes before polling, and every request still passes its own
+manifest authorization and the shared provider daily/monthly/reserve gate. The two
+families total at most seven NFL credits on either UTC capture date, below the
+12-credit shared daily ceiling. This is an availability and line-movement sample,
+not rushing-model calibration or profitability evidence.
 
 A prop-only cohort uses `prepare-prospective-cohort --no-featured` so the two
 rushing markets consume two market-region credits per event and role for one
 region without repeating the h2h/spreads/totals request. An empty
 featured-and-prop market scope fails closed.
+
+See
+[the rushing expansion readiness card](model-cards/nfl-prospective-rushing-expansion-v0.1.0-readiness.json)
+for the immutable hashes, exact windows, and standing qualification blockers.

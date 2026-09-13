@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "readiness_version": "nfl-prospective-rushing-expansion-readiness-v0.1.0",
+  "artifact_id": "nfl-prospective-rushing-expansion-v0.1.0/readiness-20260913",
+  "audit_at": "2026-09-13T03:00:00Z",
+  "protocol_version": "nfl-prospective-v0.2.0",
+  "prop_audit_version": "nfl-prospective-prop-audit-v0.2.0",
+  "operating_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "automated_wager_placement": false,
+  "source_provenance": {
+    "implementation_commit": "2cb178e07f7cbdbe8fde6dd9f4625cdbf13fd013",
+    "branch": "codex/nfl-prospective-rushing-expansion",
+    "rushing_family_card": "nfl-rushing-props-v0.1.0-readiness.json",
+    "passing_primary_manifest_sha256": "0443da56024441ef3b7e335340df6dd02959f2213b6acadc6478e64c73f1623b"
+  },
+  "implementation_evidence": {
+    "status": "accepted",
+    "multiple_exact_manifests_supported": true,
+    "stable_primary_then_additional_order": true,
+    "maximum_active_manifests": 8,
+    "duplicate_manifest_path_rejected": true,
+    "duplicate_cohort_name_rejected": true,
+    "overlapping_game_role_market_scope_rejected": true,
+    "blocked_cohort_does_not_suppress_independent_cohort": true,
+    "separate_manifest_authorization_preserved": true,
+    "shared_quota_and_circuit_preserved": true,
+    "player_coverage_checked_separately_per_market": true,
+    "provider_free_completeness_audit": true
+  },
+  "planned_expansion": {
+    "cohort_name": "nfl-2026-week1-dal-nyg-rushing-v1",
+    "nflverse_game_ids": [
+      "2026_01_DAL_NYG"
+    ],
+    "cohort_starts_at": "2026-09-13T02:55:00Z",
+    "kickoff_and_cohort_ends_at": "2026-09-14T00:20:00Z",
+    "snapshot_roles": [
+      "t90",
+      "close"
+    ],
+    "markets": [
+      "player_rush_attempts",
+      "player_rush_yds"
+    ],
+    "featured_markets": [],
+    "regions": "us",
+    "bookmaker_filter": [],
+    "minimum_identified_players_per_market": 4,
+    "t90_dispatch_at": "2026-09-13T22:48:00Z",
+    "t90_target_and_expires_at": "2026-09-13T22:50:00Z",
+    "close_dispatch_at": "2026-09-14T00:17:00Z",
+    "close_target_at": "2026-09-14T00:19:00Z",
+    "close_expires_at": "2026-09-14T00:20:00Z",
+    "planned_requests": 2,
+    "planning_blockers": 0,
+    "planned_credit_ceiling": 4,
+    "credits_per_request": 2,
+    "provider_requests_made_at_readiness_audit": 0,
+    "paid_credits_used_at_readiness_audit": 0,
+    "manifest_sha256": "634f2fd0cb9a563cb6254f6a8344568601621b8ae5bee56bf84652750461696e",
+    "manifest_file_sha256": "51a44779c17b364784248b2d667977f9e5ffc76bc61cd9bbb4c1b4f97e7d7000",
+    "owner_authorization_scope_stated": true,
+    "authorization_registration_state": "pending_merged_deployment",
+    "activation_switch_state": "pending_merged_deployment"
+  },
+  "combined_capture_safety": {
+    "primary_family": "passing",
+    "additional_family": "rushing",
+    "passing_credits_per_cutoff": 5,
+    "rushing_credits_per_cutoff": 2,
+    "maximum_nfl_credits_per_utc_capture_date": 7,
+    "configured_shared_daily_limit": 12,
+    "same_consumer_daily_headroom": 5,
+    "reported_monthly_used_at_audit": 32,
+    "reported_monthly_remaining_at_audit": 468,
+    "protected_reserve": 12,
+    "circuit_state": "closed",
+    "quota_status_network_requests": 0
+  },
+  "frozen_dependency_decision": {
+    "all_dependencies_eligible": false,
+    "prediction_policy": "observation_only_unqualified",
+    "phase4_game_model_eligible": false,
+    "phase5_opportunity_eligible": true,
+    "phase5_coupled_simulation_eligible": false
+  },
+  "readiness_decision": {
+    "implementation_ready": true,
+    "bounded_activation_ready_after_merge": true,
+    "rushing_collection_evidence_complete": false,
+    "rushing_family_statistically_qualified": false,
+    "phase6_2_ready": false,
+    "decision": "activate_exact_game_rushing_expansion_after_merge",
+    "blockers": [
+      "The DAL-NYG t90 and close rushing capture windows have not occurred.",
+      "No prospective rushing quote or line-movement sample exists yet.",
+      "The Phase 4 game model and Phase 5.2 coupled simulation remain unqualified.",
+      "Rushing calibration, tail, CLV, outcome, drawdown, and subgroup gates require a larger multiweek sample."
+    ]
+  },
+  "provider_usage": {
+    "expansion_requests_at_readiness_audit": 0,
+    "expansion_credits_at_readiness_audit": 0,
+    "maximum_authorized_additional_requests": 2,
+    "maximum_authorized_additional_credits": 4
+  },
+  "promotion": {
+    "eligible": false,
+    "decision": "do_not_promote",
+    "stake_units": 0,
+    "separate_human_policy_pr_required": true
+  },
+  "reproduction": {
+    "contract_tests": "uv run pytest -q tests/test_nfl_prospective.py tests/test_nfl_odds_snapshots.py tests/test_scheduler_release_integration.py",
+    "dry_run_command": "uv run nfl-bot prospective-capture-plan --manifest-file data/nfl/prospective/nfl-2026-week1-dal-nyg-rushing-v1/cohort-manifest.json --as-of 2026-09-13T03:00:00Z",
+    "pending_audit_command": "uv run nfl-bot prospective-prop-collection-audit --manifest-file data/nfl/prospective/nfl-2026-week1-dal-nyg-rushing-v1/cohort-manifest.json --as-of 2026-09-13T03:00:00Z --minimum-identified-players-per-market 4",
+    "network_requests_made_by_readiness_audit": 0,
+    "serialized_model_written": false
+  },
+  "next_family": "receiving",
+  "next_family_boundary": "Review the two-cutoff rushing audit before opening a separately scoped receiving cohort; do not broaden either active authorization."
+}

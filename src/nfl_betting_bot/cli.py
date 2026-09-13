@@ -161,6 +161,10 @@ from nfl_betting_bot.prospective import (
     save_nfl_prospective_cohort_manifest,
     summarize_nfl_prospective_operations,
 )
+from nfl_betting_bot.prospective_props import (
+    audit_nfl_prospective_prop_collection,
+    save_nfl_prospective_prop_audit,
+)
 from nfl_betting_bot.prop_readiness import (
     NFLPropReadinessContractError,
     build_nfl_prop_readiness_ledger,
@@ -1019,6 +1023,11 @@ def prepare_prospective_cohort(
         dir_okay=False,
     ),
     snapshot_role: list[str] = typer.Option([], "--snapshot-role"),
+    nflverse_game_id: list[str] = typer.Option(
+        [],
+        "--nflverse-game-id",
+        help="Exact nflverse game ID allowlist; repeat once per game.",
+    ),
     include_featured: bool = typer.Option(
         True,
         "--include-featured/--no-featured",
@@ -1046,6 +1055,7 @@ def prepare_prospective_cohort(
             ends_at=ends_at,
             dependencies=dependencies,
             source_commit=source_commit,
+            nflverse_game_ids=tuple(nflverse_game_id),
             snapshot_roles=tuple(
                 snapshot_role or [role.value for role in SnapshotRole]
             ),
@@ -1331,6 +1341,62 @@ def run_prospective_capture_cycle(
     typer.echo(json.dumps(payload, indent=2, default=str))
     if blocked_reason or provider_error:
         raise typer.Exit(code=1)
+
+
+@app.command("prospective-prop-collection-audit")
+def prospective_prop_collection_audit(
+    manifest_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    as_of: str | None = typer.Option(
+        None,
+        help="Timezone-aware ISO 8601 audit clock. Defaults to current UTC time.",
+    ),
+    output_file: Path | None = typer.Option(None, dir_okay=False),
+) -> None:
+    """Audit stored prop quotes and player identities without provider I/O."""
+
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    now = (
+        _parse_aware_timestamp(as_of, "--as-of")
+        if as_of is not None
+        else _utc_now()
+    )
+    try:
+        manifest = load_nfl_prospective_cohort_manifest(manifest_file)
+        store = PostgresStore(settings.database_url)
+        plan = _load_prospective_capture_plan(store, manifest)
+        results = store.fetch_nfl_prospective_capture_results(
+            cohort_key=str(manifest["cohort_key"])
+        )
+        quotes = store.fetch_nfl_prospective_capture_quotes(
+            cohort_key=str(manifest["cohort_key"])
+        )
+        audit = audit_nfl_prospective_prop_collection(
+            manifest,
+            plan,
+            results,
+            quotes,
+            as_of=now,
+        )
+        file_sha256 = (
+            save_nfl_prospective_prop_audit(audit, output_file)
+            if output_file is not None
+            else None
+        )
+    except NFLProspectiveContractError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        json.dumps(
+            {
+                **audit,
+                "output_file": str(output_file) if output_file is not None else None,
+                "file_sha256": file_sha256,
+                "network_request_made": False,
+            },
+            indent=2,
+        )
+    )
 
 
 @app.command("prospective-capture-scheduler")

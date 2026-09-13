@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -25,6 +26,10 @@ from nfl_betting_bot.prospective import (
     nfl_prospective_credit_authorization_from_record,
     save_nfl_prospective_cohort_manifest,
     summarize_nfl_prospective_operations,
+)
+from nfl_betting_bot.prospective_props import (
+    audit_nfl_prospective_prop_collection,
+    save_nfl_prospective_prop_audit,
 )
 
 
@@ -56,6 +61,7 @@ def _manifest(
     eligible: bool = False,
     featured: bool = True,
     props: tuple[str, ...] = (),
+    game_ids: tuple[str, ...] = ("2026_01_SEA_LA",),
 ) -> dict:
     return build_nfl_prospective_cohort_manifest(
         cohort_key=cohort_key,
@@ -64,6 +70,7 @@ def _manifest(
         ends_at=datetime(2027, 2, 20, tzinfo=timezone.utc),
         dependencies=_dependencies(eligible=eligible),
         source_commit="d" * 40,
+        nflverse_game_ids=game_ids,
         snapshot_roles=roles,
         featured_markets=("h2h", "spreads", "totals") if featured else (),
         player_prop_markets=props,
@@ -106,6 +113,7 @@ def test_cohort_manifest_is_hash_bound_create_once_and_never_self_authorizes(
     assert loaded == manifest
     assert loaded["provider_activation"] == "requires_separate_hard_credit_authorization"
     assert loaded["hard_credit_budget"] is None
+    assert loaded["nflverse_game_ids"] == ["2026_01_SEA_LA"]
     assert loaded["prediction_policy"] == "observation_only_unqualified"
     assert loaded["automated_wager_placement"] is False
     assert loaded["stakes_enabled"] is False
@@ -120,7 +128,12 @@ def test_cohort_manifest_is_hash_bound_create_once_and_never_self_authorizes(
 
 
 def test_capture_plan_coalesces_featured_kickoff_cluster_and_is_credit_dry_run() -> None:
-    plan = build_nfl_prospective_capture_plan(_events(), manifest=_manifest())
+    plan = build_nfl_prospective_capture_plan(
+        _events(),
+        manifest=_manifest(
+            game_ids=("2026_01_SEA_LA", "2026_01_NE_BUF"),
+        ),
+    )
 
     assert len(plan.requests) == 1
     request = plan.requests[0]
@@ -137,6 +150,32 @@ def test_capture_plan_coalesces_featured_kickoff_cluster_and_is_credit_dry_run()
     assert plan.provider_requests_made == 0
     assert plan.paid_credits_used == 0
     assert plan.dry_run is True
+
+
+def test_exact_game_scope_filters_other_events_and_fails_when_unresolved() -> None:
+    plan = build_nfl_prospective_capture_plan(_events(), manifest=_manifest())
+
+    assert plan.requests[0].nflverse_game_ids == ("2026_01_SEA_LA",)
+    assert plan.requests[0].canonical_event_ids == (EVENT_ID,)
+    with pytest.raises(NFLProspectiveContractError, match="did not resolve"):
+        build_nfl_prospective_capture_plan(
+            _events(),
+            manifest=_manifest(game_ids=("2026_01_DAL_NYG",)),
+        )
+
+
+def test_legacy_v01_manifest_remains_readable(tmp_path: Path) -> None:
+    legacy = _manifest()
+    legacy.pop("nflverse_game_ids")
+    legacy["protocol_version"] = "nfl-prospective-v0.1.0"
+    unsigned = {key: value for key, value in legacy.items() if key != "manifest_sha256"}
+    legacy["manifest_sha256"] = hashlib.sha256(
+        json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    path = tmp_path / "legacy.json"
+    path.write_text(json.dumps(legacy))
+
+    assert load_nfl_prospective_cohort_manifest(path) == legacy
 
 
 def test_capture_plan_preserves_all_roles_and_blocks_unmapped_props() -> None:
@@ -574,6 +613,102 @@ def test_operational_summary_reports_missed_and_incomplete_evidence() -> None:
     assert summary["stake_units"] == 0
 
 
+def test_prop_collection_audit_requires_every_market_pair_and_player_identity(
+    tmp_path: Path,
+) -> None:
+    markets = (
+        "player_pass_attempts",
+        "player_pass_completions",
+        "player_pass_yds",
+        "player_pass_tds",
+        "player_pass_interceptions",
+    )
+    manifest = _manifest(
+        roles=("t24",),
+        featured=False,
+        props=markets,
+    )
+    event = {**_events()[0], "odds_provider_event_id": "odds-event-sea-lar"}
+    plan = build_nfl_prospective_capture_plan([event], manifest=manifest)
+    request = plan.requests[0]
+    quotes = []
+    for market_index, market in enumerate(markets):
+        for player_index, (player_id, player_name) in enumerate(
+            (
+                ("00-0037834", "Brock Purdy"),
+                ("00-0026498", "Matthew Stafford"),
+            )
+        ):
+            for side in ("over", "under"):
+                quotes.append(
+                    {
+                        "request_key": request.request_key,
+                        "market_key": market,
+                        "bookmaker": "fixturebook",
+                        "participant_key": f"nfl:player:{player_id}",
+                        "selection_key": side,
+                        "line": float(1 + market_index + player_index),
+                        "american_odds": -110,
+                        "snapshot_role": "t24",
+                        "provider_event_id": "odds-event-sea-lar",
+                        "provider_participant_id": player_name.replace(" ", "").lower(),
+                        "provider_participant_name": player_name,
+                        "provider_snapshot_at": request.target_at - timedelta(seconds=5),
+                        "requested_snapshot_at": request.target_at,
+                        "provider_credit_cost": 5,
+                        "raw_outcome_sha256": "a" * 64,
+                    }
+                )
+    results = [
+        {
+            "request_key": request.request_key,
+            "status": "success",
+            "actual_credits": 5,
+            "quotes_inserted": len(quotes),
+        }
+    ]
+
+    audit = audit_nfl_prospective_prop_collection(
+        manifest,
+        plan,
+        results,
+        quotes,
+        as_of=request.target_at,
+    )
+
+    assert audit["summary"]["all_scheduled_requests_complete"] is True
+    assert audit["summary"]["all_markets_observed"] is True
+    assert audit["summary"]["identity_complete"] is True
+    assert audit["summary"]["pairing_complete"] is True
+    assert audit["summary"]["provider_requests_made"] == 1
+    assert audit["summary"]["actual_credits"] == 5
+    assert audit["phase6_2_evidence_ready"] is False
+    assert audit["stakes_enabled"] is False
+    output = tmp_path / "audit.json"
+    assert len(save_nfl_prospective_prop_audit(audit, output)) == 64
+    with pytest.raises(FileExistsError):
+        save_nfl_prospective_prop_audit(audit, output)
+
+    incomplete_quotes = [
+        quote for quote in quotes if quote["market_key"] != "player_pass_tds"
+    ]
+    incomplete = audit_nfl_prospective_prop_collection(
+        manifest,
+        plan,
+        [
+            {
+                **results[0],
+                "quotes_inserted": len(incomplete_quotes),
+            }
+        ],
+        incomplete_quotes,
+        as_of=request.target_at,
+    )
+    assert incomplete["summary"]["incomplete"] == 1
+    assert incomplete["summary"]["all_markets_observed"] is False
+    assert incomplete["requests"][0]["missing_markets"] == ["player_pass_tds"]
+
+
 def test_prepare_cohort_cli_is_provider_free_and_uses_committed_cards(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -597,6 +732,8 @@ def test_prepare_cohort_cli_is_provider_free_and_uses_committed_cards(
             str(output),
             "--snapshot-role",
             "t24",
+            "--nflverse-game-id",
+            "2026_01_SEA_LA",
         ],
     )
 
@@ -863,6 +1000,34 @@ def test_committed_prospective_readiness_stays_fail_closed() -> None:
     assert card["frozen_dependency_decision"]["all_dependencies_eligible"] is False
     assert card["readiness_decision"]["implementation_ready"] is True
     assert card["readiness_decision"]["provider_activation_ready"] is False
+    assert card["readiness_decision"]["phase6_2_ready"] is False
+    assert card["promotion"]["eligible"] is False
+    assert card["stakes_enabled"] is False
+    assert card["stake_units"] == 0
+    assert card["automated_wager_placement"] is False
+
+
+def test_committed_passing_expansion_readiness_is_bounded_and_zero_stake() -> None:
+    root = Path(__file__).resolve().parents[1]
+    card = json.loads(
+        (
+            root
+            / "docs/model-cards/nfl-prospective-passing-expansion-v0.1.0-readiness.json"
+        ).read_text()
+    )
+
+    assert card["protocol_version"] == "nfl-prospective-v0.2.0"
+    assert card["implementation_evidence"]["exact_nflverse_game_allowlist_required"]
+    assert card["historical_live_baseline"]["all_requested_markets_observed"]
+    assert card["historical_live_baseline"]["canonical_player_identity_complete"]
+    assert card["historical_live_baseline"]["paid_credits_used"] == 5
+    assert card["planned_expansion"]["nflverse_game_ids"] == ["2026_01_DAL_NYG"]
+    assert card["planned_expansion"]["snapshot_roles"] == ["t90", "close"]
+    assert card["planned_expansion"]["planned_requests"] == 2
+    assert card["planned_expansion"]["planning_blockers"] == 0
+    assert card["planned_expansion"]["planned_credit_ceiling"] == 10
+    assert card["planned_expansion"]["provider_requests_made_at_readiness_audit"] == 0
+    assert card["planned_expansion"]["paid_credits_used_at_readiness_audit"] == 0
     assert card["readiness_decision"]["phase6_2_ready"] is False
     assert card["promotion"]["eligible"] is False
     assert card["stakes_enabled"] is False

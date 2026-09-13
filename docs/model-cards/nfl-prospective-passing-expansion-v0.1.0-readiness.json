@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "readiness_version": "nfl-prospective-passing-expansion-readiness-v0.1.0",
+  "artifact_id": "nfl-prospective-passing-expansion-v0.1.0/readiness-20260913",
+  "audit_at": "2026-09-13T01:06:35Z",
+  "protocol_version": "nfl-prospective-v0.2.0",
+  "operating_mode": "zero_stake_shadow",
+  "stakes_enabled": false,
+  "stake_units": 0,
+  "automated_wager_placement": false,
+  "source_provenance": {
+    "implementation_commit": "ecba1396c4b6f92e5288435dca0ae6ceefa48702",
+    "branch": "codex/nfl-prospective-passing-expansion",
+    "historical_capture_protocol_version": "nfl-prospective-v0.1.0",
+    "historical_capture_manifest_sha256": "c771691e7afbb953eda7b64be6dbc2bb6e220fec72d3f465b54ac8aa83082c43"
+  },
+  "implementation_evidence": {
+    "status": "accepted",
+    "exact_nflverse_game_allowlist_required": true,
+    "planning_filters_exact_game_allowlist": true,
+    "database_reservation_rechecks_exact_scope": true,
+    "out_of_scope_event_blocked_before_provider_io": true,
+    "legacy_protocol_read_only": true,
+    "prop_collection_audit_provider_free": true,
+    "immutable_manifest_and_authorization_preserved": true,
+    "shared_quota_and_circuit_preserved": true
+  },
+  "historical_live_baseline": {
+    "cohort_name": "nfl-2026-week1-sf-la-passing-close-v1",
+    "nflverse_game_id": "2026_01_SF_LA",
+    "snapshot_roles": [
+      "close"
+    ],
+    "markets": [
+      "player_pass_attempts",
+      "player_pass_completions",
+      "player_pass_yds",
+      "player_pass_tds",
+      "player_pass_interceptions"
+    ],
+    "capture_status": "success",
+    "provider_requests_made": 1,
+    "paid_credits_used": 5,
+    "normalized_quote_rows": 126,
+    "canonical_players": 2,
+    "bookmakers": 6,
+    "paired_over_under_groups": 62,
+    "visible_one_sided_groups": 2,
+    "all_requested_markets_observed": true,
+    "canonical_player_identity_complete": true,
+    "pairing_complete_for_every_market_player": true,
+    "cutoff_safe": true,
+    "stored_result_count_matches": true,
+    "audit_sha256": "a88d988d3f8f850ee2876a2ecf247eca0dc9e8b8fc08097f5cf6e9dc8eb3f960"
+  },
+  "planned_expansion": {
+    "cohort_name": "nfl-2026-week1-dal-nyg-passing-v1",
+    "nflverse_game_ids": [
+      "2026_01_DAL_NYG"
+    ],
+    "cohort_starts_at": "2026-09-13T00:00:00Z",
+    "kickoff_and_cohort_ends_at": "2026-09-14T00:20:00Z",
+    "snapshot_roles": [
+      "t90",
+      "close"
+    ],
+    "markets": [
+      "player_pass_attempts",
+      "player_pass_completions",
+      "player_pass_yds",
+      "player_pass_tds",
+      "player_pass_interceptions"
+    ],
+    "featured_markets": [],
+    "regions": "us",
+    "bookmaker_filter": [],
+    "t90_dispatch_at": "2026-09-13T22:48:00Z",
+    "t90_target_and_expires_at": "2026-09-13T22:50:00Z",
+    "close_dispatch_at": "2026-09-14T00:17:00Z",
+    "close_target_at": "2026-09-14T00:19:00Z",
+    "close_expires_at": "2026-09-14T00:20:00Z",
+    "planned_requests": 2,
+    "planning_blockers": 0,
+    "planned_credit_ceiling": 10,
+    "credits_per_request": 5,
+    "provider_requests_made_at_readiness_audit": 0,
+    "paid_credits_used_at_readiness_audit": 0,
+    "manifest_sha256": "0443da56024441ef3b7e335340df6dd02959f2213b6acadc6478e64c73f1623b",
+    "manifest_file_sha256": "b28b45a0d4c8dfb20beb62eca4ec51531e7efb73701bbdf3c7cc94d23914dd1e",
+    "owner_authorization_scope_stated": true,
+    "authorization_registration_state": "pending_merged_deployment",
+    "activation_switch_state": "pending_merged_deployment"
+  },
+  "frozen_dependency_decision": {
+    "all_dependencies_eligible": false,
+    "prediction_policy": "observation_only_unqualified",
+    "phase4_game_model_eligible": false,
+    "phase5_opportunity_eligible": true,
+    "phase5_coupled_simulation_eligible": false
+  },
+  "readiness_decision": {
+    "implementation_ready": true,
+    "bounded_activation_ready_after_merge": true,
+    "historical_collection_contract_proved": true,
+    "multi_cutoff_collection_evidence_complete": false,
+    "passing_family_statistically_qualified": false,
+    "phase6_2_ready": false,
+    "decision": "activate_exact_game_passing_expansion_after_merge",
+    "blockers": [
+      "The DAL-NYG t90 and close capture windows have not occurred.",
+      "No paired within-game passing line-movement sample exists yet.",
+      "The Phase 4 game model and Phase 5.2 coupled simulation remain unqualified.",
+      "Prospective calibration, CLV, outcome, drawdown, and subgroup gates require a larger multiweek sample."
+    ]
+  },
+  "provider_usage": {
+    "historical_baseline_requests": 1,
+    "historical_baseline_credits": 5,
+    "expansion_requests_at_readiness_audit": 0,
+    "expansion_credits_at_readiness_audit": 0,
+    "maximum_authorized_additional_requests": 2,
+    "maximum_authorized_additional_credits": 10
+  },
+  "promotion": {
+    "eligible": false,
+    "decision": "do_not_promote",
+    "stake_units": 0,
+    "separate_human_policy_pr_required": true
+  },
+  "reproduction": {
+    "contract_tests": "uv run pytest -q tests/test_nfl_prospective.py tests/test_nfl_odds_snapshots.py tests/test_scheduler_release_integration.py",
+    "dry_run_command": "uv run nfl-bot prospective-capture-plan --manifest-file data/nfl/prospective/nfl-2026-week1-dal-nyg-passing-v1/cohort-manifest.json --as-of 2026-09-13T01:00:00Z",
+    "historical_audit_command": "uv run nfl-bot prospective-prop-collection-audit --manifest-file data/nfl/prospective/active/passing-close-manifest.json --as-of 2026-09-11T00:35:00Z",
+    "network_requests_made_by_readiness_audit": 0,
+    "serialized_model_written": false
+  },
+  "next_family": "rushing",
+  "next_family_boundary": "Review the two-cutoff passing audit before opening a separately scoped rushing cohort; do not broaden the passing authorization."
+}

@@ -83,13 +83,23 @@ The output directory is create-once and contains the price table, metrics, input
 manifest, and provenance hashes. The command makes zero provider requests and uses
 zero paid credits.
 
-## Next evidence boundary
+## Prospective evidence boundary
 
-Tonight's authorized featured-market cohort intentionally excludes player props.
-Adding passing props to live collection requires a separate exact cohort, player
-mapping review, market list, role schedule, and paid-credit cap. No existing
-featured-market authorization is broadened implicitly.
+The first separately authorized passing-only SF–LA close cohort completed on
+September 10. It captured all five markets in one five-credit request: 126
+normalized quotes for two canonically identified quarterbacks across six books.
+The local audit found 62 usable over/under groups and retained two one-sided
+completion offers as explicit unpaired availability. This proves the collection
+and identity contract, not passing-model calibration or profitability.
+
+The next bounded slice is the exact `2026_01_DAL_NYG` game at `t90` and `close`.
+It adds a line-movement comparison while limiting provider usage to two five-credit
+requests. The cohort remains observation-only because its Phase 4 and Phase 5.2
+model dependencies are unqualified. No featured-market authorization is broadened
+implicitly.
 
 A prop-only cohort uses `prepare-prospective-cohort --no-featured` so the five
 passing markets cost five credits per event and role without repeating the
 h2h/spreads/totals request. An empty featured-and-prop market scope fails closed.
+Protocol v0.2 also requires the exact nflverse game ID in the immutable manifest and
+rechecks that allowlist at the final database reservation before provider I/O.

@@ -20,11 +20,17 @@ from nfl_betting_bot.odds_snapshots import (
     ingest_nfl_odds_snapshot,
     is_supported_nfl_player_prop,
 )
+from nfl_betting_bot.identity import is_nflverse_game_id
 from nfl_betting_bot.pregame_features import NFL_PREGAME_FEATURE_VERSION
 from sports_betting_core.domain import SnapshotRole
 
 
-NFL_PROSPECTIVE_PROTOCOL_VERSION = "nfl-prospective-v0.1.0"
+NFL_PROSPECTIVE_PROTOCOL_VERSION = "nfl-prospective-v0.2.0"
+NFL_PROSPECTIVE_LEGACY_PROTOCOL_VERSION = "nfl-prospective-v0.1.0"
+NFL_PROSPECTIVE_PROTOCOL_VERSIONS = {
+    NFL_PROSPECTIVE_LEGACY_PROTOCOL_VERSION,
+    NFL_PROSPECTIVE_PROTOCOL_VERSION,
+}
 NFL_PROSPECTIVE_OPERATING_MODE = "zero_stake_shadow"
 NFL_PROSPECTIVE_DEPENDENCIES = (
     "phase4_model_card",
@@ -118,6 +124,7 @@ class NFLProspectiveCreditAuthorization:
 
 @dataclass(frozen=True)
 class NFLProspectiveCaptureRequest:
+    protocol_version: str
     cohort_key: str
     cohort_manifest_sha256: str
     request_key: str
@@ -147,9 +154,11 @@ class NFLProspectiveCapturePlan:
     provider_requests_made: int = 0
     paid_credits_used: int = 0
     dry_run: bool = True
+    protocol_version: str = NFL_PROSPECTIVE_PROTOCOL_VERSION
 
     def as_dict(self) -> dict[str, Any]:
         return {
+            "protocol_version": self.protocol_version,
             "requests": [request.as_dict() for request in self.requests],
             "blockers": list(self.blockers),
             "credit_ceiling": self.credit_ceiling,
@@ -226,7 +235,7 @@ def build_nfl_prospective_credit_authorization(
     validate_nfl_prospective_cohort_manifest(manifest)
     payload = {
         "schema_version": 1,
-        "protocol_version": NFL_PROSPECTIVE_PROTOCOL_VERSION,
+        "protocol_version": manifest["protocol_version"],
         "cohort_key": manifest["cohort_key"],
         "cohort_manifest_sha256": manifest["manifest_sha256"],
         "hard_credit_budget": hard_credit_budget,
@@ -408,6 +417,7 @@ def build_nfl_prospective_cohort_manifest(
     ends_at: datetime,
     dependencies: dict[str, dict[str, Any]],
     source_commit: str,
+    nflverse_game_ids: tuple[str, ...],
     snapshot_roles: tuple[str, ...] = tuple(role.value for role in SnapshotRole),
     featured_markets: tuple[str, ...] = NFL_FEATURED_MARKETS,
     player_prop_markets: tuple[str, ...] = (),
@@ -427,6 +437,18 @@ def build_nfl_prospective_cohort_manifest(
     if season < 1999:
         raise NFLProspectiveContractError("season must be at least 1999")
     _commit(source_commit)
+    game_ids = tuple(dict.fromkeys(value.strip() for value in nflverse_game_ids))
+    if not game_ids:
+        raise NFLProspectiveContractError(
+            "at least one exact nflverse game ID is required"
+        )
+    invalid_game_ids = sorted(
+        game_id for game_id in game_ids if not is_nflverse_game_id(game_id)
+    )
+    if invalid_game_ids:
+        raise NFLProspectiveContractError(
+            "invalid nflverse game IDs: " + ", ".join(invalid_game_ids)
+        )
     roles = tuple(dict.fromkeys(snapshot_roles))
     unknown_roles = sorted(set(roles) - {role.value for role in SnapshotRole})
     if not roles or unknown_roles:
@@ -483,6 +505,7 @@ def build_nfl_prospective_cohort_manifest(
         "protocol_version": NFL_PROSPECTIVE_PROTOCOL_VERSION,
         "cohort_key": key,
         "season": season,
+        "nflverse_game_ids": list(game_ids),
         "starts_at": start.isoformat(),
         "ends_at": end.isoformat(),
         "source_commit": source_commit,
@@ -567,6 +590,9 @@ def validate_nfl_prospective_cohort_manifest(manifest: dict[str, Any]) -> None:
         "operating_mode",
         "manifest_sha256",
     }
+    protocol_version = str(manifest.get("protocol_version") or "")
+    if protocol_version == NFL_PROSPECTIVE_PROTOCOL_VERSION:
+        required.add("nflverse_game_ids")
     missing = sorted(required - manifest.keys())
     if missing:
         raise NFLProspectiveContractError("cohort manifest missing fields: " + ", ".join(missing))
@@ -578,8 +604,26 @@ def validate_nfl_prospective_cohort_manifest(manifest: dict[str, Any]) -> None:
     _commit(str(manifest["source_commit"]))
     if not isinstance(manifest["season"], int) or manifest["season"] < 1999:
         raise NFLProspectiveContractError("cohort season is invalid")
-    if manifest["protocol_version"] != NFL_PROSPECTIVE_PROTOCOL_VERSION:
+    if protocol_version not in NFL_PROSPECTIVE_PROTOCOL_VERSIONS:
         raise NFLProspectiveContractError("prospective protocol version drifted")
+    if protocol_version == NFL_PROSPECTIVE_PROTOCOL_VERSION:
+        game_ids = manifest["nflverse_game_ids"]
+        if (
+            not isinstance(game_ids, list)
+            or not game_ids
+            or len(game_ids) != len(set(game_ids))
+            or any(
+                not isinstance(value, str) or not is_nflverse_game_id(value)
+                for value in game_ids
+            )
+        ):
+            raise NFLProspectiveContractError(
+                "cohort nflverse game IDs must be a unique nonempty exact allowlist"
+            )
+    elif "nflverse_game_ids" in manifest:
+        raise NFLProspectiveContractError(
+            "legacy prospective manifests cannot add an unversioned game allowlist"
+        )
     if manifest["feature_version"] != NFL_PREGAME_FEATURE_VERSION:
         raise NFLProspectiveContractError("pregame feature version drifted")
     if manifest["operating_mode"] != NFL_PROSPECTIVE_OPERATING_MODE:
@@ -666,7 +710,17 @@ def build_nfl_prospective_capture_plan(
     cohort_end = _aware(manifest["ends_at"], "ends_at")
     roles = tuple(SnapshotRole(value) for value in manifest["snapshot_roles"])
     props = tuple(str(value) for value in manifest["player_prop_markets"])
-    normalized_events = _normalize_events(events, cohort_start=cohort_start, cohort_end=cohort_end)
+    scoped_game_ids = (
+        tuple(str(value) for value in manifest["nflverse_game_ids"])
+        if manifest["protocol_version"] == NFL_PROSPECTIVE_PROTOCOL_VERSION
+        else None
+    )
+    normalized_events = _normalize_events(
+        events,
+        cohort_start=cohort_start,
+        cohort_end=cohort_end,
+        nflverse_game_ids=scoped_game_ids,
+    )
     requests: list[NFLProspectiveCaptureRequest] = []
     blockers: list[dict[str, Any]] = []
 
@@ -710,6 +764,7 @@ def build_nfl_prospective_capture_plan(
     ):
         requests.append(
             _request(
+                protocol_version=str(manifest["protocol_version"]),
                 cohort_key=cohort_key,
                 cohort_manifest_sha256=str(manifest["manifest_sha256"]),
                 request_kind="featured",
@@ -751,6 +806,7 @@ def build_nfl_prospective_capture_plan(
                     continue
                 requests.append(
                     _request(
+                        protocol_version=str(manifest["protocol_version"]),
                         cohort_key=cohort_key,
                         cohort_manifest_sha256=str(manifest["manifest_sha256"]),
                         request_kind="player_props",
@@ -780,6 +836,7 @@ def build_nfl_prospective_capture_plan(
             )
         ),
         credit_ceiling=sum(request.expected_credits for request in requests),
+        protocol_version=str(manifest["protocol_version"]),
     )
 
 
@@ -820,7 +877,13 @@ def execute_nfl_prospective_capture(
     now = _aware(as_of, "as_of")
     _validate_authorization(request, authorization, now=now)
     if request not in due_nfl_prospective_requests(
-        NFLProspectiveCapturePlan((request,), (), request.expected_credits), as_of=now
+        NFLProspectiveCapturePlan(
+            (request,),
+            (),
+            request.expected_credits,
+            protocol_version=request.protocol_version,
+        ),
+        as_of=now,
     ):
         raise NFLProspectiveCaptureBlocked("prospective request is outside its safe window")
     reservation = store.claim_nfl_prospective_credit_reservation(
@@ -977,7 +1040,7 @@ def summarize_nfl_prospective_operations(
     quote_rows = sum(int(result.get("quotes_inserted") or 0) for result in terminal)
     quarantine_rows = sum(int(result.get("quarantined") or 0) for result in terminal)
     return {
-        "protocol_version": NFL_PROSPECTIVE_PROTOCOL_VERSION,
+        "protocol_version": plan.protocol_version,
         "as_of": now.isoformat(),
         "scheduled_requests": len(plan.requests),
         "schedule_status": counts,
@@ -1000,10 +1063,16 @@ def summarize_nfl_prospective_operations(
 
 
 def _normalize_events(
-    events: Iterable[dict[str, Any]], *, cohort_start: datetime, cohort_end: datetime
+    events: Iterable[dict[str, Any]],
+    *,
+    cohort_start: datetime,
+    cohort_end: datetime,
+    nflverse_game_ids: tuple[str, ...] | None,
 ) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    seen_canonical_ids: set[str] = set()
+    seen_provider_ids: set[str] = set()
+    exact_scope = set(nflverse_game_ids or ())
     for event in events:
         missing = sorted(
             {"id", "provider", "provider_event_id", "scheduled_start"} - event.keys()
@@ -1013,14 +1082,31 @@ def _normalize_events(
         if event["provider"] != "nflverse":
             raise NFLProspectiveContractError("prospective NFL events must use nflverse identity")
         event_id = str(event["id"])
-        if event_id in seen:
+        if event_id in seen_canonical_ids:
             raise NFLProspectiveContractError("duplicate canonical event in prospective plan")
-        seen.add(event_id)
+        seen_canonical_ids.add(event_id)
+        provider_event_id = str(event["provider_event_id"])
+        if exact_scope and provider_event_id not in exact_scope:
+            continue
+        if provider_event_id in seen_provider_ids:
+            raise NFLProspectiveContractError(
+                "duplicate nflverse game ID in prospective plan"
+            )
+        seen_provider_ids.add(provider_event_id)
         kickoff = _aware(event["scheduled_start"], "event.scheduled_start")
         if not cohort_start <= kickoff <= cohort_end:
             continue
         normalized.append({**event, "id": event_id, "scheduled_start": kickoff})
-    return sorted(normalized, key=lambda event: (event["scheduled_start"], event["provider_event_id"]))
+    missing_game_ids = sorted(exact_scope - seen_provider_ids)
+    if missing_game_ids:
+        raise NFLProspectiveContractError(
+            "cohort nflverse game IDs did not resolve uniquely inside its window: "
+            + ", ".join(missing_game_ids)
+        )
+    return sorted(
+        normalized,
+        key=lambda event: (event["scheduled_start"], event["provider_event_id"]),
+    )
 
 
 def _capture_window(
@@ -1056,6 +1142,7 @@ def _request(
     dispatch_at: datetime,
     target_at: datetime,
     expires_at: datetime,
+    protocol_version: str = NFL_PROSPECTIVE_PROTOCOL_VERSION,
 ) -> NFLProspectiveCaptureRequest:
     event_ids = tuple(sorted(str(event["id"]) for event in events))
     game_ids = tuple(sorted(str(event["provider_event_id"]) for event in events))
@@ -1065,7 +1152,7 @@ def _request(
         else f"/v4/sports/{NFL_ODDS_SPORT_KEY}/odds"
     )
     identity = {
-        "protocol_version": NFL_PROSPECTIVE_PROTOCOL_VERSION,
+        "protocol_version": protocol_version,
         "cohort_key": cohort_key,
         "cohort_manifest_sha256": cohort_manifest_sha256,
         "request_kind": request_kind,
@@ -1080,6 +1167,7 @@ def _request(
         "expires_at": expires_at,
     }
     return NFLProspectiveCaptureRequest(
+        protocol_version=protocol_version,
         cohort_key=cohort_key,
         cohort_manifest_sha256=cohort_manifest_sha256,
         request_key=_sha256(identity),
@@ -1180,7 +1268,7 @@ def _capture_result(
     reason_code: str | None,
 ) -> NFLProspectiveCaptureResult:
     payload = {
-        "protocol_version": NFL_PROSPECTIVE_PROTOCOL_VERSION,
+        "protocol_version": request.protocol_version,
         "cohort_key": request.cohort_key,
         "request_key": request.request_key,
         "status": status,

@@ -708,6 +708,27 @@ def test_prop_collection_audit_requires_every_market_pair_and_player_identity(
     assert incomplete["summary"]["all_markets_observed"] is False
     assert incomplete["requests"][0]["missing_markets"] == ["player_pass_tds"]
 
+    insufficient_players = audit_nfl_prospective_prop_collection(
+        manifest,
+        plan,
+        results,
+        quotes,
+        as_of=request.target_at,
+        minimum_identified_players_per_market=3,
+    )
+    assert insufficient_players["summary"]["incomplete"] == 1
+    assert insufficient_players["summary"]["player_coverage_complete"] is False
+    assert (
+        insufficient_players["summary"]["minimum_identified_players_per_market"]
+        == 3
+    )
+    assert all(
+        len(players) == 2
+        for players in insufficient_players["requests"][0][
+            "identified_players_by_market"
+        ].values()
+    )
+
 
 def test_prepare_cohort_cli_is_provider_free_and_uses_committed_cards(
     tmp_path: Path, monkeypatch
@@ -959,6 +980,149 @@ def test_prospective_scheduler_is_disabled_without_explicit_switch(tmp_path: Pat
     assert payload["status"] == "disabled"
     assert payload["provider_requests_made"] == 0
     assert payload["paid_credits_used"] == 0
+
+
+def test_prospective_scheduler_polls_multiple_nonoverlapping_cohorts(
+    tmp_path: Path, monkeypatch
+) -> None:
+    passing_file = tmp_path / "passing.json"
+    rushing_file = tmp_path / "rushing.json"
+    save_nfl_prospective_cohort_manifest(
+        _manifest(
+            cohort_key="passing-cohort",
+            featured=False,
+            props=("player_pass_yds",),
+        ),
+        passing_file,
+    )
+    save_nfl_prospective_cohort_manifest(
+        _manifest(
+            cohort_key="rushing-cohort",
+            featured=False,
+            props=("player_rush_yds",),
+        ),
+        rushing_file,
+    )
+    calls = []
+
+    def fake_cycle(**kwargs):
+        calls.append(kwargs)
+
+    monkeypatch.setattr(nfl_cli, "run_prospective_capture_cycle", fake_cycle)
+    result = CliRunner().invoke(
+        app,
+        [
+            "prospective-capture-scheduler",
+            "--manifest-file",
+            str(passing_file),
+            "--additional-manifest-files",
+            str(rushing_file),
+            "--enabled",
+            "--once",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert [call["manifest_file"] for call in calls] == [
+        passing_file.resolve(),
+        rushing_file.resolve(),
+    ]
+    assert all(call["as_of"] is None and call["execute"] is True for call in calls)
+
+
+def test_prospective_scheduler_rejects_overlapping_capture_scope(
+    tmp_path: Path, monkeypatch
+) -> None:
+    primary_file = tmp_path / "primary.json"
+    overlapping_file = tmp_path / "overlapping.json"
+    save_nfl_prospective_cohort_manifest(
+        _manifest(
+            cohort_key="primary-cohort",
+            featured=False,
+            props=("player_rush_yds",),
+        ),
+        primary_file,
+    )
+    save_nfl_prospective_cohort_manifest(
+        _manifest(
+            cohort_key="overlapping-cohort",
+            featured=False,
+            props=("player_rush_yds", "player_rush_attempts"),
+        ),
+        overlapping_file,
+    )
+    calls = []
+    monkeypatch.setattr(
+        nfl_cli,
+        "run_prospective_capture_cycle",
+        lambda **kwargs: calls.append(kwargs),
+    )
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "prospective-capture-scheduler",
+            "--manifest-file",
+            str(primary_file),
+            "--additional-manifest-files",
+            str(overlapping_file),
+            "--enabled",
+            "--once",
+        ],
+        terminal_width=240,
+    )
+
+    assert result.exit_code == 2
+    assert "scopes overlap on game, role, and market" in result.output
+    assert calls == []
+
+
+def test_blocked_scheduler_cohort_does_not_suppress_next_cohort(
+    tmp_path: Path, monkeypatch
+) -> None:
+    passing_file = tmp_path / "passing.json"
+    rushing_file = tmp_path / "rushing.json"
+    save_nfl_prospective_cohort_manifest(
+        _manifest(
+            cohort_key="passing-blocked",
+            featured=False,
+            props=("player_pass_yds",),
+        ),
+        passing_file,
+    )
+    save_nfl_prospective_cohort_manifest(
+        _manifest(
+            cohort_key="rushing-continues",
+            featured=False,
+            props=("player_rush_yds",),
+        ),
+        rushing_file,
+    )
+    calls = []
+
+    def fake_cycle(**kwargs):
+        calls.append(kwargs["manifest_file"])
+        if kwargs["manifest_file"] == passing_file.resolve():
+            raise nfl_cli.typer.BadParameter("fixture authorization missing")
+
+    monkeypatch.setattr(nfl_cli, "run_prospective_capture_cycle", fake_cycle)
+    result = CliRunner().invoke(
+        app,
+        [
+            "prospective-capture-scheduler",
+            "--manifest-file",
+            str(passing_file),
+            "--additional-manifest-files",
+            str(rushing_file),
+            "--enabled",
+            "--once",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert calls == [passing_file.resolve(), rushing_file.resolve()]
+    assert '"scheduler_status": "cohort_cycle_blocked"' in result.output
+    assert '"provider_requests_made": 0' in result.output
 
 
 def test_prospective_migration_is_append_only_credit_capped_and_zero_stake() -> None:

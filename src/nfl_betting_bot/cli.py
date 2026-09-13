@@ -1351,6 +1351,11 @@ def prospective_prop_collection_audit(
         help="Timezone-aware ISO 8601 audit clock. Defaults to current UTC time.",
     ),
     output_file: Path | None = typer.Option(None, dir_okay=False),
+    minimum_identified_players_per_market: int = typer.Option(
+        2,
+        min=1,
+        help="Minimum canonical players required separately in every market.",
+    ),
 ) -> None:
     """Audit stored prop quotes and player identities without provider I/O."""
 
@@ -1378,6 +1383,9 @@ def prospective_prop_collection_audit(
             results,
             quotes,
             as_of=now,
+            minimum_identified_players_per_market=(
+                minimum_identified_players_per_market
+            ),
         )
         file_sha256 = (
             save_nfl_prospective_prop_audit(audit, output_file)
@@ -1399,9 +1407,77 @@ def prospective_prop_collection_audit(
     )
 
 
+def _prospective_scheduler_manifest_files(
+    primary_manifest_file: Path,
+    *,
+    additional_manifest_files: str | None,
+) -> tuple[Path, ...]:
+    paths = [primary_manifest_file]
+    if additional_manifest_files:
+        paths.extend(
+            Path(value.strip())
+            for value in additional_manifest_files.split(",")
+            if value.strip()
+        )
+    if len(paths) > 8:
+        raise NFLProspectiveContractError(
+            "prospective scheduler supports at most eight exact manifests"
+        )
+
+    resolved_paths: list[Path] = []
+    manifests: list[dict[str, object]] = []
+    seen_paths: set[Path] = set()
+    seen_cohorts: set[str] = set()
+    for path in paths:
+        if not path.is_file():
+            raise NFLProspectiveContractError(
+                f"prospective scheduler manifest does not exist: {path}"
+            )
+        resolved = path.resolve()
+        if resolved in seen_paths:
+            raise NFLProspectiveContractError(
+                "prospective scheduler manifest paths must be unique"
+            )
+        manifest = load_nfl_prospective_cohort_manifest(resolved)
+        cohort_key = str(manifest["cohort_key"])
+        if cohort_key in seen_cohorts:
+            raise NFLProspectiveContractError(
+                "prospective scheduler cohort keys must be unique"
+            )
+        seen_paths.add(resolved)
+        seen_cohorts.add(cohort_key)
+        resolved_paths.append(resolved)
+        manifests.append(manifest)
+
+    for index, left in enumerate(manifests):
+        for right in manifests[index + 1 :]:
+            same_game = set(left.get("nflverse_game_ids") or ()) & set(
+                right.get("nflverse_game_ids") or ()
+            )
+            same_role = set(left["snapshot_roles"]) & set(right["snapshot_roles"])
+            left_markets = set(left["featured_markets"]) | set(
+                left["player_prop_markets"]
+            )
+            right_markets = set(right["featured_markets"]) | set(
+                right["player_prop_markets"]
+            )
+            same_market = left_markets & right_markets
+            if same_game and same_role and same_market:
+                raise NFLProspectiveContractError(
+                    "scheduler scopes overlap on game, role, and market"
+                )
+    return tuple(resolved_paths)
+
+
 @app.command("prospective-capture-scheduler")
 def prospective_capture_scheduler(
     manifest_file: Path = typer.Option(..., dir_okay=False),
+    additional_manifest_files: str | None = typer.Option(
+        None,
+        "--additional-manifest-files",
+        envvar="NFL_PROSPECTIVE_ADDITIONAL_MANIFEST_FILES",
+        help="Comma-separated additional exact cohort manifests.",
+    ),
     enabled: bool = typer.Option(
         False,
         "--enabled",
@@ -1431,17 +1507,41 @@ def prospective_capture_scheduler(
             )
         )
         return
+    try:
+        manifest_files = _prospective_scheduler_manifest_files(
+            manifest_file,
+            additional_manifest_files=additional_manifest_files,
+        )
+    except NFLProspectiveContractError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     while True:
-        try:
-            run_prospective_capture_cycle(
-                manifest_file=manifest_file,
-                as_of=None,
-                execute=True,
-            )
-        except typer.Exit:
-            # The cycle already emitted a sanitized terminal result. Continue polling;
-            # immutable request keys and the persistent provider circuit prevent retries.
-            pass
+        for scheduled_manifest_file in manifest_files:
+            try:
+                run_prospective_capture_cycle(
+                    manifest_file=scheduled_manifest_file,
+                    as_of=None,
+                    execute=True,
+                )
+            except typer.BadParameter as exc:
+                # A blocked cohort cannot suppress a later independent cohort. Every
+                # request still passes its immutable authorization and shared quota gate.
+                typer.echo(
+                    json.dumps(
+                        {
+                            "scheduler_status": "cohort_cycle_blocked",
+                            "manifest_file": str(scheduled_manifest_file),
+                            "reason": str(exc),
+                            "provider_requests_made": 0,
+                            "paid_credits_used": 0,
+                            "stakes_enabled": False,
+                            "stake_units": 0,
+                        },
+                        indent=2,
+                    )
+                )
+            except typer.Exit:
+                # The cycle already emitted its sanitized terminal result and usage.
+                pass
         if once:
             return
         time.sleep(poll_seconds)

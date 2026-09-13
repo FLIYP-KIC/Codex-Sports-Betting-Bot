@@ -134,6 +134,7 @@ services:
       NFL_PROSPECTIVE_CAPTURE_ENABLED: ${NFL_PROSPECTIVE_CAPTURE_ENABLED:-false}
       NFL_PROSPECTIVE_POLL_SECONDS: ${NFL_PROSPECTIVE_POLL_SECONDS:-30}
       NFL_PROSPECTIVE_MANIFEST_FILE: ${NFL_PROSPECTIVE_MANIFEST_FILE:-/app/data/nfl/prospective/active/cohort-manifest.json}
+      NFL_PROSPECTIVE_ADDITIONAL_MANIFEST_FILES: ${NFL_PROSPECTIVE_ADDITIONAL_MANIFEST_FILES:-}
     command:
       - nfl-bot
       - prospective-capture-scheduler
@@ -149,7 +150,7 @@ services:
         - CMD
         - python
         - -c
-        - "import os, pathlib, psycopg; assert pathlib.Path(os.environ['NFL_PROSPECTIVE_MANIFEST_FILE']).is_file(); connection = psycopg.connect(os.environ['DATABASE_URL']); connection.execute('SELECT 1').fetchone(); connection.close()"
+        - "import os, pathlib, psycopg; primary = pathlib.Path(os.environ['NFL_PROSPECTIVE_MANIFEST_FILE']); additional = [pathlib.Path(value.strip()) for value in os.environ.get('NFL_PROSPECTIVE_ADDITIONAL_MANIFEST_FILES', '').split(',') if value.strip()]; assert primary.is_file() and all(path.is_file() for path in additional); connection = psycopg.connect(os.environ['DATABASE_URL']); connection.execute('SELECT 1').fetchone(); connection.close()"
       interval: 60s
       timeout: 10s
       retries: 3

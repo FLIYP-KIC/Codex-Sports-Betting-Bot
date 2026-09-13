@@ -1005,3 +1005,31 @@ def test_committed_prospective_readiness_stays_fail_closed() -> None:
     assert card["stakes_enabled"] is False
     assert card["stake_units"] == 0
     assert card["automated_wager_placement"] is False
+
+
+def test_committed_passing_expansion_readiness_is_bounded_and_zero_stake() -> None:
+    root = Path(__file__).resolve().parents[1]
+    card = json.loads(
+        (
+            root
+            / "docs/model-cards/nfl-prospective-passing-expansion-v0.1.0-readiness.json"
+        ).read_text()
+    )
+
+    assert card["protocol_version"] == "nfl-prospective-v0.2.0"
+    assert card["implementation_evidence"]["exact_nflverse_game_allowlist_required"]
+    assert card["historical_live_baseline"]["all_requested_markets_observed"]
+    assert card["historical_live_baseline"]["canonical_player_identity_complete"]
+    assert card["historical_live_baseline"]["paid_credits_used"] == 5
+    assert card["planned_expansion"]["nflverse_game_ids"] == ["2026_01_DAL_NYG"]
+    assert card["planned_expansion"]["snapshot_roles"] == ["t90", "close"]
+    assert card["planned_expansion"]["planned_requests"] == 2
+    assert card["planned_expansion"]["planning_blockers"] == 0
+    assert card["planned_expansion"]["planned_credit_ceiling"] == 10
+    assert card["planned_expansion"]["provider_requests_made_at_readiness_audit"] == 0
+    assert card["planned_expansion"]["paid_credits_used_at_readiness_audit"] == 0
+    assert card["readiness_decision"]["phase6_2_ready"] is False
+    assert card["promotion"]["eligible"] is False
+    assert card["stakes_enabled"] is False
+    assert card["stake_units"] == 0
+    assert card["automated_wager_placement"] is False

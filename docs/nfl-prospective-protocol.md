@@ -13,30 +13,39 @@ itself, or add wager placement.
 
 - the source commit and `nfl-game-pregame-v0.2.0` feature contract;
 - the exact Phase 4, Phase 5.1, and Phase 5.2 readiness-card file hashes;
+- one or more exact nflverse game IDs;
 - cohort dates, snapshot roles, featured and prop markets, regions, and books;
 - whether every model dependency was eligible when the cohort was frozen;
 - zero-stake operation and the permanent absence of automated wager placement.
 
 The manifest deliberately contains no credit budget. Provider activation requires
 a separate, expiring, hash-bound authorization record with a positive hard cap.
-Changing a dependency, market, role, source commit, or collection policy requires
-a new cohort key; an existing cohort is never rewritten.
+Changing a game, dependency, market, role, source commit, or collection policy
+requires a new cohort key; an existing cohort is never rewritten.
 
-The active local `nfl-2026-prospective-v3` cohort covers the remaining 2026 regular
-season from September 10, 2026 through January 11, 2027. Its manifest hash is
+Protocol `nfl-prospective-v0.2.0` makes the exact game allowlist mandatory and
+checks it again inside the atomic database reservation immediately before provider
+transport. A canonical event outside the manifest is rejected before any network
+request. Legacy v0.1 manifests remain readable for immutable audit history, but
+new v0.1 cohorts cannot be created.
+
+The registered local `nfl-2026-prospective-v3` v0.1 cohort covers the remaining
+2026 regular season from September 10, 2026 through January 11, 2027. Its manifest hash is
 `1f34d7479a5e651562c3b71bf19272d8e4b72494fc36cb1ead736b304848f639`. Earlier
 v1/v2 records remain immutable but predate the final manifest-bound database
 validation, so they are retained only as audit history and are not active operating
-cohorts. Local artifacts live under ignored `data/nfl/prospective/`; the sanitized
-decision is in
+cohorts. The full-season v3 cohort remains unauthorized. New operational slices use
+v0.2 exact-game cohorts instead. Local artifacts live under ignored
+`data/nfl/prospective/`; the sanitized decision is in
 [the Phase 6.1 readiness card](model-cards/nfl-prospective-v0.1.0-readiness.json).
 The separate [prop-family readiness ledger](nfl-prop-readiness-ledger.md) now unifies
 all six Phase 5.3 family decisions without authorizing any new capture.
 
 ## Capture schedule
 
-The planner reads canonical nflverse events already stored in Postgres and creates
-requests for `open`, `t72`, `t24`, `t90`, `t30`, `t5`, and `close`. Featured
+The planner reads canonical nflverse events already stored in Postgres, filters them
+to the manifest's exact game allowlist, and creates requests for `open`, `t72`,
+`t24`, `t90`, `t30`, `t5`, and `close`. Featured
 moneyline, spread, and total requests with the same kickoff are coalesced. Prop
 requests are event-specific and are planned only when one unique The Odds API event
 mapping already exists.
@@ -95,18 +104,27 @@ These commands do not load the provider key or make network requests:
 
 ```bash
 uv run nfl-bot prepare-prospective-cohort \
-  --cohort-key nfl-2026-prospective-v3 \
+  --cohort-key nfl-2026-week1-dal-nyg-passing-v1 \
   --season 2026 \
-  --starts-at 2026-09-10T20:25:27Z \
-  --ends-at 2027-01-11T08:00:00Z \
-  --output-file data/nfl/prospective/nfl-2026-prospective-v3/cohort-manifest.json
+  --nflverse-game-id 2026_01_DAL_NYG \
+  --starts-at 2026-09-13T00:00:00Z \
+  --ends-at 2026-09-14T00:20:00Z \
+  --snapshot-role t90 \
+  --snapshot-role close \
+  --no-featured \
+  --player-prop-market player_pass_attempts \
+  --player-prop-market player_pass_completions \
+  --player-prop-market player_pass_yds \
+  --player-prop-market player_pass_tds \
+  --player-prop-market player_pass_interceptions \
+  --output-file data/nfl/prospective/nfl-2026-week1-dal-nyg-passing-v1/cohort-manifest.json
 
 uv run nfl-bot register-prospective-cohort \
-  --manifest-file data/nfl/prospective/nfl-2026-prospective-v3/cohort-manifest.json
+  --manifest-file data/nfl/prospective/nfl-2026-week1-dal-nyg-passing-v1/cohort-manifest.json
 
 uv run nfl-bot prospective-capture-plan \
-  --manifest-file data/nfl/prospective/nfl-2026-prospective-v3/cohort-manifest.json \
-  --as-of 2026-09-10T20:25:27Z
+  --manifest-file data/nfl/prospective/nfl-2026-week1-dal-nyg-passing-v1/cohort-manifest.json \
+  --as-of 2026-09-13T01:00:00Z
 ```
 
 After the owner approves a specific manifest, market scope, positive credit cap,
@@ -136,6 +154,16 @@ windows are not missed. It exits without network access unless
 `NFL_PROSPECTIVE_CAPTURE_ENABLED=true`; the manifest must be mounted from the local
 data directory and already registered with its separate authorization.
 
+After a prop request reaches a terminal state, the local audit verifies that every
+requested market was stored, player identities are canonical, at least one usable
+over/under pair exists for every market/player, timestamps are cutoff-safe, and the
+stored quote count agrees with the terminal result. It does not call the provider:
+
+```bash
+uv run nfl-bot prospective-prop-collection-audit \
+  --manifest-file data/nfl/prospective/nfl-2026-week1-dal-nyg-passing-v1/cohort-manifest.json
+```
+
 The September 10 v2 dry run used 271 remaining canonical regular-season games, all
 seven roles, one US region, and the three featured markets. Coalescing produced 816
 planned requests with a conservative ceiling of 2,448 credits. It made zero provider
@@ -143,6 +171,15 @@ requests and spent zero credits. Four request windows were already missed at the
 planning timestamp and 13 early roles were explicit planning blockers. Props were
 not added to this cohort because no prop-market list or corresponding hard budget
 was approved.
+
+The first passing-only SF–LA close cohort subsequently captured all five passing
+markets in one five-credit request. The local audit found 126 normalized quotes,
+two canonical quarterbacks, six books, and 62 usable over/under groups. Two
+additional book/player groups were one-sided offers and remain visible rather than
+being fabricated into pairs. The exact-game DAL–NYG expansion plans `t90` and
+`close` requests for a maximum of 10 additional credits, split as five credits per
+UTC day. See
+[the passing expansion readiness card](model-cards/nfl-prospective-passing-expansion-v0.1.0-readiness.json).
 
 ## Activation checklist
 

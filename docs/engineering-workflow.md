@@ -51,4 +51,11 @@ Model code, an offline artifact, a shadow recommendation path, paper tracking, a
 promotion are separate deliverables. A predictive holdout win does not imply betting
 profitability. Negative ROI, missing timestamp-aligned prices, subgroup instability,
 or incomplete closing-line coverage keeps a model in zero-stake shadow/watchlist
-mode. Promotion requires the documented prospective gates and an explicit policy PR.
+mode. After the documented prospective gates and an explicit policy PR pass, the
+decision layer may issue a policy-capped `BET` or `PASS` ticket. A ticket remains
+manual decision support and never authorizes credential custody or order submission.
+
+Postgres release tests require `POSTGRES_INTEGRATION_DATABASE_URL` in addition to
+`RUN_POSTGRES_INTEGRATION=1`. That name must point to an isolated disposable test
+database, never the operational `DATABASE_URL`. Normal NFL event and Phase 4
+evidence reads exclude rows tagged `metadata.release_test = true`.

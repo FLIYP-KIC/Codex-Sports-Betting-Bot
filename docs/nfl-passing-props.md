@@ -92,11 +92,12 @@ The local audit found 62 usable over/under groups and retained two one-sided
 completion offers as explicit unpaired availability. This proves the collection
 and identity contract, not passing-model calibration or profitability.
 
-The next bounded slice is the exact `2026_01_DAL_NYG` game at `t90` and `close`.
-It adds a line-movement comparison while limiting provider usage to two five-credit
-requests. The cohort remains observation-only because its Phase 4 and Phase 5.2
-model dependencies are unqualified. No featured-market authorization is broadened
-implicitly.
+The exact `2026_01_DAL_NYG` `t90` and `close` slice also completed. Its two
+five-credit requests stored 106 quotes apiece for both canonical quarterbacks; all
+five markets, cutoff, identity, quote-count, and two-sided-pairing checks passed.
+This adds the first passing line-movement comparison, but the cohort remains
+observation-only because its Phase 4 and Phase 5.2 model dependencies are
+unqualified. No featured-market authorization was broadened implicitly.
 
 A prop-only cohort uses `prepare-prospective-cohort --no-featured` so the five
 passing markets cost five credits per event and role without repeating the

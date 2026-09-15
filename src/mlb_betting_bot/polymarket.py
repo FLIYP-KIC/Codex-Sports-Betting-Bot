@@ -23,8 +23,13 @@ class PolymarketUSClient:
         "AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36"
     )
 
+    def fetch_league_events(self, *, league_slug: str, **params: Any) -> dict[str, Any]:
+        """Read active sports event metadata from the public, unauthenticated gateway."""
+
+        return self._get_json(f"/v2/leagues/{league_slug}/events", params=params or None)
+
     def fetch_mlb_events(self, *, league_slug: str = "mlb") -> dict[str, Any]:
-        return self._get_json(f"/v2/leagues/{league_slug}/events")
+        return self.fetch_league_events(league_slug=league_slug)
 
     def fetch_markets(self, **params: Any) -> dict[str, Any]:
         return self._get_json("/v1/markets", params=params)

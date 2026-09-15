@@ -7,7 +7,6 @@ from uuid import UUID, uuid4
 import pytest
 from psycopg.errors import CheckViolation, RaiseException
 
-from mlb_betting_bot.config import load_settings
 from mlb_betting_bot.storage import PostgresStore
 from nfl_betting_bot.prospective import (
     build_nfl_prospective_cohort_manifest,
@@ -23,8 +22,11 @@ pytestmark = pytest.mark.skipif(
 
 
 def _store() -> PostgresStore:
-    database_url = load_settings().database_url
-    assert database_url
+    database_url = os.getenv("POSTGRES_INTEGRATION_DATABASE_URL")
+    assert database_url, (
+        "POSTGRES_INTEGRATION_DATABASE_URL must name an isolated disposable database; "
+        "release tests must never use the operational DATABASE_URL"
+    )
     return PostgresStore(database_url)
 
 
@@ -557,6 +559,7 @@ def test_nfl_feature_snapshot_is_exact_idempotent_and_immutable() -> None:
     evidence_rows = store.fetch_nfl_walk_forward_feature_snapshots(
         start_season=kickoff.year,
         end_season=kickoff.year,
+        include_release_test=True,
     )
     evidence = next(
         row for row in evidence_rows if row["nflverse_game_id"] == provider_event_id
@@ -848,4 +851,214 @@ def test_nfl_prospective_cohort_hard_cap_predictions_and_immutability() -> None:
                 "UPDATE nfl_prospective_cohorts SET dependency_ready = true "
                 "WHERE cohort_key = %s",
                 (cohort_key,),
+            )
+
+
+def test_nfl_polymarket_snapshots_and_bet_pass_decisions_are_immutable() -> None:
+    store = _store()
+    suffix = uuid4().hex
+    provider_event_id = f"release-polymarket-{suffix}"
+    kickoff = datetime.now(timezone.utc) + timedelta(days=2)
+    captured_at = kickoff - timedelta(hours=24)
+    store.upsert_canonical_sports_participants(
+        [
+            {
+                "sport_key": "nfl",
+                "participant_type": "team",
+                "canonical_key": "nfl:team:SEA",
+                "display_name": "Seattle Seahawks",
+                "metadata": {"release_test": True},
+            },
+            {
+                "sport_key": "nfl",
+                "participant_type": "team",
+                "canonical_key": "nfl:team:LA",
+                "display_name": "Los Angeles Rams",
+                "metadata": {"release_test": True},
+            },
+        ]
+    )
+    store.upsert_canonical_sports_events(
+        [
+            {
+                "sport_key": "nfl",
+                "provider": "nflverse",
+                "provider_event_id": provider_event_id,
+                "season": kickoff.year,
+                "season_phase": "REG",
+                "week": 99,
+                "event_date": kickoff.date(),
+                "scheduled_start": kickoff,
+                "home_participant_key": "nfl:team:LA",
+                "away_participant_key": "nfl:team:SEA",
+                "venue_key": None,
+                "neutral_site": False,
+                "status": "scheduled",
+                "metadata": {"release_test": True},
+            }
+        ]
+    )
+    with store._connect() as conn:
+        event_id = conn.execute(
+            """
+            SELECT id FROM canonical_sports_events
+            WHERE sport_key = 'nfl' AND provider_event_id = %s
+            """,
+            (provider_event_id,),
+        ).fetchone()[0]
+    raw_payload_id = store.save_raw_payload(
+        "polymarket_us",
+        "/fixture/nfl",
+        {"release_test": True},
+        {"release_test": True},
+    )
+    market_id = f"release-market-{suffix}"
+    side_id = f"release-side-{suffix}"
+    snapshot_hash = "6" * 64
+    payload = {
+        "sport_key": "nfl",
+        "markets": [
+            {
+                "sport_key": "nfl",
+                "market_id": market_id,
+                "slug": market_id,
+                "question": "Release test market",
+                "event_id": f"event-{suffix}",
+                "event_slug": f"event-{suffix}",
+                "event_title": "Seattle at Los Angeles",
+                "category": "sports",
+                "sports_market_type": "moneyline",
+                "line": None,
+                "game_start_time": kickoff,
+                "start_date": captured_at,
+                "end_date": kickoff,
+                "active": True,
+                "closed": False,
+                "archived": False,
+                "raw": {"release_test": True},
+            }
+        ],
+        "sides": [
+            {
+                "side_id": side_id,
+                "market_id": market_id,
+                "identifier": side_id,
+                "description": "Seattle Seahawks",
+                "side_label": "nfl:team:SEA",
+                "long_side": True,
+                "team_id": 1,
+                "team_name": "Seattle Seahawks",
+                "latest_price": 0.48,
+                "raw": {"release_test": True},
+            }
+        ],
+        "snapshots": [
+            {
+                "sport_key": "nfl",
+                "canonical_event_id": str(event_id),
+                "market_id": market_id,
+                "side_id": side_id,
+                "market_slug": market_id,
+                "side_label": "nfl:team:SEA",
+                "price": 0.48,
+                "implied_probability": 0.48,
+                "american_odds": 108,
+                "best_bid": 0.47,
+                "best_ask": 0.48,
+                "current_price": 0.475,
+                "last_trade_price": 0.47,
+                "bid_depth": 2,
+                "ask_depth": 2,
+                "best_bid_quantity": 10,
+                "best_ask_quantity": 12,
+                "book": {"release_test": True},
+                "raw": {"release_test": True},
+                "fetched_at": captured_at,
+                "snapshot_role": "t24",
+                "observed_at": captured_at - timedelta(seconds=1),
+                "requested_snapshot_at": captured_at,
+                "canonical_event_start": kickoff,
+                "raw_provider_payload_id": raw_payload_id,
+                "snapshot_sha256": snapshot_hash,
+            }
+        ],
+        "links": [
+            {
+                "sport_key": "nfl",
+                "canonical_event_id": str(event_id),
+                "market_id": market_id,
+                "side_id": side_id,
+                "market_slug": market_id,
+                "game_date": kickoff.date(),
+                "mlb_game_pk": None,
+                "market_type": "moneyline",
+                "selection": "Seattle Seahawks",
+                "side_label": "nfl:team:SEA",
+                "line": None,
+                "match_status": "matched",
+                "confidence": 0.99,
+                "match_reason": "release fixture",
+                "raw": {"release_test": True},
+            }
+        ],
+    }
+    first = store.upsert_polymarket_data(payload)
+    second = store.upsert_polymarket_data(payload)
+    assert first == {"markets": 1, "sides": 1, "snapshots": 1, "links": 1}
+    assert second == {"markets": 1, "sides": 1, "snapshots": 0, "links": 1}
+    with pytest.raises(RaiseException, match="immutable"):
+        with store._connect() as conn:
+            conn.execute(
+                "UPDATE polymarket_price_snapshots SET price = 0.49 "
+                "WHERE snapshot_sha256 = %s",
+                (snapshot_hash,),
+            )
+
+    decision = {
+        "decision_key": "7" * 64,
+        "canonical_event_id": str(event_id),
+        "polymarket_market_id": market_id,
+        "polymarket_side_id": side_id,
+        "market_slug": market_id,
+        "market_key": "moneyline",
+        "selection_key": "nfl:team:SEA",
+        "line": None,
+        "model_probability": 0.55,
+        "executable_price": 0.48,
+        "limit_price_ceiling": 0.50,
+        "fee_per_contract": 0.012,
+        "slippage_buffer_per_contract": 0.01,
+        "net_edge_per_contract": 0.058,
+        "decision": "PASS",
+        "reasons": ["prospective_evidence_not_eligible"],
+        "model_eligible": True,
+        "prospective_evidence_eligible": False,
+        "rules_verified": True,
+        "quote_observed_at": captured_at,
+        "decided_at": captured_at + timedelta(seconds=1),
+        "expires_at": captured_at + timedelta(minutes=2),
+        "recommended_risk_usd": 0,
+        "recommended_contracts": 0,
+        "manual_execution_required": True,
+        "order_submission_enabled": False,
+        "policy_version": "release-test",
+        "operating_mode": "zero_stake_shadow",
+        "raw": {"release_test": True},
+    }
+    assert store.insert_nfl_bet_pass_decision(decision) == 1
+    assert store.insert_nfl_bet_pass_decision(decision) == 0
+    with pytest.raises(CheckViolation):
+        store.insert_nfl_bet_pass_decision(
+            {
+                **decision,
+                "decision_key": "8" * 64,
+                "decision": "BET",
+                "reasons": [],
+            }
+        )
+    with pytest.raises(RaiseException, match="immutable"):
+        with store._connect() as conn:
+            conn.execute(
+                "DELETE FROM nfl_bet_pass_decisions WHERE decision_key = %s",
+                (decision["decision_key"],),
             )

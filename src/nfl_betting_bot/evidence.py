@@ -81,6 +81,7 @@ class NFLPhase4EvidenceStore(Protocol):
         *,
         start_season: int | None = None,
         end_season: int | None = None,
+        include_release_test: bool = False,
     ) -> list[dict[str, Any]]: ...
 
 

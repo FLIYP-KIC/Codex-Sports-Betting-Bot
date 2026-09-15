@@ -91,10 +91,16 @@ zero paid credits.
 
 ## Next evidence boundary
 
-The completed Week 1 passing-prop capture did not include receiving markets.
-Adding receiving props to live collection requires a separate exact cohort, player
-mapping review, market list, role schedule, and paid-credit cap. No prior featured
-or passing authorization is broadened implicitly.
+The completed Week 1 passing and rushing captures did not include receiving
+markets. The next isolated slice is `2026_02_DET_BUF` at `t90` and `close`, with
+only `player_receptions` and `player_reception_yds`. Its provider-free plan has two
+requests, no mapping blockers, and a four-credit ceiling. Cohort
+`nfl-2026-week2-det-buf-receiving-v3` is registered with manifest hash
+`6ad80852ce425d74a88b4c079282579d7c588e0f3e349c85b47bc82926952b04`.
+It must remain unauthorized until this exact manifest, market set, four-credit cap,
+and the September 18 00:15 UTC expiry are explicitly approved and wired into the
+scheduler. The superseded local v1/v2 manifests are audit history only and must
+never be authorized. No prior authorization is broadened implicitly.
 
 A prop-only cohort uses `prepare-prospective-cohort --no-featured` so the two
 receiving markets consume two market-region credits per event and role for one

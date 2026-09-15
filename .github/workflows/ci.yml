@@ -135,6 +135,7 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgresql://mlb_bot:integration-only-password@127.0.0.1:5432/mlb_betting
+      POSTGRES_INTEGRATION_DATABASE_URL: postgresql://mlb_bot:integration-only-password@127.0.0.1:5432/mlb_betting
       RUN_POSTGRES_INTEGRATION: "1"
     steps:
       - name: Check out repository

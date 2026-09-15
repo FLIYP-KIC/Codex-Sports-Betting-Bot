@@ -69,6 +69,11 @@ from nfl_betting_bot.modeling import (
     save_nfl_training_artifacts,
     train_nfl_game_distribution_model,
 )
+from nfl_betting_bot.decisions import (
+    NFLBetPassContractError,
+    NFLBetPassPolicy,
+    build_nfl_bet_pass_decision,
+)
 from nfl_betting_bot.model_card import (
     NFL_MODEL_CARD_EVIDENCE_KINDS,
     review_nfl_walk_forward_artifacts,
@@ -148,6 +153,11 @@ from nfl_betting_bot.odds_snapshots import (
     estimate_nfl_snapshot_credits,
 )
 from nfl_betting_bot.pregame_features import build_nfl_pregame_feature_snapshot
+from nfl_betting_bot.polymarket import (
+    NFLPolymarketContractError,
+    ingest_polymarket_nfl,
+    plan_nfl_polymarket_capture,
+)
 from nfl_betting_bot.prospective import (
     NFLProspectiveCaptureBlocked,
     NFLProspectiveCapturePlan,
@@ -2654,6 +2664,136 @@ def build_feature_mart(
         end_season=end_season,
     )
     typer.echo(json.dumps(feature_mart_payload(result), indent=2))
+
+
+@app.command("collect-polymarket-nfl")
+def collect_polymarket_nfl(
+    start_at: str = typer.Option(..., help="Timezone-aware canonical game window start."),
+    end_at: str = typer.Option(..., help="Timezone-aware canonical game window end."),
+    snapshot_role: str = typer.Option("manual"),
+    requested_snapshot_at: str | None = typer.Option(
+        None,
+        help="Exact policy cutoff; defaults to the current time for the manual role.",
+    ),
+    execute: bool = typer.Option(
+        False,
+        "--execute",
+        help="Contact only the public, unauthenticated Polymarket US API.",
+    ),
+    write: bool = typer.Option(
+        False,
+        "--write",
+        help="Persist immutable snapshots; requires --execute.",
+    ),
+) -> None:
+    """Plan or capture efficient NFL Polymarket main-market snapshots."""
+
+    parsed_start = _parse_aware_timestamp(start_at, "--start-at")
+    parsed_end = _parse_aware_timestamp(end_at, "--end-at")
+    parsed_requested = (
+        _parse_aware_timestamp(requested_snapshot_at, "--requested-snapshot-at")
+        if requested_snapshot_at
+        else _utc_now()
+    )
+    if write and not execute:
+        raise typer.BadParameter("--write requires --execute")
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    store = PostgresStore(settings.database_url)
+    events = store.fetch_canonical_sports_events(
+        sport_key="nfl",
+        start_at=parsed_start,
+        end_at=parsed_end,
+    )
+    plan = plan_nfl_polymarket_capture(events)
+    if not execute:
+        typer.echo(
+            json.dumps(
+                {
+                    "mode": "dry_run",
+                    "snapshot_role": snapshot_role,
+                    "requested_snapshot_at": parsed_requested.isoformat(),
+                    **plan,
+                },
+                indent=2,
+                default=str,
+            )
+        )
+        return
+    if not settings.polymarket_enabled:
+        raise typer.BadParameter("POLYMARKET_ENABLED must be true")
+    try:
+        result = ingest_polymarket_nfl(
+            settings=settings,
+            store=store,
+            start_at=parsed_start,
+            end_at=parsed_end,
+            snapshot_role=snapshot_role,
+            requested_snapshot_at=parsed_requested,
+            write=write,
+            canonical_events=events,
+        )
+    except NFLPolymarketContractError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        json.dumps(
+            {
+                "mode": "capture",
+                "coverage": result["coverage"],
+                "provider_errors": result["provider_errors"],
+                "writes": result["writes"],
+                "provider_requests_made": result["provider_requests_made"],
+                "paid_credits_used": 0,
+                "authenticated_api_used": False,
+                "order_submission_enabled": False,
+            },
+            indent=2,
+            default=str,
+        )
+    )
+
+
+@app.command("bet-pass-decision")
+def bet_pass_decision(
+    candidate_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    quote_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    maximum_risk_usd: float = typer.Option(..., min=0.01),
+    write: bool = typer.Option(False, "--write"),
+) -> None:
+    """Issue and optionally persist a manual-execution-only NFL BET/PASS decision."""
+
+    settings = load_settings()
+    try:
+        candidate = json.loads(candidate_file.read_text())
+        quote = json.loads(quote_file.read_text())
+        decision = build_nfl_bet_pass_decision(
+            candidate=candidate,
+            quote=quote,
+            policy=NFLBetPassPolicy(
+                bankroll_usd=settings.bankroll,
+                maximum_risk_usd=maximum_risk_usd,
+            ),
+        )
+    except (json.JSONDecodeError, NFLBetPassContractError, KeyError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    inserted = 0
+    if write:
+        if not settings.database_url:
+            raise typer.BadParameter("DATABASE_URL is required for --write")
+        inserted = PostgresStore(settings.database_url).insert_nfl_bet_pass_decision(decision)
+    typer.echo(
+        json.dumps(
+            {
+                **decision,
+                "persisted": bool(inserted),
+                "manual_execution_required": True,
+                "order_submission_enabled": False,
+            },
+            indent=2,
+            default=str,
+        )
+    )
 
 
 @app.command("calibration-challenger")

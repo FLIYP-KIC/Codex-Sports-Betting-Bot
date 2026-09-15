@@ -83,13 +83,13 @@ def test_runline_policy_is_watchlist_only_until_explicit_promotion() -> None:
     assert recommendation["calibration"]["watchlist_threshold_pct"] == 3
 
 
-def test_moneyline_policy_rejects_long_underdogs_even_with_high_ev() -> None:
+def test_policy_rejects_prices_outside_tracked_band_even_with_high_ev() -> None:
     as_of = datetime(2026, 9, 14, 14, 0, tzinfo=timezone.utc)
 
     accepted = classify_recommendation(
         {
             "market": "moneyline",
-            "odds": 150,
+            "odds": 125,
             "ev_pct": 8,
             "last_update": as_of.isoformat(),
         },
@@ -97,8 +97,8 @@ def test_moneyline_policy_rejects_long_underdogs_even_with_high_ev() -> None:
     )
     rejected = classify_recommendation(
         {
-            "market": "moneyline",
-            "odds": 151,
+            "market": "total",
+            "odds": 126,
             "ev_pct": 20,
             "last_update": as_of.isoformat(),
         },
@@ -107,8 +107,20 @@ def test_moneyline_policy_rejects_long_underdogs_even_with_high_ev() -> None:
 
     assert accepted["selection_status"] == "tracked"
     assert rejected["selection_status"] == "do-not-bet"
-    assert rejected["calibration"]["max_tracked_moneyline_odds"] == 150
-    assert "moneyline_odds_above_ceiling" in rejected["calibration"]["reasons"]
+    heavy_favorite = classify_recommendation(
+        {
+            "market": "moneyline",
+            "odds": -201,
+            "ev_pct": 20,
+            "last_update": as_of.isoformat(),
+        },
+        as_of=as_of,
+    )
+
+    assert rejected["calibration"]["min_tracked_american_odds"] == -200
+    assert rejected["calibration"]["max_tracked_american_odds"] == 125
+    assert "odds_outside_tracked_band" in rejected["calibration"]["reasons"]
+    assert heavy_favorite["selection_status"] == "do-not-bet"
 
 
 def test_apply_paper_gate_to_card_adds_policy_summary() -> None:

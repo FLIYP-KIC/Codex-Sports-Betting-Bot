@@ -135,6 +135,28 @@ def test_paper_bet_records_use_card_date_not_utc_commence_date() -> None:
     assert records[0]["game_date"] == "2026-06-05"
 
 
+def test_paper_bet_records_exclude_prices_outside_tracked_band() -> None:
+    card = deepcopy(_card())
+    card["recommendations"][0].update(
+        {
+            "market": "runline",
+            "shadow_mode": True,
+            "odds": 126,
+            "selection_status": "do-not-bet",
+            "calibration": {"reasons": ["odds_outside_tracked_band"]},
+        }
+    )
+
+    records = build_paper_bet_records(
+        recommendation_card_id="card-a",
+        model_run_id="model-a",
+        runline_model_run_id="runline-model-a",
+        card=card,
+    )
+
+    assert records == []
+
+
 def test_paper_bet_identity_ignores_transient_price_and_book() -> None:
     later_card = deepcopy(_card())
     later_card["recommendations"][0]["odds"] = 130

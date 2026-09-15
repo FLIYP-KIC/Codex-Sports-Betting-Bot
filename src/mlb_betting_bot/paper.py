@@ -70,6 +70,9 @@ def build_paper_bet_records(
         )
         if not recommendation.get("passes_threshold"):
             continue
+        calibration_reasons = (recommendation.get("calibration") or {}).get("reasons") or []
+        if "odds_outside_tracked_band" in calibration_reasons:
+            continue
         selection_status = recommendation.get("selection_status")
         if (
             selection_status is not None

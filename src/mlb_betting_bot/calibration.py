@@ -19,7 +19,8 @@ DEFAULT_WATCHLIST_THRESHOLDS = {
 }
 DEFAULT_MIN_SAMPLE = 100
 DEFAULT_MAX_ODDS_AGE_MINUTES = 120
-DEFAULT_MAX_TRACKED_MONEYLINE_ODDS = 150
+DEFAULT_MIN_TRACKED_AMERICAN_ODDS = -200
+DEFAULT_MAX_TRACKED_AMERICAN_ODDS = 125
 
 
 @dataclass(frozen=True)
@@ -29,7 +30,8 @@ class EVPolicy:
     watchlist_thresholds: dict[str, float]
     min_sample: int = DEFAULT_MIN_SAMPLE
     max_odds_age_minutes: int = DEFAULT_MAX_ODDS_AGE_MINUTES
-    max_tracked_moneyline_odds: int = DEFAULT_MAX_TRACKED_MONEYLINE_ODDS
+    min_tracked_american_odds: int = DEFAULT_MIN_TRACKED_AMERICAN_ODDS
+    max_tracked_american_odds: int = DEFAULT_MAX_TRACKED_AMERICAN_ODDS
     source: str = "default"
 
     def threshold_for(self, market: str) -> float:
@@ -57,7 +59,8 @@ class EVPolicy:
             "watchlist_thresholds": self.watchlist_thresholds,
             "min_sample": self.min_sample,
             "max_odds_age_minutes": self.max_odds_age_minutes,
-            "max_tracked_moneyline_odds": self.max_tracked_moneyline_odds,
+            "min_tracked_american_odds": self.min_tracked_american_odds,
+            "max_tracked_american_odds": self.max_tracked_american_odds,
             "source": self.source,
         }
 
@@ -92,9 +95,13 @@ def ev_policy_from_store_row(row: dict[str, Any] | None) -> EVPolicy:
         max_odds_age_minutes=int(
             config.get("max_odds_age_minutes") or DEFAULT_MAX_ODDS_AGE_MINUTES
         ),
-        max_tracked_moneyline_odds=int(
-            config.get("max_tracked_moneyline_odds")
-            or DEFAULT_MAX_TRACKED_MONEYLINE_ODDS
+        min_tracked_american_odds=int(
+            config.get("min_tracked_american_odds")
+            or DEFAULT_MIN_TRACKED_AMERICAN_ODDS
+        ),
+        max_tracked_american_odds=int(
+            config.get("max_tracked_american_odds")
+            or DEFAULT_MAX_TRACKED_AMERICAN_ODDS
         ),
         source=str(config.get("source") or "postgres"),
     )
@@ -135,7 +142,8 @@ def ev_policy_from_backtest_metrics(
         watchlist_thresholds=base.watchlist_thresholds,
         min_sample=min_bets,
         max_odds_age_minutes=base.max_odds_age_minutes,
-        max_tracked_moneyline_odds=base.max_tracked_moneyline_odds,
+        min_tracked_american_odds=base.min_tracked_american_odds,
+        max_tracked_american_odds=base.max_tracked_american_odds,
         source="historical_odds_backtest",
     )
 
@@ -201,13 +209,13 @@ def classify_recommendation(
     watchlist_threshold = active_policy.watchlist_for(market)
     reasons: list[str] = []
 
-    if (
-        market == "moneyline"
-        and odds is not None
-        and odds > active_policy.max_tracked_moneyline_odds
+    if odds is not None and not (
+        active_policy.min_tracked_american_odds
+        <= odds
+        <= active_policy.max_tracked_american_odds
     ):
         status = "do-not-bet"
-        reasons.append("moneyline_odds_above_ceiling")
+        reasons.append("odds_outside_tracked_band")
     elif ev_pct is None:
         status = "do-not-bet"
         reasons.append("missing_ev")
@@ -234,7 +242,8 @@ def classify_recommendation(
         "watchlist_threshold_pct": watchlist_threshold,
         "odds_age_minutes": odds_age,
         "max_odds_age_minutes": active_policy.max_odds_age_minutes,
-        "max_tracked_moneyline_odds": active_policy.max_tracked_moneyline_odds,
+        "min_tracked_american_odds": active_policy.min_tracked_american_odds,
+        "max_tracked_american_odds": active_policy.max_tracked_american_odds,
         "reasons": reasons,
     }
     return updated

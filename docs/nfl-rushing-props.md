@@ -90,18 +90,17 @@ zero paid credits.
 
 ## Prospective evidence boundary
 
-The first bounded rushing slice is the exact `2026_01_DAL_NYG` game at `t90` and
-`close`. It requests only rushing attempts and rushing yards, consumes two credits
-per cutoff, and has a four-credit hard ceiling. The audit predeclares at least four
-canonically identified players separately in each market; fewer players, a missing
-market, incomplete two-sided pairing, or an unsafe timestamp remains explicit
-incomplete evidence.
+The first bounded rushing slice for exact game `2026_01_DAL_NYG` completed at
+`t90` and `close`. Its two two-credit requests stored 70 quotes apiece. Both
+rushing attempts and rushing yards were present, at least four canonical players
+were identified per market, every quote group was two-sided, and all cutoff,
+identity, and stored-count checks passed.
 
-The multi-manifest scheduler runs this cohort after the already-authorized passing
+The multi-manifest scheduler ran this cohort after the separately authorized passing
 cohort without combining their immutable budgets. It rejects overlapping
 game/role/market scopes before polling, and every request still passes its own
 manifest authorization and the shared provider daily/monthly/reserve gate. The two
-families total at most seven NFL credits on either UTC capture date, below the
+families used seven NFL credits on either UTC capture date, below the
 12-credit shared daily ceiling. This is an availability and line-movement sample,
 not rushing-model calibration or profitability evidence.
 

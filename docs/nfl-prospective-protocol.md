@@ -184,10 +184,17 @@ The first passing-only SF–LA close cohort subsequently captured all five passi
 markets in one five-credit request. The local audit found 126 normalized quotes,
 two canonical quarterbacks, six books, and 62 usable over/under groups. Two
 additional book/player groups were one-sided offers and remain visible rather than
-being fabricated into pairs. The exact-game DAL–NYG expansion plans `t90` and
-`close` requests for a maximum of 10 additional credits, split as five credits per
-UTC day. See
+being fabricated into pairs. The exact-game DAL–NYG expansion then completed both
+`t90` and `close`: passing used 10 credits and stored 212 quotes, while rushing
+used four credits and stored 140 quotes. Every requested market, cutoff, identity,
+stored-count, and minimum-player check passed; all rushing groups and the required
+passing groups were two-sided. See
 [the passing expansion readiness card](model-cards/nfl-prospective-passing-expansion-v0.1.0-readiness.json).
+
+The next provider-free plan isolates DET–BUF receiving props at `t90` and `close`.
+It requests only receptions and receiving yards, has no planning blockers, and has
+a four-credit ceiling. It is registered but remains unauthorized pending the exact
+owner-approved cap and expiry.
 
 ## Activation checklist
 
@@ -215,5 +222,7 @@ Phase 6.2 begins only after the cohort has accumulated outcomes and genuine clos
 quotes. It will compute availability, freshness, mapping coverage, calibration,
 interval coverage, edge decay, CLV, realized zero-stake ROI, drawdown, and subgroup
 sample counts against predeclared gates. Missing or unqualified predictions remain
-in every denominator. Phase 6.2 cannot promote a model or authorize a wager; any
-future policy change requires its own human-reviewed PR.
+in every denominator. Phase 6.2 cannot promote a model by itself. The separate
+Phase 6.3 policy may emit a manual-execution-only `BET` after every model, evidence,
+market, price, and risk gate passes; otherwise it emits `PASS`. It never submits an
+order.

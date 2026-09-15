@@ -58,18 +58,19 @@ reverting application code; immutable audit rows are retained rather than delete
 Any paid context source in Phase 3 or provider spend in Phase 6 is a deliberate
 pause point for credentials, terms, and a hard budget.
 
-### Current Week 1 status — September 12, 2026
+### Current Week 1 closeout status — September 14, 2026
 
 | Phase | Implementation | Real evidence / operating status |
 | --- | --- | --- |
 | 2 | Complete | Immutable featured and prop capture proved live; broader recurring capture still requires a new exact cap. |
-| 3 | Complete for registered sources | Full 2026 venue registry is active; nflverse injury/depth and Open-Meteo weather are collecting prospectively. Official game-day inactives remain missing. |
+| 3 | Complete for registered sources | Full 2026 venue registry, nflverse injury/depth, Open-Meteo weather, and licensed official game-day inactive automation are implemented. Production inactive rows still depend on the configured licensed source. |
 | 4 | Evaluation stack and retrospective calibration challenger complete; qualifying v0.2 model incomplete | A locked 90/10 prior-season base-rate shrinkage rule clears the development-only ECE and non-inferiority checks on 2024–2025, but it was selected after those seasons were inspected. Historical point-in-time prices/context still do not exist, and prospective confirmation has not completed. |
-| 5.1 | Historical baselines accepted; current-season refresh active | Real 2022–2024 offensive and defensive opportunity research passes its implementation gates. The unified current-season nflverse player-stat release is now supported, and the first two 2026 finals pass PBP, player-stat, and snap-count completeness. |
+| 5.1 | Historical baselines accepted; current-season refresh active | Real 2022–2024 offensive and defensive opportunity research passes its implementation gates. Of 16 Week 1 finals, 15 currently pass PBP, player-stat, and snap-count completeness; DEN–KC has complete PBP/player stats and is still within the declared grace period for snap counts. |
 | 5.2 | Offensive and defensive coupled simulator implementations complete | Defensive conservation checks pass on synthetic evidence; real qualification remains blocked by the Phase 4 game-environment card. |
-| 5.3 | All six base-family pricing contracts complete | Passing live transport and identity completeness are proved on one close capture. Exact DAL–NYG passing and rushing `t90`/`close` slices are the next evidence step; all six families remain zero-stake and statistically unqualified on real timestamp-matched draws. |
-| 6.1 | Complete and activated for bounded micro-cohorts | The Week 1 SF–LA featured and passing cohorts completed 3 requests for 11 credits. Protocol v0.2 enforces exact game allowlists; multi-manifest scheduling preserves separate passing/rushing caps and rejects overlapping scopes. The full-season cohort remains unauthorized. |
+| 5.3 | All six base-family pricing contracts complete | DAL–NYG passing and rushing both completed `t90`/`close` with 352 total quotes and every collection audit gate passing. DET–BUF receiving is the next isolated two-role plan; all six families remain zero-stake and statistically unqualified on real timestamp-matched draws. |
+| 6.1 | Complete and activated for bounded micro-cohorts | The Week 1 SF–LA and DAL–NYG micro-cohorts completed seven requests for 25 credits. Protocol v0.2 enforces exact game allowlists and separate caps. DET–BUF receiving is registered with a four-credit ceiling but is not authorized; the full-season cohort also remains unauthorized. |
 | 6.2 | In progress through the season | Calibration, CLV, availability, drawdown, and outcome gates need prospective samples across weeks; they cannot be completed before the cohort matures. |
+| 6.3 | BET/PASS scaffold complete; activation blocked by 6.2 | Public NFL Polymarket main-market collection and immutable manual decision tickets are implemented. Current model/evidence gates force `PASS`; no order submission path exists. |
 
 The six-family [Phase 6 readiness ledger](nfl-prop-readiness-ledger.md) now verifies
 that all 22 base prop markets have implementation contracts while zero families
@@ -701,12 +702,13 @@ quote cohort exists. See
 [the defensive coupling contract](nfl-defensive-coupled-simulation.md) and
 [the defensive pricing contract](nfl-defensive-props.md).
 
-## Phase 6 — prospective 2026 paper tracking
+## Phase 6 — prospective 2026 evidence and decision policy
 
 ### Goal
 
 Create the first evidence that was genuinely available prospectively, with frozen
-models and decision policies. This is paper tracking only.
+models and decision policies. Phase 6.1 and 6.2 remain zero-stake evidence work;
+Phase 6.3 may issue manual-execution-only `BET` or `PASS` tickets after every gate.
 
 ### Protocol
 
@@ -731,7 +733,8 @@ models and decision policies. This is paper tracking only.
 - Calibration, interval coverage, CLV, drawdown, and realized results are stable
   enough for review across weeks and key subgroups.
 - A separate human-reviewed policy PR is required for any state beyond zero-stake
-  shadow/paper tracking. Phase 6 itself cannot promote or automate wagering.
+  shadow/paper tracking. A later policy layer may promote a qualified candidate to
+  `BET`, but Phase 6 cannot transmit or automate a wager.
 
 ### Phase 6.1 delivered implementation contract
 
@@ -806,6 +809,21 @@ The scheduler can now poll both exact manifests in stable order while rejecting 
 duplicate game/role/market intersection. Passing and rushing still retain separate
 authorizations; the shared provider gate remains the final concurrency-safe limit.
 
+### Phase 6.3 BET/PASS decision-support contract
+
+The first Phase 6.3 scaffold adds an NFL adapter for the public, unauthenticated
+Polymarket US API and an immutable BET/PASS record. It selects at most one main
+moneyline, spread, and total contract per game; requires exact canonical teams and
+kickoff; stores side-correct executable BBO/book evidence at an explicit cutoff;
+and accounts for current taker fees, slippage, freshness, spread, and visible
+liquidity. The decision can return `BET` only after the model, prospective evidence,
+rules, identity, price, and risk gates pass. The present model cards do not pass
+those prospective gates, so current output remains `PASS` with zero exposure.
+
+This repository never receives account custody credentials and does not call the
+authenticated Polymarket account or order APIs. See
+[the NFL Polymarket decision-support contract](nfl-polymarket-decision-support.md).
+
 ## Phase 5.3 handoff dependency
 
 Phase 5.2's implementation may merge because its unqualified and synthetic modes
@@ -821,4 +839,4 @@ passes its synthetic conservation contract. Every family must independently revi
 calibration, CRPS/pinball loss, interval coverage, tails,
 identity/availability, and line-range behavior. No family may acquire prices without
 an approved provider budget, infer a missing price from nflverse, generalize another
-family's result, select a real wager, or add wager placement.
+family's result, emit `BET` before its evidence gates pass, or add wager placement.

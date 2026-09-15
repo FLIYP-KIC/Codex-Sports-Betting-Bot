@@ -145,6 +145,7 @@ class PostgresStore:
         sport_key: str,
         start_at: datetime,
         end_at: datetime,
+        include_release_test: bool = False,
     ) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -156,9 +157,10 @@ class PostgresStore:
                 WHERE sport_key = %s
                   AND scheduled_start >= %s
                   AND scheduled_start <= %s
+                  AND (%s OR NOT (metadata @> '{"release_test": true}'::jsonb))
                 ORDER BY scheduled_start, provider_event_id
                 """,
-                (sport_key, start_at, end_at),
+                (sport_key, start_at, end_at, include_release_test),
             ).fetchall()
         return [
             {
@@ -651,6 +653,7 @@ class PostgresStore:
         *,
         start_season: int | None = None,
         end_season: int | None = None,
+        include_release_test: bool = False,
     ) -> list[dict[str, Any]]:
         """Read immutable v0.2 NFL features with their canonical event identity."""
 
@@ -672,11 +675,19 @@ class PostgresStore:
                   AND e.sport_key = 'nfl'
                   AND e.provider = 'nflverse'
                   AND f.feature_version = 'nfl-game-pregame-v0.2.0'
+                  AND (
+                      %(include_release_test)s
+                      OR NOT (e.metadata @> '{"release_test": true}'::jsonb)
+                  )
                   AND (%(start_season)s IS NULL OR e.season >= %(start_season)s)
                   AND (%(end_season)s IS NULL OR e.season <= %(end_season)s)
                 ORDER BY e.event_date, e.provider_event_id, f.cutoff_role, f.as_of
                 """,
-                {"start_season": start_season, "end_season": end_season},
+                {
+                    "start_season": start_season,
+                    "end_season": end_season,
+                    "include_release_test": include_release_test,
+                },
             ).fetchall()
         fields = (
             "canonical_event_id",
@@ -3383,18 +3394,19 @@ class PostgresStore:
                 row = conn.execute(
                     """
                     INSERT INTO polymarket_markets (
-                        market_id, slug, question, event_id, event_slug, event_title,
+                        sport_key, market_id, slug, question, event_id, event_slug, event_title,
                         category, sports_market_type, line, game_start_time, start_date,
                         end_date, active, closed, archived, raw, updated_at
                     )
                     VALUES (
-                        %(market_id)s, %(slug)s, %(question)s, %(event_id)s,
+                        %(sport_key)s, %(market_id)s, %(slug)s, %(question)s, %(event_id)s,
                         %(event_slug)s, %(event_title)s, %(category)s,
                         %(sports_market_type)s, %(line)s, %(game_start_time)s,
                         %(start_date)s, %(end_date)s, %(active)s, %(closed)s,
                         %(archived)s, %(raw)s::jsonb, now()
                     )
                     ON CONFLICT (market_id) DO UPDATE SET
+                        sport_key = EXCLUDED.sport_key,
                         slug = EXCLUDED.slug,
                         question = EXCLUDED.question,
                         event_id = EXCLUDED.event_id,
@@ -3413,7 +3425,11 @@ class PostgresStore:
                         updated_at = now()
                     RETURNING market_id
                     """,
-                    {**market, "raw": _json(market.get("raw") or {})},
+                    {
+                        **market,
+                        "sport_key": market.get("sport_key") or payload.get("sport_key") or "mlb",
+                        "raw": _json(market.get("raw") or {}),
+                    },
                 ).fetchone()
                 if row:
                     market_count += 1
@@ -3452,22 +3468,43 @@ class PostgresStore:
                 row = conn.execute(
                     """
                     INSERT INTO polymarket_price_snapshots (
-                        market_id, side_id, market_slug, side_label, price,
+                        sport_key, canonical_event_id, market_id, side_id,
+                        market_slug, side_label, price,
                         implied_probability, american_odds, best_bid, best_ask,
                         current_price, last_trade_price, bid_depth, ask_depth,
-                        book, raw, fetched_at
+                        book, raw, fetched_at, snapshot_role, observed_at,
+                        requested_snapshot_at, canonical_event_start,
+                        best_bid_quantity, best_ask_quantity,
+                        raw_provider_payload_id, snapshot_sha256
                     )
                     VALUES (
-                        %(market_id)s, %(side_id)s, %(market_slug)s, %(side_label)s,
+                        %(sport_key)s, %(canonical_event_id)s, %(market_id)s,
+                        %(side_id)s, %(market_slug)s, %(side_label)s,
                         %(price)s, %(implied_probability)s, %(american_odds)s,
                         %(best_bid)s, %(best_ask)s, %(current_price)s,
                         %(last_trade_price)s, %(bid_depth)s, %(ask_depth)s,
-                        %(book)s::jsonb, %(raw)s::jsonb, %(fetched_at)s
+                        %(book)s::jsonb, %(raw)s::jsonb, %(fetched_at)s,
+                        %(snapshot_role)s, %(observed_at)s,
+                        %(requested_snapshot_at)s, %(canonical_event_start)s,
+                        %(best_bid_quantity)s, %(best_ask_quantity)s,
+                        %(raw_provider_payload_id)s, %(snapshot_sha256)s
                     )
+                    ON CONFLICT (snapshot_sha256)
+                        WHERE snapshot_sha256 IS NOT NULL DO NOTHING
                     RETURNING id
                     """,
                     {
                         **snapshot,
+                        "sport_key": snapshot.get("sport_key") or payload.get("sport_key") or "mlb",
+                        "canonical_event_id": snapshot.get("canonical_event_id"),
+                        "snapshot_role": snapshot.get("snapshot_role"),
+                        "observed_at": snapshot.get("observed_at"),
+                        "requested_snapshot_at": snapshot.get("requested_snapshot_at"),
+                        "canonical_event_start": snapshot.get("canonical_event_start"),
+                        "best_bid_quantity": snapshot.get("best_bid_quantity"),
+                        "best_ask_quantity": snapshot.get("best_ask_quantity"),
+                        "raw_provider_payload_id": snapshot.get("raw_provider_payload_id"),
+                        "snapshot_sha256": snapshot.get("snapshot_sha256"),
                         "book": _json(snapshot.get("book") or {}),
                         "raw": _json(snapshot.get("raw") or {}),
                     },
@@ -3479,17 +3516,21 @@ class PostgresStore:
                 row = conn.execute(
                     """
                     INSERT INTO polymarket_game_links (
-                        market_id, side_id, market_slug, game_date, mlb_game_pk,
+                        sport_key, canonical_event_id, market_id, side_id,
+                        market_slug, game_date, mlb_game_pk,
                         market_type, selection, side_label, line, match_status,
                         confidence, match_reason, raw, updated_at
                     )
                     VALUES (
-                        %(market_id)s, %(side_id)s, %(market_slug)s, %(game_date)s,
+                        %(sport_key)s, %(canonical_event_id)s, %(market_id)s,
+                        %(side_id)s, %(market_slug)s, %(game_date)s,
                         %(mlb_game_pk)s, %(market_type)s, %(selection)s,
                         %(side_label)s, %(line)s, %(match_status)s, %(confidence)s,
                         %(match_reason)s, %(raw)s::jsonb, now()
                     )
                     ON CONFLICT (market_id, side_id, game_date) DO UPDATE SET
+                        sport_key = EXCLUDED.sport_key,
+                        canonical_event_id = EXCLUDED.canonical_event_id,
                         market_slug = EXCLUDED.market_slug,
                         mlb_game_pk = EXCLUDED.mlb_game_pk,
                         market_type = EXCLUDED.market_type,
@@ -3503,7 +3544,12 @@ class PostgresStore:
                         updated_at = now()
                     RETURNING id
                     """,
-                    {**link, "raw": _json(link.get("raw") or {})},
+                    {
+                        **link,
+                        "sport_key": link.get("sport_key") or payload.get("sport_key") or "mlb",
+                        "canonical_event_id": link.get("canonical_event_id"),
+                        "raw": _json(link.get("raw") or {}),
+                    },
                 ).fetchone()
                 if row:
                     link_count += 1
@@ -3577,6 +3623,117 @@ class PostgresStore:
                 "price": row[15],
                 "american_odds": row[16],
                 "fetched_at": row[17].isoformat() if hasattr(row[17], "isoformat") else row[17],
+            }
+            for row in rows
+        ]
+
+    def insert_nfl_bet_pass_decision(self, record: dict[str, Any]) -> int:
+        """Append one immutable NFL BET/PASS decision-support record."""
+
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO nfl_bet_pass_decisions (
+                    decision_key, canonical_event_id, polymarket_market_id,
+                    polymarket_side_id, market_slug, market_key, selection_key,
+                    line, model_probability, executable_price, limit_price_ceiling,
+                    fee_per_contract, slippage_buffer_per_contract,
+                    net_edge_per_contract, decision, reasons, model_eligible,
+                    prospective_evidence_eligible, rules_verified,
+                    quote_observed_at, decided_at, expires_at,
+                    recommended_risk_usd, recommended_contracts,
+                    manual_execution_required, order_submission_enabled,
+                    policy_version, operating_mode, raw
+                )
+                VALUES (
+                    %(decision_key)s, %(canonical_event_id)s,
+                    %(polymarket_market_id)s, %(polymarket_side_id)s,
+                    %(market_slug)s, %(market_key)s, %(selection_key)s,
+                    %(line)s, %(model_probability)s, %(executable_price)s,
+                    %(limit_price_ceiling)s, %(fee_per_contract)s,
+                    %(slippage_buffer_per_contract)s, %(net_edge_per_contract)s,
+                    %(decision)s, %(reasons)s::jsonb, %(model_eligible)s,
+                    %(prospective_evidence_eligible)s, %(rules_verified)s,
+                    %(quote_observed_at)s, %(decided_at)s, %(expires_at)s,
+                    %(recommended_risk_usd)s, %(recommended_contracts)s,
+                    %(manual_execution_required)s, %(order_submission_enabled)s,
+                    %(policy_version)s, %(operating_mode)s, %(raw)s::jsonb
+                )
+                ON CONFLICT (decision_key) DO NOTHING
+                RETURNING id
+                """,
+                {
+                    **record,
+                    "reasons": _json(record.get("reasons") or []),
+                    "raw": _json(record.get("raw") or {}),
+                },
+            ).fetchone()
+        return int(row is not None)
+
+    def fetch_nfl_bet_pass_decisions(
+        self,
+        *,
+        canonical_event_id: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Read recent immutable decision-support records."""
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT decision_key, canonical_event_id, polymarket_market_id,
+                       polymarket_side_id, market_slug, market_key, selection_key,
+                       line, model_probability, executable_price,
+                       limit_price_ceiling, fee_per_contract,
+                       slippage_buffer_per_contract, net_edge_per_contract,
+                       decision, reasons, model_eligible,
+                       prospective_evidence_eligible, rules_verified,
+                       quote_observed_at, decided_at, expires_at,
+                       recommended_risk_usd, recommended_contracts,
+                       manual_execution_required, order_submission_enabled,
+                       policy_version, operating_mode, raw
+                FROM nfl_bet_pass_decisions
+                WHERE (%s IS NULL OR canonical_event_id = %s::uuid)
+                ORDER BY decided_at DESC
+                LIMIT %s
+                """,
+                (canonical_event_id, canonical_event_id, limit),
+            ).fetchall()
+        fields = (
+            "decision_key",
+            "canonical_event_id",
+            "polymarket_market_id",
+            "polymarket_side_id",
+            "market_slug",
+            "market_key",
+            "selection_key",
+            "line",
+            "model_probability",
+            "executable_price",
+            "limit_price_ceiling",
+            "fee_per_contract",
+            "slippage_buffer_per_contract",
+            "net_edge_per_contract",
+            "decision",
+            "reasons",
+            "model_eligible",
+            "prospective_evidence_eligible",
+            "rules_verified",
+            "quote_observed_at",
+            "decided_at",
+            "expires_at",
+            "recommended_risk_usd",
+            "recommended_contracts",
+            "manual_execution_required",
+            "order_submission_enabled",
+            "policy_version",
+            "operating_mode",
+            "raw",
+        )
+        return [
+            {
+                **dict(zip(fields, row, strict=True)),
+                "canonical_event_id": str(row[1]),
             }
             for row in rows
         ]

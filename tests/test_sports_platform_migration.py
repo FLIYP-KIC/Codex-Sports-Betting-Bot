@@ -113,3 +113,24 @@ def test_nfl_pregame_feature_migration_is_role_exact_and_immutable() -> None:
     assert "validate_nfl_feature_snapshot_insert" in sql
     assert "reject_nfl_feature_snapshot_mutation" in sql
     assert "drop table" not in sql
+
+
+def test_nfl_polymarket_migration_is_read_only_append_only_and_bet_pass_scoped() -> None:
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "infra"
+        / "postgres"
+        / "migrations"
+        / "025_nfl_polymarket_decisions.sql"
+    )
+    sql = path.read_text().lower()
+    assert "add column if not exists sport_key" in sql
+    assert "add column if not exists canonical_event_id" in sql
+    assert "raw_provider_payload_id" in sql
+    assert "snapshot_sha256" in sql
+    assert "create table if not exists nfl_bet_pass_decisions" in sql
+    assert "decision in ('bet', 'pass')" in sql
+    assert "manual_execution_required" in sql
+    assert "order_submission_enabled" in sql
+    assert "reject_nfl_polymarket_evidence_mutation" in sql
+    assert "drop table" not in sql

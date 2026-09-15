@@ -91,10 +91,13 @@ zero paid credits.
 
 ## Next evidence boundary
 
-The completed Week 1 passing-prop capture did not include receiving markets.
-Adding receiving props to live collection requires a separate exact cohort, player
-mapping review, market list, role schedule, and paid-credit cap. No prior featured
-or passing authorization is broadened implicitly.
+The completed Week 1 passing and rushing captures did not include receiving
+markets. The next isolated slice is `2026_02_DET_BUF` at `t90` and `close`, with
+only `player_receptions` and `player_reception_yds`. Its provider-free plan has two
+requests, no mapping blockers, and a four-credit ceiling. The cohort must remain
+unauthorized until its exact manifest hash, markets, four-credit cap, and expiry
+are explicitly approved and wired into the scheduler. No prior authorization is
+broadened implicitly.
 
 A prop-only cohort uses `prepare-prospective-cohort --no-featured` so the two
 receiving markets consume two market-region credits per event and role for one

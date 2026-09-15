@@ -193,8 +193,11 @@ passing groups were two-sided. See
 
 The next provider-free plan isolates DET–BUF receiving props at `t90` and `close`.
 It requests only receptions and receiving yards, has no planning blockers, and has
-a four-credit ceiling. It is registered but remains unauthorized pending the exact
-owner-approved cap and expiry.
+a four-credit ceiling. Exact cohort `nfl-2026-week2-det-buf-receiving-v2`, manifest
+hash `669fe52c93c928c2e9b8978159007878fe789975d9fffbf7a22f7172a1cc6769`,
+is registered but remains unauthorized pending the owner-approved four-credit cap
+and September 18 00:15 UTC expiry. The superseded v1 local record is retained only
+as immutable audit history and must not be activated.
 
 ## Activation checklist
 

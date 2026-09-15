@@ -95,12 +95,12 @@ The completed Week 1 passing and rushing captures did not include receiving
 markets. The next isolated slice is `2026_02_DET_BUF` at `t90` and `close`, with
 only `player_receptions` and `player_reception_yds`. Its provider-free plan has two
 requests, no mapping blockers, and a four-credit ceiling. Cohort
-`nfl-2026-week2-det-buf-receiving-v2` is registered with manifest hash
-`669fe52c93c928c2e9b8978159007878fe789975d9fffbf7a22f7172a1cc6769`.
+`nfl-2026-week2-det-buf-receiving-v3` is registered with manifest hash
+`6ad80852ce425d74a88b4c079282579d7c588e0f3e349c85b47bc82926952b04`.
 It must remain unauthorized until this exact manifest, market set, four-credit cap,
 and the September 18 00:15 UTC expiry are explicitly approved and wired into the
-scheduler. The superseded local v1 manifest is audit history only and must never be
-authorized. No prior authorization is broadened implicitly.
+scheduler. The superseded local v1/v2 manifests are audit history only and must
+never be authorized. No prior authorization is broadened implicitly.
 
 A prop-only cohort uses `prepare-prospective-cohort --no-featured` so the two
 receiving markets consume two market-region credits per event and role for one

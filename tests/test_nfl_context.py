@@ -136,12 +136,16 @@ def _ingest(name: str, store: _Store, fetched_at: datetime):
     )
 
 
-def test_source_registry_covers_every_context_family_without_paid_sources() -> None:
+def test_source_registry_covers_every_context_family_and_governs_paid_source() -> None:
     sources = list_nfl_context_sources()
 
     covered = {family for source in sources for family in source["allowed_families"]}
     assert covered == NFL_CONTEXT_FAMILIES
-    assert all(source["paid"] is False for source in sources)
+    paid = [source for source in sources if source["paid"]]
+    assert [source["source_key"] for source in paid] == ["sportradar_nfl_official"]
+    assert paid[0]["automated_acquisition"] is True
+    assert paid[0]["authentication_required"] is True
+    assert paid[0]["review_status"] == "implementation_ready_production_license_required"
     assert all(source["fixture_only_in_tests"] is True for source in sources)
     manual = next(source for source in sources if source["source_key"] == "nfl_official_reports")
     assert manual["automated_acquisition"] is False
@@ -220,6 +224,32 @@ def test_fixture_replay_is_idempotent_but_retains_changed_provider_observation()
     assert duplicate.duplicate_snapshots == 1
     assert changed.snapshots_inserted == 1
     assert len(store.snapshots) == 2
+
+
+def test_ingest_can_reuse_a_previously_persisted_raw_payload() -> None:
+    store = _Store()
+    payload = _fixture("nfl_team_depth_chart.json")
+    raw_id = store.save_raw_payload(
+        "nfl_team_publications",
+        "/licensed/context.json",
+        {"transport": "licensed_api"},
+        payload,
+    )
+
+    result = ingest_nfl_context_snapshot(
+        NFLContextResponse(
+            payload=payload,
+            fetched_at=datetime(2026, 9, 7, 18, 3, tzinfo=timezone.utc),
+        ),
+        store=store,
+        source_key="nfl_team_publications",
+        endpoint="/licensed/context.json",
+        raw_provider_payload_id=raw_id,
+    )
+
+    assert result.raw_provider_payload_id == raw_id
+    assert len(store.raw_payloads) == 1
+    assert result.snapshots_inserted == 1
 
 
 def test_ambiguous_player_mapping_is_quarantined_without_context_write() -> None:

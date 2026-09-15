@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 
@@ -80,6 +81,41 @@ def test_nfl_context_migration_is_immutable_temporal_and_source_governed() -> No
     assert "validate_nfl_context_snapshot_insert" in sql
     assert "reject_nfl_context_mutation" in sql
     assert "drop table" not in sql
+
+
+def test_sportradar_inactive_migration_is_licensed_and_scraping_disabled() -> None:
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "infra"
+        / "postgres"
+        / "migrations"
+        / "025_nfl_sportradar_inactives.sql"
+    )
+    sql = path.read_text().lower()
+    assert "'sportradar_nfl_official'" in sql
+    assert "'licensed_api'" in sql
+    assert "production license required" in sql
+    assert '"automated_acquisition":true' in sql
+    assert '"production_access_only":true' in sql
+    assert "scraping_allowed" in sql
+    assert "drop table" not in sql
+
+
+def test_committed_sportradar_inactive_readiness_is_fail_closed() -> None:
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "docs"
+        / "model-cards"
+        / "nfl-official-inactives-v0.1.0-readiness.json"
+    )
+    card = json.loads(path.read_text())
+    assert card["implementation_evidence"]["status"] == "accepted"
+    assert card["implementation_evidence"]["provider_requests_made_during_readiness"] == 0
+    assert card["source_contract"]["firecrawl_used"] is False
+    assert card["live_activation"]["status"] == "blocked_external_credential"
+    assert card["live_activation"]["week1_sunday_automated_captures"] == 0
+    assert card["live_activation"]["week2_scheduler_ready"] is True
+    assert card["promotion"]["stakes_enabled"] is False
 
 
 def test_nfl_pregame_feature_migration_is_role_exact_and_immutable() -> None:

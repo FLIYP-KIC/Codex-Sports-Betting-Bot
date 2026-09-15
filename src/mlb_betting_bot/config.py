@@ -90,6 +90,13 @@ class Settings:
     sharpapi_enabled: bool = True
     sharpapi_daily_budget: int = 24
     sharpapi_max_pages: int = 2
+    sportradar_nfl_api_key: str | None = field(default=None, repr=False)
+    sportradar_nfl_api_url: str = (
+        "https://api.sportradar.com/nfl/official/production/v7/en"
+    )
+    sportradar_nfl_enabled: bool = False
+    sportradar_nfl_daily_request_budget: int = 20
+    sportradar_nfl_recovery_reserve: int = 1
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -176,6 +183,18 @@ class Settings:
             sharpapi_enabled=_bool_env("SHARPAPI_ENABLED", True),
             sharpapi_daily_budget=_int_env("SHARPAPI_DAILY_BUDGET", 24),
             sharpapi_max_pages=_int_env("SHARPAPI_MAX_PAGES", 2),
+            sportradar_nfl_api_key=os.getenv("SPORTRADAR_NFL_API_KEY") or None,
+            sportradar_nfl_api_url=os.getenv(
+                "SPORTRADAR_NFL_API_URL",
+                "https://api.sportradar.com/nfl/official/production/v7/en",
+            ),
+            sportradar_nfl_enabled=_bool_env("SPORTRADAR_NFL_ENABLED", False),
+            sportradar_nfl_daily_request_budget=_int_env(
+                "SPORTRADAR_NFL_DAILY_REQUEST_BUDGET", 20
+            ),
+            sportradar_nfl_recovery_reserve=_int_env(
+                "SPORTRADAR_NFL_RECOVERY_RESERVE", 1
+            ),
         )
 
     def configured_providers(self) -> list[str]:
@@ -212,6 +231,8 @@ class Settings:
             providers.append("Crawl4AI")
         if self.polymarket_enabled:
             providers.append("Polymarket US")
+        if self.sportradar_nfl_enabled and self.sportradar_nfl_api_key:
+            providers.append("Sportradar NFL")
         if self.telegram_bot_token and self.telegram_chat_id:
             providers.append("Telegram")
         providers.append("MLB Stats API")

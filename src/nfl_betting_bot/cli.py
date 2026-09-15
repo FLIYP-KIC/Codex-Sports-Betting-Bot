@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import URLError
 
@@ -12,6 +13,7 @@ import typer
 
 from mlb_betting_bot.config import load_settings
 from mlb_betting_bot.clients.open_meteo import OpenMeteoClient
+from mlb_betting_bot.clients.sportradar_nfl import SportradarNFLClient
 from mlb_betting_bot.odds import TheOddsAPIClient, TheOddsAPIRequestError
 from mlb_betting_bot.odds_quota import quota_policy_from_settings
 from mlb_betting_bot.storage import PostgresStore
@@ -181,6 +183,11 @@ from nfl_betting_bot.prop_readiness import (
     load_nfl_prop_family_cards,
     save_nfl_prop_readiness_ledger,
 )
+from nfl_betting_bot.sportradar_inactives import (
+    SPORTRADAR_NFL_SOURCE_KEY,
+    plan_sportradar_inactive_capture,
+    run_sportradar_inactive_cycle,
+)
 from nfl_betting_bot.walk_forward import (
     NFLWalkForwardConfig,
     load_nfl_walk_forward_frame,
@@ -199,6 +206,7 @@ from sports_betting_core.domain import SnapshotRole
 
 
 app = typer.Typer(help="NFL research, nflverse ingestion, and zero-stake shadow model commands.")
+_NFLVERSE_SEASON_WEEK = re.compile(r"^(\d{4})_(\d{2})_[A-Z]{2,3}_[A-Z]{2,3}$")
 
 
 @app.command("sources")
@@ -650,6 +658,206 @@ def current_season_nflverse_scheduler(
         else:
             typer.echo(json.dumps(report, indent=2, default=str))
         if once:
+            return
+        time.sleep(poll_seconds)
+
+
+@app.command("sportradar-inactives-cycle")
+def sportradar_inactives_cycle(
+    season: int = typer.Option(
+        datetime.now(timezone.utc).year,
+        min=1999,
+        envvar="SPORTRADAR_NFL_SEASON",
+    ),
+    season_type: str = typer.Option("REG", envvar="SPORTRADAR_NFL_SEASON_TYPE"),
+    week: int = typer.Option(..., min=1, max=23),
+    as_of: str | None = typer.Option(
+        None,
+        help="Timezone-aware audit time; defaults to now.",
+    ),
+    execute: bool = typer.Option(
+        False,
+        "--execute",
+        help="Contact the licensed provider for due work; the default is zero-I/O planning.",
+    ),
+) -> None:
+    """Plan or execute official T-75 NFL inactive collection for one week."""
+
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    normalized_type = _sportradar_season_type(season_type)
+    now = _parse_aware_timestamp(as_of, "--as-of") if as_of else _utc_now()
+    store = PostgresStore(settings.database_url)
+    events = _load_nfl_week_events(store, season=season, week=week)
+    mappings = store.fetch_sports_provider_event_mappings(
+        sport_key="nfl",
+        provider=SPORTRADAR_NFL_SOURCE_KEY,
+        canonical_keys=tuple(str(event["canonical_key"]) for event in events),
+    )
+    plan = plan_sportradar_inactive_capture(events, mappings)
+    configured = bool(settings.sportradar_nfl_enabled and settings.sportradar_nfl_api_key)
+    if not execute:
+        typer.echo(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "mode": "dry_run",
+                    "as_of": now.isoformat(),
+                    "season": season,
+                    "season_type": normalized_type,
+                    "week": week,
+                    "scheduled_games": len(events),
+                    "mapped_games": len(plan.jobs),
+                    "mapping_blockers": list(plan.blockers),
+                    "jobs": [_inactive_job_plan_payload(job, now=now) for job in plan.jobs],
+                    "licensed_feed_configured": configured,
+                    "activation_ready": configured and len(plan.blockers) == 0,
+                    "remaining_gap": (
+                        None if configured else "production_sportradar_license_and_api_key"
+                    ),
+                    "provider_requests_made": 0,
+                    "paid_credits_used": 0,
+                    "stakes_enabled": False,
+                    "stake_units": 0,
+                },
+                indent=2,
+            )
+        )
+        return
+    _validate_sportradar_activation(settings)
+    report = run_sportradar_inactive_cycle(
+        store=store,
+        client=SportradarNFLClient(
+            settings.sportradar_nfl_api_key or "",
+            base_url=settings.sportradar_nfl_api_url,
+        ),
+        canonical_events=events,
+        season=season,
+        season_type=normalized_type,
+        week=week,
+        as_of=now,
+        daily_request_budget=settings.sportradar_nfl_daily_request_budget,
+        recovery_reserve=settings.sportradar_nfl_recovery_reserve,
+    )
+    typer.echo(json.dumps(report, indent=2, default=str))
+    if report["status"] != "ok":
+        raise typer.Exit(code=1)
+
+
+@app.command("sportradar-inactives-scheduler")
+def sportradar_inactives_scheduler(
+    season: int = typer.Option(
+        datetime.now(timezone.utc).year,
+        min=1999,
+        envvar="SPORTRADAR_NFL_SEASON",
+    ),
+    season_type: str = typer.Option("REG", envvar="SPORTRADAR_NFL_SEASON_TYPE"),
+    enabled: bool = typer.Option(
+        False,
+        "--enabled",
+        envvar="SPORTRADAR_NFL_ENABLED",
+        help="Required activation switch for the licensed official NFL feed.",
+    ),
+    poll_seconds: int = typer.Option(
+        60,
+        min=60,
+        envvar="SPORTRADAR_NFL_POLL_SECONDS",
+    ),
+    lookahead_days: int = typer.Option(
+        8,
+        min=1,
+        max=14,
+        envvar="SPORTRADAR_NFL_LOOKAHEAD_DAYS",
+    ),
+    once: bool = typer.Option(False, "--once", help="Run one scheduler cycle and exit."),
+) -> None:
+    """Poll durable weekly mappings and one official inactive roster per game."""
+
+    settings = load_settings()
+    if not enabled:
+        typer.echo(json.dumps(_inactive_scheduler_disabled_payload(), indent=2))
+        return
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    _validate_sportradar_activation(settings, enabled=enabled)
+    normalized_type = _sportradar_season_type(season_type)
+    store = PostgresStore(settings.database_url)
+    client = SportradarNFLClient(
+        settings.sportradar_nfl_api_key or "",
+        base_url=settings.sportradar_nfl_api_url,
+    )
+    while True:
+        now = _utc_now()
+        all_events = _load_nfl_season_events(store, season=season)
+        nearby = [
+            event
+            for event in all_events
+            if now - timedelta(hours=3)
+            <= event["scheduled_start"]
+            <= now + timedelta(days=lookahead_days)
+        ]
+        due_weeks = sorted(
+            {
+                identity[1]
+                for event in nearby
+                if (identity := _nflverse_season_week(event.get("provider_event_id"))) is not None
+                and identity[0] == season
+            }
+        )
+        reports: list[dict[str, object]] = []
+        for current_week in due_weeks:
+            weekly_events = [
+                event
+                for event in all_events
+                if _nflverse_season_week(event.get("provider_event_id")) == (season, current_week)
+            ]
+            reports.append(
+                run_sportradar_inactive_cycle(
+                    store=store,
+                    client=client,
+                    canonical_events=weekly_events,
+                    season=season,
+                    season_type=normalized_type,
+                    week=current_week,
+                    as_of=now,
+                    daily_request_budget=settings.sportradar_nfl_daily_request_budget,
+                    recovery_reserve=settings.sportradar_nfl_recovery_reserve,
+                )
+            )
+        provider_requests = sum(int(report["provider_requests_made"]) for report in reports)
+        status = (
+            "no_events"
+            if not reports
+            else "error"
+            if any(report["status"] == "error" for report in reports)
+            else "mapping_blocked"
+            if any(report["status"] == "mapping_blocked" for report in reports)
+            else "ok"
+        )
+        typer.echo(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "scheduler_status": status,
+                    "as_of": now.isoformat(),
+                    "season": season,
+                    "season_type": normalized_type,
+                    "weeks_polled": due_weeks,
+                    "reports": reports,
+                    "provider_requests_made": provider_requests,
+                    "licensed_provider_requests_made": provider_requests,
+                    "paid_credits_used": 0,
+                    "stakes_enabled": False,
+                    "stake_units": 0,
+                },
+                indent=2,
+                default=str,
+            )
+        )
+        if once:
+            if status not in {"ok", "no_events"}:
+                raise typer.Exit(code=1)
             return
         time.sleep(poll_seconds)
 
@@ -2720,6 +2928,89 @@ def _nflverse_context_build_summary(build: NFLverseContextBuild) -> dict[str, ob
         "events_covered": build.events_covered,
         "rows_skipped": build.rows_skipped,
         "timestamp_semantics": build.timestamp_semantics,
+    }
+
+
+def _load_nfl_season_events(store: PostgresStore, *, season: int) -> list[dict[str, object]]:
+    events = store.fetch_canonical_sports_events(
+        sport_key="nfl",
+        start_at=datetime(season, 7, 1, tzinfo=timezone.utc),
+        end_at=datetime(season + 1, 3, 15, 23, 59, tzinfo=timezone.utc),
+    )
+    return [
+        event
+        for event in events
+        if (identity := _nflverse_season_week(event.get("provider_event_id"))) is not None
+        and identity[0] == season
+    ]
+
+
+def _load_nfl_week_events(
+    store: PostgresStore, *, season: int, week: int
+) -> list[dict[str, object]]:
+    return [
+        event
+        for event in _load_nfl_season_events(store, season=season)
+        if _nflverse_season_week(event.get("provider_event_id")) == (season, week)
+    ]
+
+
+def _nflverse_season_week(value: object) -> tuple[int, int] | None:
+    match = _NFLVERSE_SEASON_WEEK.fullmatch(str(value or ""))
+    if match is None:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
+def _sportradar_season_type(value: str) -> str:
+    normalized = value.strip().upper()
+    if normalized not in {"PRE", "REG", "PST"}:
+        raise typer.BadParameter("season type must be PRE, REG, or PST")
+    return normalized
+
+
+def _validate_sportradar_activation(settings: object, *, enabled: bool | None = None) -> None:
+    activation_enabled = (
+        bool(getattr(settings, "sportradar_nfl_enabled")) if enabled is None else enabled
+    )
+    if not activation_enabled:
+        raise typer.BadParameter("SPORTRADAR_NFL_ENABLED=true is required")
+    if not getattr(settings, "sportradar_nfl_api_key"):
+        raise typer.BadParameter("a licensed production SPORTRADAR_NFL_API_KEY is required")
+    daily_budget = int(getattr(settings, "sportradar_nfl_daily_request_budget"))
+    recovery_reserve = int(getattr(settings, "sportradar_nfl_recovery_reserve"))
+    if daily_budget < 2:
+        raise typer.BadParameter("SPORTRADAR_NFL_DAILY_REQUEST_BUDGET must be at least 2")
+    if not 1 <= recovery_reserve < daily_budget:
+        raise typer.BadParameter(
+            "SPORTRADAR_NFL_RECOVERY_RESERVE must be positive and below the daily budget"
+        )
+
+
+def _inactive_job_plan_payload(job: object, *, now: datetime) -> dict[str, object]:
+    dispatch_at = getattr(job, "dispatch_at")
+    expires_at = getattr(job, "expires_at")
+    status = "missed" if now > expires_at else "due" if now >= dispatch_at else "pending"
+    return {
+        "nflverse_game_id": getattr(job, "nflverse_game_id"),
+        "provider_event_id": getattr(job, "provider_event_id"),
+        "kickoff": getattr(job, "kickoff").isoformat(),
+        "dispatch_at": dispatch_at.isoformat(),
+        "expires_at": expires_at.isoformat(),
+        "status": status,
+    }
+
+
+def _inactive_scheduler_disabled_payload() -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "scheduler_status": "disabled",
+        "licensed_feed_configured": False,
+        "provider_requests_made": 0,
+        "licensed_provider_requests_made": 0,
+        "paid_credits_used": 0,
+        "stakes_enabled": False,
+        "stake_units": 0,
     }
 
 

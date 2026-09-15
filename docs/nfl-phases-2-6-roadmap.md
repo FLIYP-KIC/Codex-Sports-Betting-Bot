@@ -63,7 +63,7 @@ pause point for credentials, terms, and a hard budget.
 | Phase | Implementation | Real evidence / operating status |
 | --- | --- | --- |
 | 2 | Complete | Immutable featured and prop capture proved live; broader recurring capture still requires a new exact cap. |
-| 3 | Complete for registered sources | Full 2026 venue registry, nflverse injury/depth, Open-Meteo weather, and licensed official game-day inactive automation are implemented. Production inactive rows still depend on the configured licensed source. |
+| 3 | Source implementations complete | Full 2026 venue registry, nflverse injury/depth, Open-Meteo weather, and a production-only Sportradar official-inactive scheduler are implemented. Official inactive live coverage remains 0 until a licensed production key is configured. |
 | 4 | Evaluation stack and retrospective calibration challenger complete; qualifying v0.2 model incomplete | A locked 90/10 prior-season base-rate shrinkage rule clears the development-only ECE and non-inferiority checks on 2024–2025, but it was selected after those seasons were inspected. Historical point-in-time prices/context still do not exist, and prospective confirmation has not completed. |
 | 5.1 | Historical baselines accepted; current-season refresh active | Real 2022–2024 offensive and defensive opportunity research passes its implementation gates. Of 16 Week 1 finals, 15 currently pass PBP, player-stat, and snap-count completeness; DEN–KC has complete PBP/player stats and is still within the declared grace period for snap counts. |
 | 5.2 | Offensive and defensive coupled simulator implementations complete | Defensive conservation checks pass on synthetic evidence; real qualification remains blocked by the Phase 4 game-environment card. |
@@ -76,6 +76,37 @@ The six-family [Phase 6 readiness ledger](nfl-prop-readiness-ledger.md) now veri
 that all 22 base prop markets have implementation contracts while zero families
 have qualifying real timestamp-matched evidence. It is planning-only and cannot
 authorize provider spend.
+
+### Sportsbook price collection status
+
+The NFL sportsbook-price transport is The Odds API. Phase 2 stores immutable
+featured-market and player-prop quotes with provider capture/update timestamps,
+book, line, price, exact event/player identity, snapshot role, and raw payload
+provenance. NFLverse lines are never treated as actionable prices.
+
+Collection is intentionally cohort-bound rather than a full-Sunday sweep. The
+current Week 1 price authorization covers only the exact DAL–NYG passing and rushing
+`t90`/`close` cohorts. Any Week 2 collection must freeze exact games, markets, roles,
+expiry, and a positive credit cap before the scheduler can contact The Odds API.
+Official-inactive requests use the separate Sportradar budget and consume no Odds
+API credits.
+
+### Week 2 operating plan
+
+| Window | Required operation | Acceptance gate |
+| --- | --- | --- |
+| Monday–Tuesday | Complete Week 1 NFLverse postgame/overnight pulls; audit every final for PBP, player stats, and snaps | Each final is `complete`, `pending` inside the 36-hour grace window, or explicitly `overdue` |
+| Wednesday | Refresh schedules, player identity, weekly roster/injury/depth assets; review venue/weather coverage | Exact Week 2 canonical games and context gaps are known before cohort selection |
+| Wednesday–Friday | Freeze a small representative Week 2 price cohort, exact prop families, roles, and hard The Odds API cap | Immutable manifest, no game/role/market overlap, authorization expires after the final capture |
+| Thursday 13:00 UTC | Run the NFLverse correction refresh for prior finals | Corrections are hash/version tracked; no postgame value enters a pregame cutoff |
+| Friday | Persist the final public injury/depth refresh and run zero-I/O price/inactive plans | Missing player/event identities or insufficient shared quota block activation |
+| Game day T-75 | Capture one complete licensed Sportradar Game Roster per game | Both teams, complete roster surface, declared `deactivated` players, exact kickoff identity, pre-T-45 arrival |
+| Selected games T-90/close | Capture only the authorized The Odds API featured/prop markets | Exact manifest scope, durable reservation, credit ceiling, pre-kickoff quote, zero stake |
+| Postgame +270m / overnight / Thursday | Refresh NFLverse PBP, unified player stats, and snap counts, then audit per game | No model evidence is promoted until all three feeds pass completeness |
+
+This is the recurring in-season Phase 6 operating loop, not a one-time preseason
+task. Week 2 should expand price evidence by one stable prop family/cohort at a time;
+it should not spend the limited quota on an unaudited full slate.
 
 ## Phase 2 — timestamped NFL market snapshots
 

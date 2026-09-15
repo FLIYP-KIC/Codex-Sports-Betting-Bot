@@ -1,8 +1,9 @@
 # NFL Phase 3 live context acquisition
 
 This slice expands Phase 3 prospective context coverage without adding wager
-placement or paid-provider use. It keeps every normalized fact append-only and
-retains the time at which this system could first know it.
+placement. Public sources remain primary where they are fit for purpose; official
+game-day inactives use a separately licensed provider contract. Every normalized
+fact is append-only and retains the time at which this system could first know it.
 
 ## Source decisions
 
@@ -12,15 +13,23 @@ retains the time at which this system could first know it.
 | Weather | Open-Meteo public forecast API | Local capture is first-known time; forecast-valid hour is separate | Generic responses do not publish model-run issue time |
 | Practice/injury | nflverse injuries release | Local asset fetch is first-known time because rows have no publication timestamp | Historical rows downloaded later cannot be backdated |
 | Depth chart/QB1 | nflverse dated depth-chart release | Provider `dt`, local fetch, and validity window are all retained | From 2025 onward the upstream source/schema changed |
-| Official inactives | Reviewed official or licensed publication | Publication and local fetch must both precede the feature cutoff | No dependable automated transport is approved yet |
+| Official inactives | Sportradar Official NFL API Game Roster | One event-specific pull at T-75; local capture is first-known time because the feed has no per-list publication time | Implementation complete; production license and API key are required for activation |
 
 nflverse is the efficient primary feed for practice/injury and depth-chart
 collection because it is structured, GSIS-keyed, checksum-manifested, and free.
-It does not solve official game-day inactives. Firecrawl is therefore not in the
-primary acquisition path. It remains a possible fallback only after a specific
-official publication URL, terms review, publication-time contract, schema-drift
-fixture, and fail-closed parser are approved. Search/news text is never allowed to
-silently override an official or structured record.
+It does not solve official game-day inactives. Sportradar's licensed Game Roster
+feed is the approved structured transport for that fact. NFL.com/club-page
+Firecrawl automation remains prohibited under the reviewed source contract; search
+or news text can never silently replace a declared inactive list.
+
+The Sportradar adapter is production-only, sends its credential only in the
+`x-api-key` header, refuses redirects and non-reviewed hosts, validates an exact
+team/kickoff mapping, and requires a complete roster plus at least one declared
+`deactivated` player for both teams. It stores the weekly schedule and roster raw
+payloads before append-only context ingestion. A durable run key prevents duplicate
+game requests, a 20-request daily ceiling covers one schedule plus a 13-game slate,
+and one request is reserved for a failed/incomplete capture retry. It never contacts
+The Odds API and never enables stakes.
 
 ## Venue coverage
 
@@ -65,15 +74,34 @@ uv run nfl-bot collect-open-meteo-weather \
 
 Repeat with `--execute` to contact the free Open-Meteo endpoint.
 
+Official inactive collection is also dry-run first:
+
+```bash
+uv run nfl-bot sportradar-inactives-cycle --season 2026 --week 2
+```
+
+After a production subscription is active, set `SPORTRADAR_NFL_API_KEY`, set
+`SPORTRADAR_NFL_ENABLED=true`, run the migration, and activate the isolated service:
+
+```bash
+docker compose --env-file .env -f infra/docker-compose.yml \
+  --profile nfl-inactives up -d nfl-inactives-scheduler
+```
+
+The service watches the next eight days, maps each relevant week six days before
+its first kickoff, and dispatches one roster request per game at T-75. A capture
+after T-45 or kickoff is rejected rather than backfilled. Tests and health checks
+never call the provider.
+
 ## Schedule
 
 - Daily morning: refresh schedules/identities, download current injuries and depth
   charts, plan and persist the next eight days of context, and collect forecasts for
   games inside the next 48 hours.
 - Game day: refresh injury/depth context before the 90-minute window.
-- Final-inactive window: keep `inactive` explicitly missing until a reviewed
-  official or licensed source publishes the list; never infer it from postgame
-  participation.
+- Final-inactive window: the licensed scheduler captures one complete Game Roster
+  at T-75. Without a production credential, keep `inactive` explicitly missing;
+  never infer it from postgame participation.
 - Wednesday and Friday: continue the broader nflverse roster, weekly-stat, snap,
   kicking, and identity refresh used by the player-opportunity models.
 

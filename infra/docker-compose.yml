@@ -183,5 +183,39 @@ services:
       start_period: 60s
     logging: *bot-logging
 
+  nfl-inactives-scheduler:
+    <<: *bot-security
+    profiles: ["nfl-inactives"]
+    image: mlb-betting-bot:${MLB_BOT_IMAGE_TAG:-local}
+    restart: "on-failure:5"
+    user: "${LOCAL_UID:?Set LOCAL_UID to id -u}:${LOCAL_GID:?Set LOCAL_GID to id -g}"
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      <<: *bot-environment
+      SPORTRADAR_NFL_ENABLED: ${SPORTRADAR_NFL_ENABLED:-false}
+      SPORTRADAR_NFL_SEASON: ${SPORTRADAR_NFL_SEASON:-2026}
+      SPORTRADAR_NFL_SEASON_TYPE: ${SPORTRADAR_NFL_SEASON_TYPE:-REG}
+      SPORTRADAR_NFL_POLL_SECONDS: ${SPORTRADAR_NFL_POLL_SECONDS:-60}
+      SPORTRADAR_NFL_LOOKAHEAD_DAYS: ${SPORTRADAR_NFL_LOOKAHEAD_DAYS:-8}
+      SPORTRADAR_NFL_DAILY_REQUEST_BUDGET: ${SPORTRADAR_NFL_DAILY_REQUEST_BUDGET:-20}
+      SPORTRADAR_NFL_RECOVERY_RESERVE: ${SPORTRADAR_NFL_RECOVERY_RESERVE:-1}
+    command: ["nfl-bot", "sportradar-inactives-scheduler"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, psycopg; assert os.environ.get('SPORTRADAR_NFL_ENABLED', '').lower() == 'true'; assert os.environ.get('SPORTRADAR_NFL_API_KEY'); connection = psycopg.connect(os.environ['DATABASE_URL']); connection.execute(\"SELECT 1 FROM data_source_registry WHERE source_key = 'sportradar_nfl_official'\").fetchone(); connection.close()"
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging: *bot-logging
+
 volumes:
   postgres-data:

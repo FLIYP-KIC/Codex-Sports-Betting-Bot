@@ -24,6 +24,7 @@ and nflverse GSIS IDs seed the canonical player mapping used by context records.
 | NFL club publications reached through [NFL.com](https://www.nfl.com/teams/) | Manual reviewed capture only | Timestamped depth charts and roster notices | Per-document source review; automated scraping is disabled; source confidence is required. |
 | [NOAA/NWS API](https://www.weather.gov/documentation/services-web-api) | Public API; identifiable User-Agent required | Pregame forecast snapshots | Store forecast issue and valid times separately. Tests and CI use fixtures only; realized weather cannot replace a forecast. |
 | [Open-Meteo Forecast API](https://open-meteo.com/en/docs) | Public API; no key for the basic endpoint | Global pregame forecasts, including international NFL venues | Only reviewed coordinates are queried. Because the generic response has no model-run issue timestamp, local capture time is stored conservatively as the first-known/issue time; raw response and forecast-valid hour are retained. |
+| [Sportradar Official NFL API Game Roster](https://developer.sportradar.com/football/reference/nfl-game-roster) | Licensed production API key | Official game-day inactive declarations | Production v7 host and header-only credential are enforced. Capture is event-specific at T-75, requires complete rosters and declared `deactivated` players for both teams, retains raw payloads, and uses local capture as first-known time. Disabled until a production license/key is configured. |
 | Version-controlled manual registry | Repository-reviewed facts | Coaching and venue validity windows | Append-only evidence, publication/observation/fetch times, and explicit validity windows. |
 
 Migration `018_nfl_context_snapshots.sql` registers these decisions and stores
@@ -50,8 +51,16 @@ Phase 3.4 expands the venue registry to all 38 unique 2026 regular-season stadiu
 IDs and adds local nflverse injury/practice and dated-depth-chart normalization.
 The adapter retains GSIS identity, provider timestamps where supplied, local fetch
 time, raw provenance, and explicit validity windows. It uses no paid credits.
-Official game-day inactives remain missing pending an approved official or licensed
-transport; Firecrawl is not used as an unreviewed substitute.
+At that Phase 3.4 milestone, official game-day inactives still lacked an approved
+transport; Firecrawl was not used as an unreviewed substitute.
+
+Phase 3.5 implements that transport against Sportradar's licensed weekly Schedule
+and Game Roster endpoints. One weekly request establishes exact event mappings;
+one T-75 roster request per game supplies declared inactives, with a single reserved
+recovery request and durable run keys. The implementation is complete, but live
+coverage remains zero until a production subscription and API key are supplied.
+NFL.com scraping remains disabled, and nflverse participation/roster rows remain
+postgame or non-official evidence rather than substitutes for declared inactives.
 
 Phase 4.1 also adds no source or transport. Its offline walk-forward runner accepts
 only prepared v0.2 snapshots whose market provenance is `sports_market_quotes`,

@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "artifact": "nfl-official-inactives-v0.1.0-readiness",
+  "evaluated_at": "2026-09-13T00:00:00Z",
+  "operating_mode": "zero_stake_shadow",
+  "source_contract": {
+    "source_key": "sportradar_nfl_official",
+    "access_method": "licensed_api",
+    "schedule_endpoint": "https://api.sportradar.com/nfl/official/production/v7/en/games/{season}/{season_type}/{week}/schedule.json",
+    "roster_endpoint": "https://api.sportradar.com/nfl/official/production/v7/en/games/{game_id}/roster.json",
+    "credential_transport": "x-api-key_header",
+    "capture_role": "t75",
+    "capture_expiry": "t45",
+    "publication_time_semantics": "local_capture_is_first_known_time",
+    "nfl_com_scraping_enabled": false,
+    "firecrawl_used": false
+  },
+  "implementation_evidence": {
+    "status": "accepted",
+    "weekly_event_mapping": true,
+    "durable_per_game_jobs": true,
+    "both_teams_required": true,
+    "minimum_players_per_team": 45,
+    "declared_deactivated_player_required_per_team": true,
+    "raw_payload_retention": true,
+    "identity_quarantine": true,
+    "post_kickoff_rejection": true,
+    "daily_request_budget": 20,
+    "recovery_reserve": 1,
+    "provider_requests_made_during_readiness": 0,
+    "paid_credits_used_during_readiness": 0
+  },
+  "live_activation": {
+    "status": "blocked_external_credential",
+    "production_license_confirmed": false,
+    "production_api_key_configured": false,
+    "week1_sunday_target_games": 13,
+    "week1_sunday_automated_captures": 0,
+    "week2_scheduler_ready": true,
+    "required_action": "configure a licensed production Sportradar NFL API key and enable the isolated scheduler profile"
+  },
+  "promotion": {
+    "live_context_qualified": false,
+    "model_promotion_eligible": false,
+    "stakes_enabled": false,
+    "stake_units": 0,
+    "automated_wager_placement": false
+  }
+}

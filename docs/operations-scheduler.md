@@ -143,6 +143,38 @@ uv run nfl-bot audit-current-season-nflverse \
 See [the NFLverse refresh runbook](nflverse-current-season-refresh.md) for feed
 contracts, completeness gates, and the first live validation.
 
+## NFL official inactive scheduler
+
+The optional `nfl-inactives-scheduler` profile automates the licensed Sportradar
+Game Roster path. It maps the weekly schedule six days before the first kickoff,
+polls locally every 60 seconds, and claims exactly one T-75 roster job per game.
+The provider's credential stays in a request header, raw payloads and normalized
+inactive facts are append-only, and missed T-45 windows fail closed.
+
+The service remains unavailable until production NFL API access exists. A trial
+endpoint, missing key, disabled switch, partial team roster, missing team inactive
+list, identity ambiguity, quota denial, or post-kickoff response produces no
+accepted context.
+
+```dotenv
+SPORTRADAR_NFL_ENABLED=true
+SPORTRADAR_NFL_API_KEY=<production-key>
+SPORTRADAR_NFL_SEASON=2026
+SPORTRADAR_NFL_DAILY_REQUEST_BUDGET=20
+SPORTRADAR_NFL_RECOVERY_RESERVE=1
+```
+
+```bash
+uv run nfl-bot sportradar-inactives-cycle --season 2026 --week 2
+docker compose --env-file .env -f infra/docker-compose.yml \
+  --profile nfl-inactives up -d nfl-inactives-scheduler
+```
+
+The first command is provider-free unless `--execute` is explicitly supplied. The
+20-call daily ceiling supports one schedule request plus one roster request for a
+13-game slate, with one final request held for recovery. Sportradar calls are
+licensed-data requests but consume zero The Odds API credits.
+
 Back up both the `postgres-data` volume and the host `data/` directory. Postgres
 contains the audit trail; `data/` contains DuckDB and trained model artifacts.
 

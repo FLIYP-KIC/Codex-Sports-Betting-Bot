@@ -17,6 +17,7 @@ from mlb_betting_bot.clients.provider_http import (
 )
 from mlb_betting_bot.clients.sharpapi import SharpAPIClient
 from mlb_betting_bot.clients.sportsgameodds import SportsGameOddsClient
+from mlb_betting_bot.clients.sportradar_nfl import SportradarNFLClient
 from mlb_betting_bot.clients.sportsdataio import SportsDataIOTrialClient
 from mlb_betting_bot.clients.supabase import SupabaseClient
 from mlb_betting_bot.config import Settings
@@ -44,6 +45,7 @@ def test_settings_repr_redacts_every_credential(monkeypatch) -> None:
         "BALLDONTLIE_API_KEY",
         "API_SPORTS_API_KEY",
         "CRAWL4AI_API_TOKEN",
+        "SPORTRADAR_NFL_API_KEY",
     ):
         monkeypatch.setenv(name, SENTINEL)
     monkeypatch.setenv(
@@ -65,6 +67,7 @@ def test_settings_repr_redacts_every_credential(monkeypatch) -> None:
         FirecrawlClient("http://127.0.0.1:3002", api_key=SENTINEL),
         Crawl4AIClient("http://127.0.0.1:11235", api_token=SENTINEL),
         SupabaseClient("https://project.supabase.co", SENTINEL),
+        SportradarNFLClient(SENTINEL),
     ],
 )
 def test_client_repr_does_not_expose_credentials(client) -> None:

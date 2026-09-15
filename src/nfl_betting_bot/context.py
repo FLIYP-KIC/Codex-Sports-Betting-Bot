@@ -143,6 +143,27 @@ NFL_CONTEXT_SOURCE_CONTRACTS = {
         review_status="approved_append_only_evidence_required",
         controls=("repository_reference", "validity_window", "raw_payload"),
     ),
+    "sportradar_nfl_official": NFLContextSourceContract(
+        source_key="sportradar_nfl_official",
+        display_name="Sportradar Official NFL API game roster",
+        access_method="licensed_api",
+        allowed_families=("inactive",),
+        allowed_source_hosts=("api.sportradar.com",),
+        authentication_required=True,
+        automated_acquisition=True,
+        paid=True,
+        fixture_only_in_tests=True,
+        review_status="implementation_ready_production_license_required",
+        controls=(
+            "production_access_only",
+            "credential_header_only",
+            "event_specific_t75_capture",
+            "both_teams_required",
+            "provider_request_budget",
+            "raw_payload",
+            "local_capture_as_first_known_time",
+        ),
+    ),
 }
 
 
@@ -260,22 +281,27 @@ def ingest_nfl_context_snapshot(
     store: NFLContextStore,
     source_key: str,
     endpoint: str,
+    raw_provider_payload_id: int | None = None,
 ) -> NFLContextIngestResult:
     """Validate and append one injected NFL context payload without network access."""
 
     fetched_at = _require_aware(response.fetched_at, "fetched_at")
     _validate_endpoint(endpoint)
     records = _validate_payload(response.payload, source_key=source_key)
-    raw_payload_id = store.save_raw_payload(
-        provider=source_key,
-        endpoint=endpoint,
-        params={
-            "schema_version": NFL_CONTEXT_SCHEMA_VERSION,
-            "source_key": source_key,
-            "transport": "injected",
-        },
-        payload={**response.payload, "local_fetched_at": fetched_at.isoformat()},
-    )
+    raw_payload_id = raw_provider_payload_id
+    if raw_payload_id is None:
+        raw_payload_id = store.save_raw_payload(
+            provider=source_key,
+            endpoint=endpoint,
+            params={
+                "schema_version": NFL_CONTEXT_SCHEMA_VERSION,
+                "source_key": source_key,
+                "transport": "injected",
+            },
+            payload={**response.payload, "local_fetched_at": fetched_at.isoformat()},
+        )
+    elif raw_payload_id <= 0:
+        raise NFLContextSchemaDriftError("raw_provider_payload_id must be positive")
 
     snapshots: list[dict[str, Any]] = []
     quarantine: list[dict[str, Any]] = []

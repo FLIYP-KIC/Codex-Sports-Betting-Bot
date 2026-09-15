@@ -130,7 +130,8 @@ def build_nfl_polymarket_snapshot(
     """Normalize one main moneyline, spread, and total contract per matched NFL game."""
 
     _validate_window(start_at, end_at, requested_snapshot_at, snapshot_role)
-    fetched_at = _aware(as_of or datetime.now(timezone.utc), "as_of")
+    fixed_as_of = _aware(as_of, "as_of") if as_of is not None else None
+    completed_at = fixed_as_of or datetime.now(timezone.utc)
     raw_events = event_payload.get("events")
     if not isinstance(raw_events, list):
         raise NFLPolymarketContractError("Polymarket league response is missing events")
@@ -191,6 +192,8 @@ def build_nfl_polymarket_snapshot(
                             }
                         )
             raw_market_data[slug] = {"book": book, "bbo": bbo}
+            snapshot_fetched_at = fixed_as_of or datetime.now(timezone.utc)
+            completed_at = max(completed_at, snapshot_fetched_at)
             market_record = _market_record(event, market, market_key)
             markets.append(market_record)
             for side in _extract_nfl_sides(market, market_key):
@@ -201,9 +204,9 @@ def build_nfl_polymarket_snapshot(
                 if match["status"] != "matched" or not canonical_event_id:
                     continue
                 quote = _side_quote(side, market, book=book, bbo=bbo)
-                observed_at = _provider_observed_at(book, bbo) or fetched_at
-                if observed_at > fetched_at:
-                    observed_at = fetched_at
+                observed_at = _provider_observed_at(book, bbo) or snapshot_fetched_at
+                if observed_at > snapshot_fetched_at:
+                    observed_at = snapshot_fetched_at
                 snapshot = {
                     "sport_key": "nfl",
                     "canonical_event_id": str(canonical_event_id),
@@ -224,7 +227,7 @@ def build_nfl_polymarket_snapshot(
                     "best_ask_quantity": quote["best_ask_quantity"],
                     "book": quote["book"],
                     "raw": {"market_side": side["raw"], "book": book, "bbo": bbo},
-                    "fetched_at": fetched_at,
+                    "fetched_at": snapshot_fetched_at,
                     "observed_at": observed_at,
                     "requested_snapshot_at": requested_snapshot_at,
                     "canonical_event_start": match["scheduled_start"],
@@ -249,7 +252,7 @@ def build_nfl_polymarket_snapshot(
         "sport_key": "nfl",
         "snapshot_role": snapshot_role,
         "requested_snapshot_at": requested_snapshot_at.isoformat(),
-        "as_of": fetched_at.isoformat(),
+        "as_of": completed_at.isoformat(),
         "markets": markets,
         "sides": sides,
         "snapshots": snapshots,
@@ -257,7 +260,7 @@ def build_nfl_polymarket_snapshot(
         "coverage": coverage,
         "provider_errors": provider_errors,
         "raw_market_data": raw_market_data,
-        "provider_requests_made": 1 + len(raw_market_data) + sum(
+        "provider_requests_made": 1 + (len(raw_market_data) if client is not None else 0) + sum(
             error["endpoint"] == "book" for error in provider_errors
         ),
         "paid_credits_used": 0,

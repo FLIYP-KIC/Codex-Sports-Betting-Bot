@@ -19,6 +19,7 @@ DEFAULT_WATCHLIST_THRESHOLDS = {
 }
 DEFAULT_MIN_SAMPLE = 100
 DEFAULT_MAX_ODDS_AGE_MINUTES = 120
+DEFAULT_MAX_TRACKED_MONEYLINE_ODDS = 150
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,7 @@ class EVPolicy:
     watchlist_thresholds: dict[str, float]
     min_sample: int = DEFAULT_MIN_SAMPLE
     max_odds_age_minutes: int = DEFAULT_MAX_ODDS_AGE_MINUTES
+    max_tracked_moneyline_odds: int = DEFAULT_MAX_TRACKED_MONEYLINE_ODDS
     source: str = "default"
 
     def threshold_for(self, market: str) -> float:
@@ -55,6 +57,7 @@ class EVPolicy:
             "watchlist_thresholds": self.watchlist_thresholds,
             "min_sample": self.min_sample,
             "max_odds_age_minutes": self.max_odds_age_minutes,
+            "max_tracked_moneyline_odds": self.max_tracked_moneyline_odds,
             "source": self.source,
         }
 
@@ -88,6 +91,10 @@ def ev_policy_from_store_row(row: dict[str, Any] | None) -> EVPolicy:
         min_sample=int(config.get("min_sample") or DEFAULT_MIN_SAMPLE),
         max_odds_age_minutes=int(
             config.get("max_odds_age_minutes") or DEFAULT_MAX_ODDS_AGE_MINUTES
+        ),
+        max_tracked_moneyline_odds=int(
+            config.get("max_tracked_moneyline_odds")
+            or DEFAULT_MAX_TRACKED_MONEYLINE_ODDS
         ),
         source=str(config.get("source") or "postgres"),
     )
@@ -128,6 +135,7 @@ def ev_policy_from_backtest_metrics(
         watchlist_thresholds=base.watchlist_thresholds,
         min_sample=min_bets,
         max_odds_age_minutes=base.max_odds_age_minutes,
+        max_tracked_moneyline_odds=base.max_tracked_moneyline_odds,
         source="historical_odds_backtest",
     )
 
@@ -185,6 +193,7 @@ def classify_recommendation(
     timestamp = _ensure_aware(as_of or datetime.now(timezone.utc))
     market = _normalize_market(recommendation.get("market"))
     ev_pct = _optional_float(recommendation.get("ev_pct"))
+    odds = _optional_float(recommendation.get("odds"))
     last_update = _parse_datetime(recommendation.get("last_update"))
     odds_age = _age_minutes(last_update, timestamp)
     stale = odds_age is not None and odds_age > active_policy.max_odds_age_minutes
@@ -192,7 +201,14 @@ def classify_recommendation(
     watchlist_threshold = active_policy.watchlist_for(market)
     reasons: list[str] = []
 
-    if ev_pct is None:
+    if (
+        market == "moneyline"
+        and odds is not None
+        and odds > active_policy.max_tracked_moneyline_odds
+    ):
+        status = "do-not-bet"
+        reasons.append("moneyline_odds_above_ceiling")
+    elif ev_pct is None:
         status = "do-not-bet"
         reasons.append("missing_ev")
     elif stale:
@@ -218,6 +234,7 @@ def classify_recommendation(
         "watchlist_threshold_pct": watchlist_threshold,
         "odds_age_minutes": odds_age,
         "max_odds_age_minutes": active_policy.max_odds_age_minutes,
+        "max_tracked_moneyline_odds": active_policy.max_tracked_moneyline_odds,
         "reasons": reasons,
     }
     return updated

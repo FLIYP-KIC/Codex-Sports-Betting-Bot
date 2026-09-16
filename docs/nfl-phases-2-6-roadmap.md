@@ -70,7 +70,7 @@ pause point for credentials, terms, and a hard budget.
 | 5.3 | All six base-family pricing contracts complete | DAL–NYG passing and rushing both completed `t90`/`close` with 352 total quotes and every collection audit gate passing. DET–BUF receiving is the next isolated two-role plan; all six families remain zero-stake and statistically unqualified on real timestamp-matched draws. |
 | 6.1 | Complete and activated for bounded micro-cohorts | The Week 1 SF–LA and DAL–NYG micro-cohorts completed seven requests for 25 credits. Protocol v0.2 enforces exact game allowlists and separate caps. DET–BUF receiving is registered with a four-credit ceiling but is not authorized; the full-season cohort also remains unauthorized. |
 | 6.2 | In progress through the season | Calibration, CLV, availability, drawdown, and outcome gates need prospective samples across weeks; they cannot be completed before the cohort matures. |
-| 6.3 | BET/PASS scaffold complete; activation blocked by 6.2 | Public NFL Polymarket main-market collection and immutable manual decision tickets are implemented. Current model/evidence gates force `PASS`; no order submission path exists. |
+| 6.3 | BET/PASS and exact-cutoff public collection scaffolds complete; activation blocked by 6.2 | Public NFL Polymarket main-market snapshots can be claimed at-most-once from exact Phase 6.1 game/role manifests, and immutable manual decision tickets are implemented. Current model/evidence gates force `PASS`; no order submission path exists. |
 
 The six-family [Phase 6 readiness ledger](nfl-prop-readiness-ledger.md) now verifies
 that all 22 base prop markets have implementation contracts while zero families

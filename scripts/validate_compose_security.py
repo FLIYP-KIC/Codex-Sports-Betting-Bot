@@ -16,6 +16,7 @@ def validate(config: dict[str, Any]) -> None:
         "worker",
         "scheduler",
         "nfl-scheduler",
+        "nfl-polymarket-scheduler",
         "nflverse-scheduler",
         "crawl4ai",
     }
@@ -32,6 +33,7 @@ def validate(config: dict[str, Any]) -> None:
         "worker",
         "scheduler",
         "nfl-scheduler",
+        "nfl-polymarket-scheduler",
         "nflverse-scheduler",
         "crawl4ai",
     ):
@@ -50,6 +52,7 @@ def validate(config: dict[str, Any]) -> None:
         "worker",
         "scheduler",
         "nfl-scheduler",
+        "nfl-polymarket-scheduler",
         "nflverse-scheduler",
         "crawl4ai",
     ):
@@ -58,6 +61,10 @@ def validate(config: dict[str, Any]) -> None:
     _require(
         services["crawl4ai"].get("profiles") == ["supplemental-crawler"],
         "crawl4ai must remain behind its explicit profile",
+    )
+    _require(
+        services["nfl-polymarket-scheduler"].get("profiles") == ["nfl-polymarket"],
+        "NFL Polymarket scheduler must remain behind its explicit profile",
     )
     _require(
         set(services["worker"].get("networks") or {}) == {"default", "crawler"},
@@ -72,6 +79,7 @@ def validate(config: dict[str, Any]) -> None:
         "migrate",
         "scheduler",
         "nfl-scheduler",
+        "nfl-polymarket-scheduler",
         "nflverse-scheduler",
     ):
         _require(

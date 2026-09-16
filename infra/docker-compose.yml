@@ -157,6 +157,43 @@ services:
       start_period: 20s
     logging: *bot-logging
 
+  nfl-polymarket-scheduler:
+    <<: *bot-security
+    profiles: ["nfl-polymarket"]
+    image: mlb-betting-bot:${MLB_BOT_IMAGE_TAG:-local}
+    restart: "on-failure:5"
+    user: "${LOCAL_UID:?Set LOCAL_UID to id -u}:${LOCAL_GID:?Set LOCAL_GID to id -g}"
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      <<: *bot-environment
+      NFL_POLYMARKET_CAPTURE_ENABLED: ${NFL_POLYMARKET_CAPTURE_ENABLED:-false}
+      NFL_POLYMARKET_POLL_SECONDS: ${NFL_POLYMARKET_POLL_SECONDS:-30}
+      NFL_POLYMARKET_MANIFEST_FILE: ${NFL_POLYMARKET_MANIFEST_FILE:-/app/data/nfl/prospective/active/cohort-manifest.json}
+      NFL_POLYMARKET_ADDITIONAL_MANIFEST_FILES: ${NFL_POLYMARKET_ADDITIONAL_MANIFEST_FILES:-}
+    command:
+      - nfl-bot
+      - polymarket-nfl-scheduler
+      - --manifest-file
+      - ${NFL_POLYMARKET_MANIFEST_FILE:-/app/data/nfl/prospective/active/cohort-manifest.json}
+    volumes:
+      - ${MLB_BOT_DATA_HOST_PATH:-../data}:/app/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, pathlib, psycopg; assert os.environ.get('NFL_POLYMARKET_CAPTURE_ENABLED', '').lower() == 'true'; primary = pathlib.Path(os.environ['NFL_POLYMARKET_MANIFEST_FILE']); additional = [pathlib.Path(value.strip()) for value in os.environ.get('NFL_POLYMARKET_ADDITIONAL_MANIFEST_FILES', '').split(',') if value.strip()]; assert primary.is_file() and all(path.is_file() for path in additional); connection = psycopg.connect(os.environ['DATABASE_URL']); connection.execute('SELECT 1').fetchone(); connection.close()"
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging: *bot-logging
+
   nflverse-scheduler:
     <<: *bot-security
     image: mlb-betting-bot:${MLB_BOT_IMAGE_TAG:-local}

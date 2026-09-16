@@ -53,6 +53,34 @@ Fixed roles retain the existing NFL cutoff definitions. `manual` is available fo
 an explicitly timed research observation, but it does not substitute for a missing
 prospective role or closing quote.
 
+### Exact-cutoff scheduler
+
+`polymarket-nfl-cycle` loads one or more immutable Phase 6.1 cohort manifests and
+derives public main-market jobs from their exact game allowlists, roles, targets,
+and no-backfill windows. It does not need the cohort's separate Odds API credit
+authorization because it cannot contact that provider. Durable `automation_runs`
+claims make each exact event-set/role/target scope at-most-once across restarts and
+across manifests that happen to reference the same cutoff.
+
+```bash
+# Zero-network view of jobs due at an explicit clock.
+uv run nfl-bot polymarket-nfl-cycle \
+  --manifest-file data/nfl/prospective/nfl-2026-week2-det-buf-receiving-v3/cohort-manifest.json \
+  --as-of 2026-09-17T22:43:00Z
+
+# Execute only jobs currently inside their frozen window.
+uv run nfl-bot polymarket-nfl-cycle \
+  --manifest-file data/nfl/prospective/nfl-2026-week2-det-buf-receiving-v3/cohort-manifest.json \
+  --execute
+```
+
+The optional Compose profile polls every 30 seconds. It remains disabled unless
+`NFL_POLYMARKET_CAPTURE_ENABLED=true`; the primary manifest path and optional
+comma-separated additional manifests are supplied through
+`NFL_POLYMARKET_MANIFEST_FILE` and `NFL_POLYMARKET_ADDITIONAL_MANIFEST_FILES`.
+An unmatched game or an incomplete priced side set marks the durable job as an
+error and permits only bounded retry attempts inside the original window.
+
 ## BET/PASS policy
 
 The `nfl-polymarket-bet-pass-v0.1.0` policy fails closed. `BET` requires all of:
@@ -91,8 +119,8 @@ prospective cohorts are still statistically unqualified. Operational decisions
 therefore remain `PASS`/zero-stake until Phase 6.2 completes the predeclared sample,
 calibration, CLV, drawdown, availability, and subgroup gates.
 
-The next implementation steps are to schedule these public snapshots at the same
-approved NFL cutoffs, attach verified settlement/rules evidence, generate
+Public snapshots can now be scheduled at the same approved NFL cutoffs. The next
+implementation steps are to attach verified settlement/rules evidence, generate
 candidate/quote inputs directly from immutable model predictions and snapshots,
 and expose the resulting manual decision ticket and user-reported fill
 reconciliation in the dashboard. Authenticated order submission remains out of

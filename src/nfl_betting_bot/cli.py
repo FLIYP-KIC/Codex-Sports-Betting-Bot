@@ -158,6 +158,12 @@ from nfl_betting_bot.polymarket import (
     ingest_polymarket_nfl,
     plan_nfl_polymarket_capture,
 )
+from nfl_betting_bot.polymarket_scheduler import (
+    NFLPolymarketCaptureJob,
+    build_nfl_polymarket_cutoff_plan,
+    due_nfl_polymarket_jobs,
+    execute_nfl_polymarket_capture_job,
+)
 from nfl_betting_bot.prospective import (
     NFLProspectiveCaptureBlocked,
     NFLProspectiveCapturePlan,
@@ -1765,6 +1771,111 @@ def prospective_capture_scheduler(
         time.sleep(poll_seconds)
 
 
+@app.command("polymarket-nfl-cycle")
+def polymarket_nfl_cycle(
+    manifest_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    additional_manifest_files: str | None = typer.Option(
+        None,
+        "--additional-manifest-files",
+        envvar="NFL_POLYMARKET_ADDITIONAL_MANIFEST_FILES",
+        help="Comma-separated additional exact prospective cohort manifests.",
+    ),
+    as_of: str | None = typer.Option(
+        None,
+        help="Timezone-aware ISO 8601 clock override. Defaults to current UTC time.",
+    ),
+    execute: bool = typer.Option(
+        False,
+        "--execute",
+        help="Claim due jobs and persist public Polymarket snapshots.",
+    ),
+) -> None:
+    """Plan or execute one at-most-once public Polymarket cutoff cycle."""
+
+    try:
+        manifest_files = _prospective_scheduler_manifest_files(
+            manifest_file,
+            additional_manifest_files=additional_manifest_files,
+        )
+        payload = _run_polymarket_nfl_cycle(
+            manifest_files,
+            as_of=(
+                _parse_aware_timestamp(as_of, "--as-of")
+                if as_of is not None
+                else _utc_now()
+            ),
+            execute=execute,
+        )
+    except (NFLProspectiveContractError, NFLPolymarketContractError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(json.dumps(payload, indent=2, default=str))
+
+
+@app.command("polymarket-nfl-scheduler")
+def polymarket_nfl_scheduler(
+    manifest_file: Path = typer.Option(..., dir_okay=False),
+    additional_manifest_files: str | None = typer.Option(
+        None,
+        "--additional-manifest-files",
+        envvar="NFL_POLYMARKET_ADDITIONAL_MANIFEST_FILES",
+        help="Comma-separated additional exact prospective cohort manifests.",
+    ),
+    enabled: bool = typer.Option(
+        False,
+        "--enabled",
+        envvar="NFL_POLYMARKET_CAPTURE_ENABLED",
+        help="Required activation switch; disabled by default.",
+    ),
+    poll_seconds: int = typer.Option(
+        30,
+        min=15,
+        envvar="NFL_POLYMARKET_POLL_SECONDS",
+    ),
+    once: bool = typer.Option(False, "--once", help="Run one scheduler cycle and exit."),
+) -> None:
+    """Poll exact cohort cutoffs for free, public, durable main-market snapshots."""
+
+    if not enabled:
+        typer.echo(
+            json.dumps(
+                {
+                    "status": "disabled",
+                    "provider_requests_made": 0,
+                    "paid_credits_used": 0,
+                    "authenticated_api_used": False,
+                    "order_submission_enabled": False,
+                },
+                indent=2,
+            )
+        )
+        return
+    try:
+        manifest_files = _prospective_scheduler_manifest_files(
+            manifest_file,
+            additional_manifest_files=additional_manifest_files,
+        )
+    except NFLProspectiveContractError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    while True:
+        try:
+            payload = _run_polymarket_nfl_cycle(
+                manifest_files,
+                as_of=_utc_now(),
+                execute=True,
+            )
+        except (NFLProspectiveContractError, NFLPolymarketContractError) as exc:
+            payload = {
+                "status": "cycle_blocked",
+                "reason": str(exc),
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+            }
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        if once:
+            return
+        time.sleep(poll_seconds)
+
+
 @app.command("model-card-review")
 def model_card_review(
     artifact_dir: Path = typer.Option(..., exists=True, file_okay=False),
@@ -2918,6 +3029,88 @@ def _load_prospective_capture_plan(
         for event in events
     ]
     return build_nfl_prospective_capture_plan(mapped_events, manifest=manifest)
+
+
+def _run_polymarket_nfl_cycle(
+    manifest_files: tuple[Path, ...],
+    *,
+    as_of: datetime,
+    execute: bool,
+) -> dict[str, object]:
+    settings = load_settings()
+    if not settings.database_url:
+        raise NFLPolymarketContractError("DATABASE_URL is required")
+    if execute and not settings.polymarket_enabled:
+        raise NFLPolymarketContractError("POLYMARKET_ENABLED must be true")
+    store = PostgresStore(settings.database_url)
+    due_jobs: list[tuple[NFLPolymarketCaptureJob, list[dict[str, object]]]] = []
+    planned_jobs = 0
+    blockers: list[dict[str, object]] = []
+    cohorts: list[str] = []
+    for manifest_file in manifest_files:
+        manifest = load_nfl_prospective_cohort_manifest(manifest_file)
+        cohorts.append(str(manifest["cohort_key"]))
+        start = datetime.fromisoformat(str(manifest["starts_at"]))
+        end = datetime.fromisoformat(str(manifest["ends_at"]))
+        events = store.fetch_canonical_sports_events(
+            sport_key="nfl",
+            start_at=start,
+            end_at=end,
+        )
+        plan = build_nfl_polymarket_cutoff_plan(events, manifest=manifest)
+        planned_jobs += len(plan.jobs)
+        blockers.extend(
+            {"cohort_key": manifest["cohort_key"], **blocker}
+            for blocker in plan.blockers
+        )
+        events_by_id = {str(event["id"]): event for event in events}
+        for job in due_nfl_polymarket_jobs(plan, as_of=as_of):
+            due_jobs.append(
+                (
+                    job,
+                    [events_by_id[event_id] for event_id in job.canonical_event_ids],
+                )
+            )
+
+    if not execute:
+        return {
+            "status": "dry_run",
+            "as_of": as_of,
+            "cohorts": cohorts,
+            "planned_jobs": planned_jobs,
+            "due_jobs": [job.as_dict() for job, _events in due_jobs],
+            "blockers": blockers,
+            "provider_requests_made": 0,
+            "paid_credits_used": 0,
+            "authenticated_api_used": False,
+            "order_submission_enabled": False,
+        }
+
+    results = [
+        execute_nfl_polymarket_capture_job(
+            job,
+            settings=settings,
+            store=store,
+            canonical_events=events,
+            as_of=as_of,
+        )
+        for job, events in due_jobs
+    ]
+    return {
+        "status": "error" if any(row["status"] == "error" for row in results) else "ok",
+        "as_of": as_of,
+        "cohorts": cohorts,
+        "planned_jobs": planned_jobs,
+        "due_job_count": len(due_jobs),
+        "results": results,
+        "blockers": blockers,
+        "provider_requests_made": sum(
+            int(row.get("provider_requests_made") or 0) for row in results
+        ),
+        "paid_credits_used": 0,
+        "authenticated_api_used": False,
+        "order_submission_enabled": False,
+    }
 
 
 def _nflverse_context_build_summary(build: NFLverseContextBuild) -> dict[str, object]:

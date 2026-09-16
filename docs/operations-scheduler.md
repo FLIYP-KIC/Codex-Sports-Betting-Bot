@@ -175,6 +175,37 @@ The first command is provider-free unless `--execute` is explicitly supplied. Th
 13-game slate, with one final request held for recovery. Sportradar calls are
 licensed-data requests but consume zero The Odds API credits.
 
+## NFL public Polymarket cutoff scheduler
+
+The optional `nfl-polymarket-scheduler` profile reuses immutable Phase 6.1 cohort
+manifests to collect public main moneyline, spread, and total books at the exact
+game/role cutoffs already frozen for prospective evidence. It does not accept an
+account credential, call an order endpoint, or consume sportsbook credits. Each
+job is claimed through `automation_runs`, so a restart or a second manifest with
+the same exact event-set/role/target cannot repeat a completed public capture.
+
+```dotenv
+POLYMARKET_ENABLED=true
+NFL_POLYMARKET_CAPTURE_ENABLED=true
+NFL_POLYMARKET_POLL_SECONDS=30
+NFL_POLYMARKET_MANIFEST_FILE=/app/data/nfl/prospective/nfl-2026-week2-det-buf-receiving-v3/cohort-manifest.json
+NFL_POLYMARKET_ADDITIONAL_MANIFEST_FILES=
+```
+
+```bash
+# Provider-free due-job plan.
+uv run nfl-bot polymarket-nfl-cycle \
+  --manifest-file data/nfl/prospective/nfl-2026-week2-det-buf-receiving-v3/cohort-manifest.json
+
+docker compose --env-file .env -f infra/docker-compose.yml \
+  --profile nfl-polymarket up -d nfl-polymarket-scheduler
+```
+
+Fixed-role jobs dispatch only inside their predeclared prospective window and are
+never relabeled or backfilled. The scheduler stores raw public payloads, normalized
+top-of-book prices and quantities, exact requested cutoff, observation/fetch times,
+and immutable snapshot hashes.
+
 Back up both the `postgres-data` volume and the host `data/` directory. Postgres
 contains the audit trail; `data/` contains DuckDB and trained model artifacts.
 

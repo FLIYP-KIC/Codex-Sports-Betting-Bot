@@ -4,7 +4,7 @@ Status: active implementation
 
 Owner: repository owner
 
-Current implementation branch: `codex/nfl-shadow-predictions`
+Current implementation branch: `codex/nfl-paper-cards`
 
 Plan version: `nfl-paper-plan-v0.1.0`
 
@@ -60,6 +60,16 @@ the preferred first price source because they consume no paid sportsbook credits
 Sportsbook and prop cohorts remain subject to the exact-game manifest, expiring
 authorization, and hard provider-credit budget already defined by the prospective
 protocol.
+
+For Polymarket NFL moneylines, a tie settles each team contract to $0.50 rather
+than behaving like a sportsbook push. Paper value is therefore
+`P(win) + 0.5 * P(tie)`. The frozen policy applies the public sports taker-fee
+formula at five-decimal precision, a one-cent slippage reserve, and a 2.5-cent
+minimum net edge. Rules must also be present in the immutable market payload and
+match the frozen winner, overtime, and tie phrases. The reference semantics were
+verified against an [official NFL market](https://polymarket.us/sports/nfl/nfl-phi-ten-2026-09-20)
+and the [official fee schedule](https://help.polymarket.com/en/articles/13364478-trading-fees)
+on 2026-09-22. Missing rule text fails closed to `PASS`.
 
 ## Immutable evidence chain
 
@@ -155,6 +165,40 @@ Deliverables:
 
 The engine cannot import or call an authenticated order client.
 
+The implemented engine uses the earliest structurally valid quote tied to the
+prediction's exact event, selection, market, line, role, and requested timestamp.
+It never selects a later quote because its price is better. A priced opportunity
+becomes `PASS` when freshness, spread, liquidity, rule, fee-adjusted edge, or sizing
+gates fail. A missing or invalid quote remains pending through the five-minute
+capture grace period and then becomes `UNAVAILABLE`. Available model predictions
+can therefore terminate honestly without weakening the immutable prediction row.
+
+Sizing records both the fixed one-unit view and an exact win/tie/loss expected-log
+Kelly solution, quarter-sized and capped at one unit from the 100-unit virtual
+bankroll. All cash and order fields remain zero or false.
+
+Dry-run one stored model run, then append its terminal decisions:
+
+```bash
+uv run nfl-bot paper-card --run-key <immutable-run-key>
+uv run nfl-bot paper-card --run-key <immutable-run-key> --write
+```
+
+The cohort cycle and scheduler are also dry-run/disabled by default:
+
+```bash
+uv run nfl-bot paper-card-cycle --cohort-key <frozen-cohort-key>
+
+NFL_PAPER_CARD_ENABLED=true \
+NFL_PAPER_CARD_COHORT_KEY=<frozen-cohort-key> \
+uv run nfl-bot paper-card-scheduler --cohort-key <frozen-cohort-key>
+```
+
+The public Polymarket scheduler must capture `t90` before this scheduler runs.
+Include `close` in the frozen cohort so the existing public scheduler captures the
+same venue/market/side at T-1 minute. A close snapshot is reserved for Phase 4 CLV
+and can never replace or revise the T-90 entry decision.
+
 ### 4. Settlement and evaluation
 
 Branch: `codex/nfl-paper-settlement`
@@ -244,8 +288,8 @@ manifest hash, games, roles, markets, positive credit cap, and expiration.
 | --- | --- |
 | Official plan and safety boundary | Merged in PR 74 |
 | Immutable paper ledger | Merged and release-tested in PR 74 |
-| Research prediction runner | Implemented in PR 2; pending review and merge |
-| Paper-card engine and scheduler | Planned |
+| Research prediction runner | Merged in PR 75 |
+| Paper-card engine and scheduler | Implemented on `codex/nfl-paper-cards`; PR pending |
 | Settlement and evaluation | Planned |
 | Dashboard and operations | Planned |
 | First official cohort | Not started |

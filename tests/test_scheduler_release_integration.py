@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from datetime import date, datetime, timedelta, timezone
 from uuid import UUID, uuid4
@@ -1062,3 +1063,330 @@ def test_nfl_polymarket_snapshots_and_bet_pass_decisions_are_immutable() -> None
                 "DELETE FROM nfl_bet_pass_decisions WHERE decision_key = %s",
                 (decision["decision_key"],),
             )
+
+
+def test_available_paper_prediction_can_terminalize_without_a_quote() -> None:
+    store = _store()
+    suffix = uuid4().hex
+    now = datetime.now(timezone.utc)
+    kickoff = now + timedelta(days=2)
+    cutoff = kickoff - timedelta(minutes=90)
+    provider_event_id = f"{kickoff.year}_98_SEA_LA"
+    for key, name in (
+        ("nfl:team:SEA", "Seattle Seahawks"),
+        ("nfl:team:LA", "Los Angeles Rams"),
+    ):
+        store.upsert_canonical_sports_participants(
+            [
+                {
+                    "sport_key": "nfl",
+                    "participant_type": "team",
+                    "canonical_key": key,
+                    "display_name": name,
+                    "metadata": {"release_test": True},
+                }
+            ]
+        )
+    store.upsert_canonical_sports_events(
+        [
+            {
+                "sport_key": "nfl",
+                "provider": "nflverse",
+                "provider_event_id": provider_event_id,
+                "season": kickoff.year,
+                "season_phase": "REG",
+                "week": 98,
+                "event_date": kickoff.date(),
+                "scheduled_start": kickoff,
+                "home_participant_key": "nfl:team:LA",
+                "away_participant_key": "nfl:team:SEA",
+                "venue_key": None,
+                "neutral_site": False,
+                "status": "scheduled",
+                "metadata": {"release_test": True},
+            }
+        ]
+    )
+    with store._connect() as conn:
+        event_id = str(
+            conn.execute(
+                """
+                SELECT id FROM canonical_sports_events
+                WHERE sport_key = 'nfl' AND provider_event_id = %s
+                """,
+                (provider_event_id,),
+            ).fetchone()[0]
+        )
+
+    dependencies = {
+        name: {
+            "filename": f"{name}.json",
+            "sha256": character * 64,
+            "eligible": False,
+            "operating_mode": "zero_stake_shadow",
+        }
+        for name, character in (
+            ("phase4_model_card", "a"),
+            ("phase5_opportunity_card", "b"),
+            ("phase5_coupled_card", "c"),
+        )
+    }
+    source_commit = ("d" * 8) + suffix
+    cohort_key = f"paper-card-release-{suffix}"
+    manifest = build_nfl_prospective_cohort_manifest(
+        cohort_key=cohort_key,
+        season=kickoff.year,
+        starts_at=now,
+        ends_at=kickoff + timedelta(days=1),
+        dependencies=dependencies,
+        source_commit=source_commit,
+        nflverse_game_ids=(provider_event_id,),
+        snapshot_roles=("t90",),
+    )
+    assert store.insert_nfl_prospective_cohort(manifest) == 1
+
+    def digest(value: str) -> str:
+        return hashlib.sha256(f"{suffix}:{value}".encode()).hexdigest()
+
+    feature_hash = digest("feature")
+    assert store.insert_sports_feature_snapshot(
+        {
+            "sport_key": "nfl",
+            "canonical_event_id": event_id,
+            "feature_version": "nfl-game-pregame-v0.2.0",
+            "cutoff_role": "t90",
+            "as_of": cutoff,
+            "source_cutoff": cutoff - timedelta(seconds=1),
+            "features": {"release_test": 1},
+            "missingness": {},
+            "leakage_safe": True,
+            "canonical_event_start": kickoff,
+            "context_source_cutoff": cutoff - timedelta(seconds=1),
+            "market_source_cutoff": cutoff - timedelta(seconds=1),
+            "baseline_source_cutoff": cutoff - timedelta(days=1),
+            "source_manifest": {
+                "release_test": True,
+                "nflverse_schedule_lines_used_as_prices": False,
+            },
+            "source_manifest_sha256": digest("feature-manifest"),
+            "feature_sha256": feature_hash,
+            "operating_mode": "zero_stake_shadow",
+        }
+    ) == 1
+    with store._connect() as conn:
+        feature_id = conn.execute(
+            "SELECT id FROM sports_feature_snapshots WHERE feature_sha256 = %s",
+            (feature_hash,),
+        ).fetchone()[0]
+
+    run_key = digest("run")
+    assert store.insert_nfl_paper_run(
+        {
+            "run_key": run_key,
+            "protocol_version": "nfl-paper-v0.1.0",
+            "cohort_key": cohort_key,
+            "cohort_manifest_sha256": manifest["manifest_sha256"],
+            "source_commit": source_commit,
+            "snapshot_role": "t90",
+            "scheduled_for": cutoff,
+            "policy_version": "release-paper-card-v0.1.0",
+            "policy_sha256": digest("policy"),
+            "model_version": "release-model-v0.1.0",
+            "model_artifact_sha256": digest("artifact"),
+            "feature_version": "nfl-game-pregame-v0.2.0",
+            "run_manifest": {
+                "canonical_event_id": event_id,
+                "nflverse_game_id": provider_event_id,
+            },
+            "run_manifest_sha256": digest("run-manifest"),
+            "operating_mode": "zero_stake_paper",
+            "cash_stakes_enabled": False,
+            "order_submission_enabled": False,
+        }
+    ) == 1
+    prediction_key = digest("prediction")
+    assert store.insert_nfl_paper_predictions(
+        [
+            {
+                "prediction_key": prediction_key,
+                "run_key": run_key,
+                "canonical_event_id": event_id,
+                "source_prospective_prediction_id": None,
+                "feature_snapshot_id": feature_id,
+                "snapshot_role": "t90",
+                "market_family": "moneyline",
+                "market_key": "moneyline",
+                "period_key": "full_game",
+                "participant_key": None,
+                "selection_key": "nfl:team:SEA",
+                "line": None,
+                "model_probability": 0.60,
+                "push_probability": 0.01,
+                "as_of": cutoff,
+                "availability_status": "available",
+                "missing_reason": None,
+                "model_eligible": False,
+                "prediction": {"release_test": True},
+                "prediction_sha256": digest("prediction-sha"),
+                "operating_mode": "zero_stake_paper",
+            }
+        ]
+    ) == 1
+    prediction = store.fetch_nfl_paper_predictions(run_key=run_key)[0]
+    decision = {
+        "decision_key": digest("decision"),
+        "run_key": run_key,
+        "paper_prediction_id": prediction["id"],
+        "canonical_event_id": event_id,
+        "sports_market_quote_id": None,
+        "polymarket_price_snapshot_id": None,
+        "snapshot_role": "t90",
+        "market_family": "moneyline",
+        "market_key": "moneyline",
+        "period_key": "full_game",
+        "participant_key": None,
+        "selection_key": "nfl:team:SEA",
+        "line": None,
+        "venue_type": "none",
+        "venue_key": None,
+        "model_probability": None,
+        "entry_probability": None,
+        "american_odds": None,
+        "decimal_odds": None,
+        "edge_probability": None,
+        "decision": "UNAVAILABLE",
+        "reasons": ["polymarket_t90_quote_missing"],
+        "model_eligible": False,
+        "prospective_evidence_eligible": False,
+        "rules_verified": False,
+        "live_action_eligible": False,
+        "quote_observed_at": None,
+        "decided_at": cutoff + timedelta(seconds=1),
+        "expires_at": kickoff,
+        "flat_stake_units": 0,
+        "policy_stake_units": 0,
+        "cash_stake_usd": 0,
+        "policy_version": "release-paper-card-v0.1.0",
+        "decision_sha256": digest("decision-sha"),
+        "operating_mode": "zero_stake_paper",
+        "paper_only": True,
+        "order_submission_enabled": False,
+        "raw": {"release_test": True},
+    }
+    assert store.fetch_nfl_paper_polymarket_quote_candidates(run_key=run_key) == []
+    assert store.insert_nfl_paper_decisions([decision]) == 1
+    assert store.insert_nfl_paper_decisions([decision]) == 0
+
+    raw_payload_id = store.save_raw_payload(
+        "polymarket_us",
+        "/fixture/nfl-paper-card",
+        {"release_test": True},
+        {"release_test": True},
+    )
+    market_id = f"paper-card-market-{suffix}"
+    side_id = f"paper-card-side-{suffix}"
+    market_rules = (
+        "This market will settle to the winner of the NFL game. Overtime is included "
+        "if played. If the game ends in a tie, the market will settle to $0.50."
+    )
+    assert store.upsert_polymarket_data(
+        {
+            "sport_key": "nfl",
+            "markets": [
+                {
+                    "sport_key": "nfl",
+                    "market_id": market_id,
+                    "slug": market_id,
+                    "question": "Release paper-card moneyline",
+                    "event_id": f"paper-card-event-{suffix}",
+                    "event_slug": f"paper-card-event-{suffix}",
+                    "event_title": "Seattle at Los Angeles",
+                    "category": "sports",
+                    "sports_market_type": "moneyline",
+                    "line": None,
+                    "game_start_time": kickoff,
+                    "start_date": cutoff,
+                    "end_date": kickoff,
+                    "active": True,
+                    "closed": False,
+                    "archived": False,
+                    "raw": {
+                        "sportsMarketType": "football_team_full_game_winner",
+                        "rules": market_rules,
+                    },
+                }
+            ],
+            "sides": [
+                {
+                    "side_id": side_id,
+                    "market_id": market_id,
+                    "identifier": side_id,
+                    "description": "Seattle Seahawks",
+                    "side_label": "nfl:team:SEA",
+                    "long_side": True,
+                    "team_id": 1,
+                    "team_name": "Seattle Seahawks",
+                    "latest_price": 0.48,
+                    "raw": {"release_test": True},
+                }
+            ],
+            "snapshots": [
+                {
+                    "sport_key": "nfl",
+                    "canonical_event_id": event_id,
+                    "market_id": market_id,
+                    "side_id": side_id,
+                    "market_slug": market_id,
+                    "side_label": "nfl:team:SEA",
+                    "price": 0.48,
+                    "implied_probability": 0.48,
+                    "american_odds": 108,
+                    "best_bid": 0.47,
+                    "best_ask": 0.48,
+                    "current_price": 0.475,
+                    "last_trade_price": 0.47,
+                    "bid_depth": 2,
+                    "ask_depth": 2,
+                    "best_bid_quantity": 10,
+                    "best_ask_quantity": 12,
+                    "book": {"release_test": True},
+                    "raw": {"release_test": True},
+                    "fetched_at": cutoff,
+                    "snapshot_role": "t90",
+                    "observed_at": cutoff - timedelta(seconds=1),
+                    "requested_snapshot_at": cutoff,
+                    "canonical_event_start": kickoff,
+                    "raw_provider_payload_id": raw_payload_id,
+                    "snapshot_sha256": digest("snapshot"),
+                }
+            ],
+            "links": [
+                {
+                    "sport_key": "nfl",
+                    "canonical_event_id": event_id,
+                    "market_id": market_id,
+                    "side_id": side_id,
+                    "market_slug": market_id,
+                    "game_date": kickoff.date(),
+                    "mlb_game_pk": None,
+                    "market_type": "moneyline",
+                    "selection": "Seattle Seahawks",
+                    "side_label": "nfl:team:SEA",
+                    "line": None,
+                    "match_status": "matched",
+                    "confidence": 0.99,
+                    "match_reason": "release fixture",
+                    "raw": {
+                        "selection_key": "nfl:team:SEA",
+                        "release_test": True,
+                    },
+                }
+            ],
+        }
+    )["snapshots"] == 1
+    candidates = store.fetch_nfl_paper_polymarket_quote_candidates(run_key=run_key)
+    assert len(candidates) == 1
+    assert candidates[0]["paper_prediction_id"] == prediction["id"]
+    assert candidates[0]["requested_snapshot_at"] == cutoff
+    assert candidates[0]["linked_selection_key"] == "nfl:team:SEA"
+    assert store.fetch_nfl_paper_decisions(run_key=run_key)[0]["decision"] == "UNAVAILABLE"

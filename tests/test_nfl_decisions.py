@@ -14,7 +14,7 @@ NOW = datetime(2026, 9, 14, 18, 0, tzinfo=timezone.utc)
 
 def test_polymarket_taker_fee_uses_symmetric_half_even_formula() -> None:
     assert polymarket_taker_fee(contracts=100, price=0.5) == 1.25
-    assert polymarket_taker_fee(contracts=1, price=0.5) == 0.01
+    assert polymarket_taker_fee(contracts=1, price=0.5) == 0.0125
 
 
 def test_bet_pass_decision_can_issue_policy_capped_manual_bet() -> None:

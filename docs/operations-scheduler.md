@@ -206,6 +206,34 @@ never relabeled or backfilled. The scheduler stores raw public payloads, normali
 top-of-book prices and quantities, exact requested cutoff, observation/fetch times,
 and immutable snapshot hashes.
 
+## NFL paper-card scheduler
+
+The optional `nfl-paper-card-scheduler` consumes only stored paper predictions and
+immutable public quotes. It makes no provider request and has no account or order
+client. Start it only after the exact cohort is registered, the T-90 prediction
+runner is configured, and the public Polymarket cutoff scheduler is active.
+
+```dotenv
+NFL_PAPER_CARD_ENABLED=true
+NFL_PAPER_CARD_POLL_SECONDS=30
+NFL_PAPER_CARD_COHORT_KEY=nfl-2026-week3-moneyline-paper
+```
+
+```bash
+# Provider-free dry run.
+uv run nfl-bot paper-card-cycle \
+  --cohort-key nfl-2026-week3-moneyline-paper
+
+docker compose --env-file .env -f infra/docker-compose.yml \
+  --profile nfl-paper up -d nfl-paper-card-scheduler
+```
+
+The scheduler waits until T-90, prefers the earliest exact-cutoff quote, and leaves
+a missing quote pending for five minutes so the bounded public capture can finish.
+After that grace period it appends `UNAVAILABLE`; after kickoff it reports
+`expired_incomplete` and cannot backfill. Existing decisions are never re-derived,
+so later quote rows cannot alter an immutable card.
+
 Back up both the `postgres-data` volume and the host `data/` directory. Postgres
 contains the audit trail; `data/` contains DuckDB and trained model artifacts.
 

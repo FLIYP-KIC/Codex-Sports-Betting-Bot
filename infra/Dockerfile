@@ -22,6 +22,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 COPY infra/postgres/migrations ./infra/postgres/migrations
+COPY docs/model-policies/nfl-paper-moneyline-v0.1.0.json ./docs/model-policies/nfl-paper-moneyline-v0.1.0.json
 # Install the exact production graph audited in CI. The project itself is copied
 # into the image rather than editable-mounted at runtime. The base image's unused
 # global pip includes a third-party vendor SBOM that reports build-time packages

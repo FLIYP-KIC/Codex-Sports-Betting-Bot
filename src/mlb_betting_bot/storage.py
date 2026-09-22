@@ -612,7 +612,7 @@ class PostgresStore:
         with self._connect() as conn:
             row = conn.execute(
                 """
-                SELECT sport_key, canonical_event_id, feature_version, cutoff_role,
+                SELECT id, sport_key, canonical_event_id, feature_version, cutoff_role,
                        as_of, source_cutoff, features, missingness, leakage_safe,
                        canonical_event_start, context_source_cutoff,
                        market_source_cutoff, baseline_source_cutoff, source_manifest,
@@ -628,6 +628,7 @@ class PostgresStore:
         if row is None:
             return None
         fields = (
+            "id",
             "sport_key",
             "canonical_event_id",
             "feature_version",
@@ -646,7 +647,10 @@ class PostgresStore:
             "feature_sha256",
             "operating_mode",
         )
-        return dict(zip(fields, row, strict=True))
+        return {
+            **dict(zip(fields, row, strict=True)),
+            "canonical_event_id": str(row[2]),
+        }
 
     def fetch_nfl_walk_forward_feature_snapshots(
         self,

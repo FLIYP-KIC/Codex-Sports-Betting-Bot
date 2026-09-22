@@ -3738,6 +3738,510 @@ class PostgresStore:
             for row in rows
         ]
 
+    def insert_nfl_paper_run(self, record: dict[str, Any]) -> int:
+        """Append one immutable zero-dollar NFL paper run."""
+
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO nfl_paper_runs (
+                    run_key, protocol_version, cohort_key, cohort_manifest_sha256,
+                    source_commit, snapshot_role, scheduled_for, policy_version,
+                    policy_sha256, model_version, model_artifact_sha256,
+                    feature_version, run_manifest, run_manifest_sha256,
+                    operating_mode, cash_stakes_enabled, order_submission_enabled
+                )
+                VALUES (
+                    %(run_key)s, %(protocol_version)s, %(cohort_key)s,
+                    %(cohort_manifest_sha256)s, %(source_commit)s,
+                    %(snapshot_role)s, %(scheduled_for)s, %(policy_version)s,
+                    %(policy_sha256)s, %(model_version)s,
+                    %(model_artifact_sha256)s, %(feature_version)s,
+                    %(run_manifest)s::jsonb, %(run_manifest_sha256)s,
+                    %(operating_mode)s, %(cash_stakes_enabled)s,
+                    %(order_submission_enabled)s
+                )
+                ON CONFLICT (run_key) DO NOTHING
+                RETURNING run_key
+                """,
+                {**record, "run_manifest": _json(record.get("run_manifest") or {})},
+            ).fetchone()
+            if row is not None:
+                return 1
+            existing = conn.execute(
+                """
+                SELECT run_manifest_sha256
+                FROM nfl_paper_runs
+                WHERE run_key = %(run_key)s
+                """,
+                record,
+            ).fetchone()
+        if existing is None:
+            raise RuntimeError("paper run insert conflicted without a run-key match")
+        if existing[0] != record["run_manifest_sha256"]:
+            raise ValueError("divergent immutable paper run replay")
+        return 0
+
+    def fetch_nfl_paper_runs(
+        self,
+        *,
+        run_key: str | None = None,
+        cohort_key: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Read immutable NFL paper run manifests."""
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT run_key, protocol_version, cohort_key, cohort_manifest_sha256,
+                       source_commit, snapshot_role, scheduled_for, policy_version,
+                       policy_sha256, model_version, model_artifact_sha256,
+                       feature_version, run_manifest, run_manifest_sha256,
+                       operating_mode, cash_stakes_enabled, order_submission_enabled,
+                       created_at
+                FROM nfl_paper_runs
+                WHERE (%s::text IS NULL OR run_key = %s)
+                  AND (%s::text IS NULL OR cohort_key = %s)
+                ORDER BY scheduled_for DESC, run_key
+                LIMIT %s
+                """,
+                (run_key, run_key, cohort_key, cohort_key, limit),
+            ).fetchall()
+        fields = (
+            "run_key",
+            "protocol_version",
+            "cohort_key",
+            "cohort_manifest_sha256",
+            "source_commit",
+            "snapshot_role",
+            "scheduled_for",
+            "policy_version",
+            "policy_sha256",
+            "model_version",
+            "model_artifact_sha256",
+            "feature_version",
+            "run_manifest",
+            "run_manifest_sha256",
+            "operating_mode",
+            "cash_stakes_enabled",
+            "order_submission_enabled",
+            "created_at",
+        )
+        return [dict(zip(fields, row, strict=True)) for row in rows]
+
+    def insert_nfl_paper_predictions(self, records: Iterable[dict[str, Any]]) -> int:
+        """Append idempotent research-only NFL paper predictions."""
+
+        inserted = 0
+        with self._connect() as conn:
+            for record in records:
+                row = conn.execute(
+                    """
+                    INSERT INTO nfl_paper_predictions (
+                        prediction_key, run_key, canonical_event_id,
+                        source_prospective_prediction_id, feature_snapshot_id,
+                        snapshot_role, market_family, market_key, period_key,
+                        participant_key, selection_key, line, model_probability,
+                        push_probability, as_of, availability_status, missing_reason,
+                        model_eligible, prediction, prediction_sha256, operating_mode
+                    )
+                    VALUES (
+                        %(prediction_key)s, %(run_key)s, %(canonical_event_id)s,
+                        %(source_prospective_prediction_id)s, %(feature_snapshot_id)s,
+                        %(snapshot_role)s, %(market_family)s, %(market_key)s,
+                        %(period_key)s, %(participant_key)s, %(selection_key)s,
+                        %(line)s, %(model_probability)s, %(push_probability)s,
+                        %(as_of)s, %(availability_status)s, %(missing_reason)s,
+                        %(model_eligible)s, %(prediction)s::jsonb,
+                        %(prediction_sha256)s, %(operating_mode)s
+                    )
+                    ON CONFLICT (prediction_key) DO NOTHING
+                    RETURNING id
+                    """,
+                    {
+                        **record,
+                        "source_prospective_prediction_id": record.get(
+                            "source_prospective_prediction_id"
+                        ),
+                        "feature_snapshot_id": record.get("feature_snapshot_id"),
+                        "participant_key": record.get("participant_key"),
+                        "line": record.get("line"),
+                        "model_probability": record.get("model_probability"),
+                        "missing_reason": record.get("missing_reason"),
+                        "prediction": _json(record.get("prediction") or {}),
+                    },
+                ).fetchone()
+                if row is not None:
+                    inserted += 1
+                    continue
+                existing = conn.execute(
+                    """
+                    SELECT prediction_sha256
+                    FROM nfl_paper_predictions
+                    WHERE prediction_key = %(prediction_key)s
+                    """,
+                    record,
+                ).fetchone()
+                if existing is None:
+                    raise RuntimeError(
+                        "paper prediction insert conflicted without a prediction-key match"
+                    )
+                if existing[0] != record["prediction_sha256"]:
+                    raise ValueError("divergent immutable paper prediction replay")
+        return inserted
+
+    def fetch_nfl_paper_predictions(
+        self,
+        *,
+        run_key: str,
+        availability_status: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Read paper predictions for one frozen run."""
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, prediction_key, run_key, canonical_event_id,
+                       source_prospective_prediction_id, feature_snapshot_id,
+                       snapshot_role, market_family, market_key, period_key,
+                       participant_key, selection_key, line, model_probability,
+                       push_probability, as_of, availability_status, missing_reason,
+                       model_eligible, prediction, prediction_sha256, operating_mode,
+                       created_at
+                FROM nfl_paper_predictions
+                WHERE run_key = %s
+                  AND (%s::text IS NULL OR availability_status = %s)
+                ORDER BY as_of, canonical_event_id, market_family, market_key,
+                         participant_key NULLS FIRST, selection_key, line NULLS FIRST
+                """,
+                (run_key, availability_status, availability_status),
+            ).fetchall()
+        fields = (
+            "id",
+            "prediction_key",
+            "run_key",
+            "canonical_event_id",
+            "source_prospective_prediction_id",
+            "feature_snapshot_id",
+            "snapshot_role",
+            "market_family",
+            "market_key",
+            "period_key",
+            "participant_key",
+            "selection_key",
+            "line",
+            "model_probability",
+            "push_probability",
+            "as_of",
+            "availability_status",
+            "missing_reason",
+            "model_eligible",
+            "prediction",
+            "prediction_sha256",
+            "operating_mode",
+            "created_at",
+        )
+        return [_stringify_uuid_fields(fields, row) for row in rows]
+
+    def insert_nfl_paper_decisions(self, records: Iterable[dict[str, Any]]) -> int:
+        """Append idempotent PAPER_BET, PASS, or UNAVAILABLE decisions."""
+
+        inserted = 0
+        with self._connect() as conn:
+            for record in records:
+                row = conn.execute(
+                    """
+                    INSERT INTO nfl_paper_decisions (
+                        decision_key, run_key, paper_prediction_id,
+                        canonical_event_id, sports_market_quote_id,
+                        polymarket_price_snapshot_id, snapshot_role, market_family,
+                        market_key, period_key, participant_key, selection_key, line,
+                        venue_type, venue_key, model_probability, entry_probability,
+                        american_odds, decimal_odds, edge_probability, decision,
+                        reasons, model_eligible, prospective_evidence_eligible,
+                        rules_verified, live_action_eligible, quote_observed_at,
+                        decided_at, expires_at, flat_stake_units, policy_stake_units,
+                        cash_stake_usd, policy_version, decision_sha256,
+                        operating_mode, paper_only, order_submission_enabled, raw
+                    )
+                    VALUES (
+                        %(decision_key)s, %(run_key)s, %(paper_prediction_id)s,
+                        %(canonical_event_id)s, %(sports_market_quote_id)s,
+                        %(polymarket_price_snapshot_id)s, %(snapshot_role)s,
+                        %(market_family)s, %(market_key)s, %(period_key)s,
+                        %(participant_key)s, %(selection_key)s, %(line)s,
+                        %(venue_type)s, %(venue_key)s, %(model_probability)s,
+                        %(entry_probability)s, %(american_odds)s, %(decimal_odds)s,
+                        %(edge_probability)s, %(decision)s, %(reasons)s::jsonb,
+                        %(model_eligible)s, %(prospective_evidence_eligible)s,
+                        %(rules_verified)s, %(live_action_eligible)s,
+                        %(quote_observed_at)s, %(decided_at)s, %(expires_at)s,
+                        %(flat_stake_units)s, %(policy_stake_units)s,
+                        %(cash_stake_usd)s, %(policy_version)s,
+                        %(decision_sha256)s, %(operating_mode)s, %(paper_only)s,
+                        %(order_submission_enabled)s, %(raw)s::jsonb
+                    )
+                    ON CONFLICT (decision_key) DO NOTHING
+                    RETURNING id
+                    """,
+                    {
+                        **record,
+                        "sports_market_quote_id": record.get("sports_market_quote_id"),
+                        "polymarket_price_snapshot_id": record.get(
+                            "polymarket_price_snapshot_id"
+                        ),
+                        "participant_key": record.get("participant_key"),
+                        "line": record.get("line"),
+                        "venue_key": record.get("venue_key"),
+                        "model_probability": record.get("model_probability"),
+                        "entry_probability": record.get("entry_probability"),
+                        "american_odds": record.get("american_odds"),
+                        "decimal_odds": record.get("decimal_odds"),
+                        "edge_probability": record.get("edge_probability"),
+                        "quote_observed_at": record.get("quote_observed_at"),
+                        "reasons": _json(record.get("reasons") or []),
+                        "raw": _json(record.get("raw") or {}),
+                    },
+                ).fetchone()
+                if row is not None:
+                    inserted += 1
+                    continue
+                existing = conn.execute(
+                    """
+                    SELECT decision_sha256
+                    FROM nfl_paper_decisions
+                    WHERE decision_key = %(decision_key)s
+                    """,
+                    record,
+                ).fetchone()
+                if existing is None:
+                    raise RuntimeError(
+                        "paper decision insert conflicted without a decision-key match"
+                    )
+                if existing[0] != record["decision_sha256"]:
+                    raise ValueError("divergent immutable paper decision replay")
+        return inserted
+
+    def fetch_nfl_paper_decisions(
+        self,
+        *,
+        run_key: str | None = None,
+        decision: str | None = None,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        """Read immutable paper decisions without dropping PASS or UNAVAILABLE rows."""
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, decision_key, run_key, paper_prediction_id,
+                       canonical_event_id, sports_market_quote_id,
+                       polymarket_price_snapshot_id, snapshot_role, market_family,
+                       market_key, period_key, participant_key, selection_key, line,
+                       venue_type, venue_key, model_probability, entry_probability,
+                       american_odds, decimal_odds, edge_probability, decision,
+                       reasons, model_eligible, prospective_evidence_eligible,
+                       rules_verified, live_action_eligible, quote_observed_at,
+                       decided_at, expires_at, flat_stake_units, policy_stake_units,
+                       cash_stake_usd, policy_version, decision_sha256,
+                       operating_mode, paper_only, order_submission_enabled, raw,
+                       created_at
+                FROM nfl_paper_decisions
+                WHERE (%s::text IS NULL OR run_key = %s)
+                  AND (%s::text IS NULL OR decision = %s)
+                ORDER BY decided_at DESC, canonical_event_id, market_family,
+                         market_key, participant_key NULLS FIRST, selection_key
+                LIMIT %s
+                """,
+                (run_key, run_key, decision, decision, limit),
+            ).fetchall()
+        fields = (
+            "id",
+            "decision_key",
+            "run_key",
+            "paper_prediction_id",
+            "canonical_event_id",
+            "sports_market_quote_id",
+            "polymarket_price_snapshot_id",
+            "snapshot_role",
+            "market_family",
+            "market_key",
+            "period_key",
+            "participant_key",
+            "selection_key",
+            "line",
+            "venue_type",
+            "venue_key",
+            "model_probability",
+            "entry_probability",
+            "american_odds",
+            "decimal_odds",
+            "edge_probability",
+            "decision",
+            "reasons",
+            "model_eligible",
+            "prospective_evidence_eligible",
+            "rules_verified",
+            "live_action_eligible",
+            "quote_observed_at",
+            "decided_at",
+            "expires_at",
+            "flat_stake_units",
+            "policy_stake_units",
+            "cash_stake_usd",
+            "policy_version",
+            "decision_sha256",
+            "operating_mode",
+            "paper_only",
+            "order_submission_enabled",
+            "raw",
+            "created_at",
+        )
+        return [_stringify_uuid_fields(fields, row) for row in rows]
+
+    def insert_nfl_paper_settlements(self, records: Iterable[dict[str, Any]]) -> int:
+        """Append idempotent, versioned NFL paper settlements."""
+
+        inserted = 0
+        with self._connect() as conn:
+            for record in records:
+                row = conn.execute(
+                    """
+                    INSERT INTO nfl_paper_settlements (
+                        settlement_key, decision_key, settlement_version,
+                        supersedes_settlement_key, result, outcome_value,
+                        official_result_source, official_result_observed_at,
+                        rules_version, closing_sports_market_quote_id,
+                        closing_polymarket_price_snapshot_id, closing_probability,
+                        closing_american_odds, clv_probability, flat_profit_units,
+                        policy_profit_units, cash_profit_usd, settled_at,
+                        settlement_sha256, raw
+                    )
+                    VALUES (
+                        %(settlement_key)s, %(decision_key)s,
+                        %(settlement_version)s, %(supersedes_settlement_key)s,
+                        %(result)s, %(outcome_value)s, %(official_result_source)s,
+                        %(official_result_observed_at)s, %(rules_version)s,
+                        %(closing_sports_market_quote_id)s,
+                        %(closing_polymarket_price_snapshot_id)s,
+                        %(closing_probability)s, %(closing_american_odds)s,
+                        %(clv_probability)s, %(flat_profit_units)s,
+                        %(policy_profit_units)s, %(cash_profit_usd)s,
+                        %(settled_at)s, %(settlement_sha256)s, %(raw)s::jsonb
+                    )
+                    ON CONFLICT (settlement_key) DO NOTHING
+                    RETURNING id
+                    """,
+                    {
+                        **record,
+                        "supersedes_settlement_key": record.get(
+                            "supersedes_settlement_key"
+                        ),
+                        "outcome_value": record.get("outcome_value"),
+                        "closing_sports_market_quote_id": record.get(
+                            "closing_sports_market_quote_id"
+                        ),
+                        "closing_polymarket_price_snapshot_id": record.get(
+                            "closing_polymarket_price_snapshot_id"
+                        ),
+                        "closing_probability": record.get("closing_probability"),
+                        "closing_american_odds": record.get("closing_american_odds"),
+                        "clv_probability": record.get("clv_probability"),
+                        "raw": _json(record.get("raw") or {}),
+                    },
+                ).fetchone()
+                if row is not None:
+                    inserted += 1
+                    continue
+                existing = conn.execute(
+                    """
+                    SELECT settlement_sha256
+                    FROM nfl_paper_settlements
+                    WHERE settlement_key = %(settlement_key)s
+                    """,
+                    record,
+                ).fetchone()
+                if existing is None:
+                    raise RuntimeError(
+                        "paper settlement insert conflicted without a settlement-key match"
+                    )
+                if existing[0] != record["settlement_sha256"]:
+                    raise ValueError("divergent immutable paper settlement replay")
+        return inserted
+
+    def fetch_nfl_paper_settlements(
+        self,
+        *,
+        run_key: str | None = None,
+        latest_only: bool = True,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        """Read paper settlements, using the highest appended version by default."""
+
+        latest_clause = (
+            "AND settlement.settlement_version = ("
+            "SELECT MAX(candidate.settlement_version) "
+            "FROM nfl_paper_settlements AS candidate "
+            "WHERE candidate.decision_key = settlement.decision_key)"
+            if latest_only
+            else ""
+        )
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT settlement.id, settlement.settlement_key,
+                       settlement.decision_key, decision.run_key,
+                       settlement.settlement_version,
+                       settlement.supersedes_settlement_key, settlement.result,
+                       settlement.outcome_value, settlement.official_result_source,
+                       settlement.official_result_observed_at,
+                       settlement.rules_version,
+                       settlement.closing_sports_market_quote_id,
+                       settlement.closing_polymarket_price_snapshot_id,
+                       settlement.closing_probability,
+                       settlement.closing_american_odds,
+                       settlement.clv_probability, settlement.flat_profit_units,
+                       settlement.policy_profit_units, settlement.cash_profit_usd,
+                       settlement.settled_at, settlement.settlement_sha256,
+                       settlement.raw, settlement.created_at
+                FROM nfl_paper_settlements AS settlement
+                JOIN nfl_paper_decisions AS decision
+                  ON decision.decision_key = settlement.decision_key
+                WHERE (%s::text IS NULL OR decision.run_key = %s)
+                  {latest_clause}
+                ORDER BY settlement.settled_at DESC, settlement.decision_key
+                LIMIT %s
+                """,
+                (run_key, run_key, limit),
+            ).fetchall()
+        fields = (
+            "id",
+            "settlement_key",
+            "decision_key",
+            "run_key",
+            "settlement_version",
+            "supersedes_settlement_key",
+            "result",
+            "outcome_value",
+            "official_result_source",
+            "official_result_observed_at",
+            "rules_version",
+            "closing_sports_market_quote_id",
+            "closing_polymarket_price_snapshot_id",
+            "closing_probability",
+            "closing_american_odds",
+            "clv_probability",
+            "flat_profit_units",
+            "policy_profit_units",
+            "cash_profit_usd",
+            "settled_at",
+            "settlement_sha256",
+            "raw",
+            "created_at",
+        )
+        return [_stringify_uuid_fields(fields, row) for row in rows]
+
     def _connect(self):
         import psycopg
 
@@ -3781,6 +4285,19 @@ def provider_object_request_allowed(
 
 def _json(value: Any) -> str:
     return json.dumps(value, default=str)
+
+
+def _stringify_uuid_fields(fields: tuple[str, ...], row: tuple[Any, ...]) -> dict[str, Any]:
+    record = dict(zip(fields, row, strict=True))
+    for field in (
+        "id",
+        "canonical_event_id",
+        "paper_prediction_id",
+        "source_prospective_prediction_id",
+    ):
+        if record.get(field) is not None:
+            record[field] = str(record[field])
+    return record
 
 
 def _paper_bet_from_row(row) -> dict[str, Any]:

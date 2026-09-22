@@ -31,6 +31,11 @@ The source and time rules are fixed:
 | 5 | Opportunity layer, coupled simulation, then prop-family validation PRs | Player-stat distributions and independently gated prop families | Zero-stake shadow |
 | 6 | Prospective collector/monitoring PR, then completed-season evidence PR | Fixed-cutoff 2026 paper record with CLV and calibration | Paper tracking only |
 
+The implementation contract for the paper record is maintained in the
+[NFL paper-trading implementation plan](nfl-paper-trading-plan.md). It keeps
+research-only `PAPER_BET` decisions separate from the promoted `BET`/`PASS` policy
+and preserves `PASS` and `UNAVAILABLE` observations in the prospective denominator.
+
 Each PR starts from the latest `origin/main`, uses a `codex/` branch, remains
 independently revertible, and reports provider contacts and credits. Phase N+1 does
 not merge until Phase N's contract, provenance, and CI gates are green.

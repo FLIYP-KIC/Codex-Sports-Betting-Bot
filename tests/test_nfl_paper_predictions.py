@@ -294,7 +294,8 @@ def test_provider_free_cli_emits_unavailable_without_an_artifact(
         ],
     )
     assert rejected.exit_code == 2
-    assert "--observed-at is dry-run only" in rejected.output
+    assert Store.inserted_runs == 0
+    assert Store.inserted_predictions == 0
 
     result = CliRunner().invoke(
         app,

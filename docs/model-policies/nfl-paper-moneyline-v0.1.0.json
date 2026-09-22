@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "policy_version": "nfl-paper-moneyline-v0.1.0",
+  "model_version": "nfl-phase4-calibration-challenger-v0.1.0",
+  "base_model": {
+    "name": "nfl-game-distribution-ensemble",
+    "version": "0.1.0",
+    "artifact_sha256": "375373abaf1112272dd086f391857820a4c3dbe6be6993dfe8395b269f922d74",
+    "feature_version": "nfl-game-pregame-v0.1.0",
+    "feature_columns": [
+      "elo_diff",
+      "neutral_site",
+      "rest_diff",
+      "home_prior_games",
+      "away_prior_games",
+      "home_off_epa_prior",
+      "away_off_epa_prior",
+      "home_def_epa_allowed_prior",
+      "away_def_epa_allowed_prior",
+      "home_success_rate_prior",
+      "away_success_rate_prior",
+      "home_def_success_allowed_prior",
+      "away_def_success_allowed_prior",
+      "home_pass_epa_prior",
+      "away_pass_epa_prior",
+      "home_rush_epa_prior",
+      "away_rush_epa_prior",
+      "home_explosive_rate_prior",
+      "away_explosive_rate_prior",
+      "home_turnover_rate_prior",
+      "away_turnover_rate_prior",
+      "home_sack_rate_prior",
+      "away_sack_rate_prior",
+      "home_neutral_pass_rate_prior",
+      "away_neutral_pass_rate_prior",
+      "home_plays_prior",
+      "away_plays_prior",
+      "home_drives_prior",
+      "away_drives_prior",
+      "home_points_for_prior",
+      "away_points_for_prior",
+      "home_points_against_prior",
+      "away_points_against_prior",
+      "roof_outdoors",
+      "surface_grass"
+    ]
+  },
+  "snapshot_feature_version": "nfl-game-pregame-v0.2.0",
+  "simulation_samples": 3000,
+  "calibration": {
+    "method": "calibration_season_home_base_rate_shrinkage",
+    "raw_probability_weight": 0.9,
+    "home_win_base_rate": 0.5330882352941176,
+    "away_tie_ratio_policy": "preserve_raw_conditional_ratio"
+  },
+  "snapshot_roles": [
+    "t90"
+  ],
+  "execution_grace_seconds": 300,
+  "market_scope": {
+    "market_family": "moneyline",
+    "market_key": "moneyline",
+    "period_key": "full_game",
+    "selections": [
+      "home_team",
+      "away_team"
+    ],
+    "tie_treatment": "push"
+  },
+  "provenance": {
+    "base_artifact_manifest": "docs/model-artifacts/nfl-game-distribution-v0.1.0.json",
+    "base_artifact_manifest_sha256": "225a32f94a2e35e163d169255faacd92d92de67f261d30456459433133543a96",
+    "challenger_readiness_card": "docs/model-cards/nfl-phase4-calibration-challenger-v0.1.0-readiness.json",
+    "challenger_readiness_card_sha256": "33b6ffccc0711bbc00eccf46ba779eec4b05160d3db50819e2e701b3d2e60fb2",
+    "selection_disclosure": "The 90/10 weight was selected after inspecting 2024-2025; those seasons are not untouched confirmation evidence.",
+    "snapshot_projection": "The v0.1 base model consumes only its frozen baseline columns from the immutable v0.2 point-in-time feature snapshot."
+  },
+  "model_eligible": false,
+  "operating_mode": "zero_stake_paper",
+  "cash_stakes_enabled": false,
+  "order_submission_enabled": false
+}

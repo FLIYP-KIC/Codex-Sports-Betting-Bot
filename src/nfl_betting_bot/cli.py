@@ -110,6 +110,13 @@ from nfl_betting_bot.passing_props import (
     run_nfl_passing_prop_evaluation,
     save_nfl_passing_prop_artifacts,
 )
+from nfl_betting_bot.paper_predictions import (
+    NFLPaperPredictionContractError,
+    build_nfl_paper_prediction_batch,
+    load_nfl_paper_prediction_policy,
+    load_trusted_nfl_paper_artifact,
+    nfl_paper_prediction_cutoff,
+)
 from nfl_betting_bot.rushing_props import (
     NFL_RUSHING_PROP_EVIDENCE_KINDS,
     NFLRushingPropConfig,
@@ -1332,6 +1339,109 @@ def register_prospective_cohort(
                 "stake_units": 0,
             },
             indent=2,
+        )
+    )
+
+
+@app.command("paper-shadow-predictions")
+def paper_shadow_predictions(
+    manifest_file: Path = typer.Option(..., exists=True, dir_okay=False),
+    nflverse_game_id: str = typer.Option(...),
+    snapshot_role: str = typer.Option("t90"),
+    policy_file: Path = typer.Option(
+        Path("docs/model-policies/nfl-paper-moneyline-v0.1.0.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    model_artifact: Path | None = typer.Option(None, dir_okay=False),
+    observed_at: str | None = typer.Option(
+        None,
+        help="Dry-run execution time; --write always uses the system clock.",
+    ),
+    write: bool = typer.Option(False, "--write"),
+) -> None:
+    """Build one provider-free, research-only NFL moneyline prediction batch."""
+
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    if write and observed_at is not None:
+        raise typer.BadParameter("--observed-at is dry-run only; --write uses the system clock")
+    try:
+        manifest = load_nfl_prospective_cohort_manifest(manifest_file)
+        policy = load_nfl_paper_prediction_policy(policy_file)
+        if nflverse_game_id not in manifest["nflverse_game_ids"]:
+            raise NFLPaperPredictionContractError(
+                "requested game is outside the frozen exact-game cohort"
+            )
+        store = PostgresStore(settings.database_url)
+        events = store.fetch_canonical_sports_events(
+            sport_key="nfl",
+            start_at=datetime.fromisoformat(str(manifest["starts_at"])),
+            end_at=datetime.fromisoformat(str(manifest["ends_at"])),
+        )
+        matches = [
+            event
+            for event in events
+            if event.get("provider") == "nflverse"
+            and event.get("provider_event_id") == nflverse_game_id
+        ]
+        if len(matches) != 1:
+            raise NFLPaperPredictionContractError(
+                "requested game must resolve to exactly one canonical NFL event"
+            )
+        event = matches[0]
+        cutoff = nfl_paper_prediction_cutoff(
+            kickoff=event["scheduled_start"],
+            snapshot_role=snapshot_role,
+        )
+        feature_snapshot = store.fetch_sports_feature_snapshot(
+            canonical_event_id=str(event["id"]),
+            feature_version=policy.snapshot_feature_version,
+            cutoff_role=snapshot_role,
+            as_of=cutoff,
+        )
+        artifact_load = load_trusted_nfl_paper_artifact(
+            model_artifact,
+            policy=policy,
+        )
+        batch = build_nfl_paper_prediction_batch(
+            cohort_manifest=manifest,
+            policy=policy,
+            event=event,
+            snapshot_role=snapshot_role,
+            feature_snapshot=feature_snapshot,
+            artifact_load=artifact_load,
+            observed_at=_parse_aware_timestamp(observed_at, "--observed-at")
+            if observed_at
+            else _utc_now(),
+        )
+        inserted_run = 0
+        inserted_predictions = 0
+        if write:
+            inserted_run = store.insert_nfl_paper_run(batch.run)
+            inserted_predictions = store.insert_nfl_paper_predictions(batch.predictions)
+    except (NFLPaperPredictionContractError, NFLProspectiveContractError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        json.dumps(
+            {
+                "mode": "write" if write else "dry_run",
+                "summary": batch.summary,
+                "run": batch.run,
+                "predictions": list(batch.predictions),
+                "writes": {
+                    "runs_inserted": inserted_run,
+                    "predictions_inserted": inserted_predictions,
+                },
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+                "authenticated_api_used": False,
+                "cash_stakes_enabled": False,
+                "order_submission_enabled": False,
+            },
+            indent=2,
+            default=str,
         )
     )
 

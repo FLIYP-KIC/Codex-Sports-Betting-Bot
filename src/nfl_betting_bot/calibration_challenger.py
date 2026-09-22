@@ -112,7 +112,7 @@ def run_nfl_calibration_challenger(
         )
         home_win_base_rate = float(calibration_predictions["label_home_win"].mean())
         holdout = trained.holdout_predictions.copy()
-        challenger = _apply_home_probability_shrinkage(
+        challenger = apply_nfl_home_probability_shrinkage(
             holdout,
             raw_probability_weight=config.raw_probability_weight,
             calibration_home_win_base_rate=home_win_base_rate,
@@ -357,12 +357,14 @@ def _validate_frame_boundary(
             )
 
 
-def _apply_home_probability_shrinkage(
+def apply_nfl_home_probability_shrinkage(
     predictions: pd.DataFrame,
     *,
     raw_probability_weight: float,
     calibration_home_win_base_rate: float,
 ) -> pd.DataFrame:
+    """Apply the locked home-base-rate shrinkage while preserving away/tie ratio."""
+
     output = predictions.copy()
     raw = output[["p_home_win", "p_away_win", "p_tie"]].to_numpy(float)
     if not np.isfinite(raw).all() or not np.allclose(raw.sum(axis=1), 1.0):

@@ -4,7 +4,7 @@ Status: active implementation
 
 Owner: repository owner
 
-Initial implementation branch: `codex/nfl-paper-ledger`
+Current implementation branch: `codex/nfl-shadow-predictions`
 
 Plan version: `nfl-paper-plan-v0.1.0`
 
@@ -114,6 +114,32 @@ Deliverables:
 The current challenger remains research-only even when it can generate a paper
 prediction.
 
+The runner is provider-free and operates once per exact game at T-90. It projects
+the frozen baseline columns from the immutable v0.2 feature snapshot into the
+reviewed v0.1 distribution artifact, verifies the artifact bytes against the
+policy-pinned SHA-256 before deserialization, and then applies the locked 90/10
+calibration challenger. Home and away are both declared in advance; tie probability
+is stored as push mass.
+
+The reviewed executable artifact is not committed and is not present in a default
+checkout. That state produces two `UNAVAILABLE` predictions with
+`model_artifact_missing`; it never triggers a fallback score. Supplying the artifact
+requires the exact digest pinned in
+`docs/model-policies/nfl-paper-moneyline-v0.1.0.json`.
+
+Provider-free preview:
+
+```bash
+uv run nfl-bot paper-shadow-predictions \
+  --manifest-file /path/to/frozen-cohort.json \
+  --nflverse-game-id 2026_03_SEA_LA \
+  --observed-at 2026-09-27T18:35:00Z
+```
+
+Add `--model-artifact /trusted/path/model.joblib` to score when the exact reviewed
+artifact is present, and add `--write` only at the predeclared cutoff to append the
+run and its two predictions.
+
 ### 3. Automatic paper-card engine
 
 Branch: `codex/nfl-paper-cards`
@@ -216,9 +242,9 @@ manifest hash, games, roles, markets, positive credit cap, and expiration.
 
 | Deliverable | State |
 | --- | --- |
-| Official plan and safety boundary | Implemented in PR 1; pending merge |
-| Immutable paper ledger | Implemented and release-tested in PR 1; pending merge |
-| Research prediction runner | Planned |
+| Official plan and safety boundary | Merged in PR 74 |
+| Immutable paper ledger | Merged and release-tested in PR 74 |
+| Research prediction runner | Implemented in PR 2; pending review and merge |
 | Paper-card engine and scheduler | Planned |
 | Settlement and evaluation | Planned |
 | Dashboard and operations | Planned |

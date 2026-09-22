@@ -186,6 +186,10 @@ def test_nfl_paper_lifecycle_is_enforced_by_postgres() -> None:
         "cohort_key": cohort_key,
         "cohort_manifest_sha256": manifest["manifest_sha256"],
         "source_commit": source_commit,
+        "run_manifest": {
+            "canonical_event_id": event_id,
+            "nflverse_game_id": provider_event_id,
+        },
         "run_manifest_sha256": _digest(f"manifest:{suffix}"),
     }
     assert store.insert_nfl_paper_run(run) == 1
@@ -433,6 +437,66 @@ def test_nfl_paper_lifecycle_is_enforced_by_postgres() -> None:
     assert {row["decision"] for row in decisions} == {"PAPER_BET", "UNAVAILABLE"}
     assert all(row["cash_stake_usd"] == 0 for row in decisions)
     assert all(row["live_action_eligible"] is False for row in decisions)
+
+    past_kickoff = now - timedelta(days=1)
+    past_provider_event_id = f"{past_kickoff.year}_96_SEA_LA"
+    store.upsert_canonical_sports_events(
+        [
+            {
+                "sport_key": "nfl",
+                "provider": "nflverse",
+                "provider_event_id": past_provider_event_id,
+                "season": past_kickoff.year,
+                "season_phase": "REG",
+                "week": 98,
+                "event_date": past_kickoff.date(),
+                "scheduled_start": past_kickoff,
+                "home_participant_key": "nfl:team:LA",
+                "away_participant_key": "nfl:team:SEA",
+                "venue_key": None,
+                "neutral_site": False,
+                "status": "final",
+                "metadata": {"release_test": True},
+            }
+        ]
+    )
+    with store._connect() as conn:
+        past_event_id = str(
+            conn.execute(
+                """
+                SELECT id FROM canonical_sports_events
+                WHERE sport_key = 'nfl' AND provider = 'nflverse'
+                  AND provider_event_id = %s
+                """,
+                (past_provider_event_id,),
+            ).fetchone()[0]
+        )
+    past_cohort_key = f"paper-past-{suffix}"
+    past_manifest = build_nfl_prospective_cohort_manifest(
+        cohort_key=past_cohort_key,
+        season=past_kickoff.year,
+        starts_at=past_kickoff - timedelta(days=1),
+        ends_at=now + timedelta(minutes=1),
+        dependencies=dependencies,
+        source_commit=source_commit,
+        nflverse_game_ids=(past_provider_event_id,),
+        snapshot_roles=("t90",),
+    )
+    assert store.insert_nfl_prospective_cohort(past_manifest) == 1
+    late_run = {
+        **_run_record(past_kickoff - timedelta(minutes=90)),
+        "run_key": _digest(f"late-run:{suffix}"),
+        "cohort_key": past_cohort_key,
+        "cohort_manifest_sha256": past_manifest["manifest_sha256"],
+        "source_commit": source_commit,
+        "run_manifest": {
+            "canonical_event_id": past_event_id,
+            "nflverse_game_id": past_provider_event_id,
+        },
+        "run_manifest_sha256": _digest(f"late-run-manifest:{suffix}"),
+    }
+    with pytest.raises(RaiseException, match="at or after kickoff"):
+        store.insert_nfl_paper_run(late_run)
 
     with pytest.raises(RaiseException, match="immutable"):
         with store._connect() as conn:

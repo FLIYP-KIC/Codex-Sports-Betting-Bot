@@ -56,7 +56,7 @@ def polymarket_taker_fee(
     fee = Decimal(str(theta)) * Decimal(str(contracts)) * Decimal(str(price)) * (
         Decimal("1") - Decimal(str(price))
     )
-    return float(fee.quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN))
+    return float(fee.quantize(Decimal("0.00001"), rounding=ROUND_HALF_EVEN))
 
 
 def build_nfl_bet_pass_decision(

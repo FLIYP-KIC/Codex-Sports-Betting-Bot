@@ -177,6 +177,7 @@ jobs:
           -f infra/docker-compose.crawl4ai.yml
           --profile supplemental-crawler
           --profile nfl-polymarket
+          --profile nfl-paper
           config --format json |
           python scripts/validate_compose_security.py
       - name: Build locked runtime image

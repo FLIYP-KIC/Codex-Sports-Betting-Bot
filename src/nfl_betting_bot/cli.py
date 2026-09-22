@@ -117,6 +117,11 @@ from nfl_betting_bot.paper_predictions import (
     load_trusted_nfl_paper_artifact,
     nfl_paper_prediction_cutoff,
 )
+from nfl_betting_bot.paper_cards import (
+    NFLPaperCardContractError,
+    build_nfl_paper_card,
+    load_nfl_paper_card_policy,
+)
 from nfl_betting_bot.rushing_props import (
     NFL_RUSHING_PROP_EVIDENCE_KINDS,
     NFLRushingPropConfig,
@@ -1444,6 +1449,150 @@ def paper_shadow_predictions(
             default=str,
         )
     )
+
+
+@app.command("paper-card")
+def paper_card(
+    run_key: str = typer.Option(...),
+    policy_file: Path = typer.Option(
+        Path("docs/model-policies/nfl-paper-moneyline-v0.1.0.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    evaluated_at: str | None = typer.Option(
+        None,
+        help="Dry-run clock; --write always uses the system clock.",
+    ),
+    write: bool = typer.Option(False, "--write"),
+) -> None:
+    """Build an idempotent zero-dollar card from stored predictions and quotes."""
+
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    if write and evaluated_at is not None:
+        raise typer.BadParameter("--evaluated-at is dry-run only; --write uses the system clock")
+    try:
+        policy = load_nfl_paper_card_policy(policy_file)
+        store = PostgresStore(settings.database_url)
+        payload = _stored_nfl_paper_card(
+            store=store,
+            run_key=run_key,
+            policy=policy,
+            evaluated_at=(
+                _parse_aware_timestamp(evaluated_at, "--evaluated-at")
+                if evaluated_at
+                else _utc_now()
+            ),
+            write=write,
+        )
+    except (NFLPaperCardContractError, NFLPaperPredictionContractError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        json.dumps(
+            {
+                "mode": "write" if write else "dry_run",
+                **payload,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+                "authenticated_api_used": False,
+                "cash_stakes_enabled": False,
+                "order_submission_enabled": False,
+            },
+            indent=2,
+            default=str,
+        )
+    )
+
+
+@app.command("paper-card-cycle")
+def paper_card_cycle(
+    cohort_key: str = typer.Option(...),
+    policy_file: Path = typer.Option(
+        Path("docs/model-policies/nfl-paper-moneyline-v0.1.0.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    as_of: str | None = typer.Option(
+        None,
+        help="Dry-run clock; --execute always uses the system clock.",
+    ),
+    execute: bool = typer.Option(False, "--execute"),
+) -> None:
+    """Process every due stored T-90 run in one prospective cohort."""
+
+    if execute and as_of is not None:
+        raise typer.BadParameter("--as-of is dry-run only; --execute uses the system clock")
+    try:
+        payload = _nfl_paper_card_cycle_payload(
+            cohort_key=cohort_key,
+            policy_file=policy_file,
+            as_of=_parse_aware_timestamp(as_of, "--as-of") if as_of else _utc_now(),
+            write=execute,
+        )
+    except (NFLPaperCardContractError, NFLPaperPredictionContractError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(json.dumps(payload, indent=2, default=str))
+
+
+@app.command("paper-card-scheduler")
+def paper_card_scheduler(
+    cohort_key: str = typer.Option(..., envvar="NFL_PAPER_CARD_COHORT_KEY"),
+    policy_file: Path = typer.Option(
+        Path("docs/model-policies/nfl-paper-moneyline-v0.1.0.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    enabled: bool = typer.Option(
+        False,
+        "--enabled",
+        envvar="NFL_PAPER_CARD_ENABLED",
+    ),
+    poll_seconds: int = typer.Option(
+        30,
+        min=15,
+        envvar="NFL_PAPER_CARD_POLL_SECONDS",
+    ),
+    once: bool = typer.Option(False, "--once"),
+) -> None:
+    """Poll stored paper runs and append each terminal card at most once."""
+
+    if not enabled:
+        typer.echo(
+            json.dumps(
+                {
+                    "status": "disabled",
+                    "provider_requests_made": 0,
+                    "paid_credits_used": 0,
+                    "cash_stakes_enabled": False,
+                    "order_submission_enabled": False,
+                },
+                indent=2,
+            )
+        )
+        return
+    while True:
+        try:
+            payload = _nfl_paper_card_cycle_payload(
+                cohort_key=cohort_key,
+                policy_file=policy_file,
+                as_of=_utc_now(),
+                write=True,
+            )
+        except (NFLPaperCardContractError, NFLPaperPredictionContractError) as exc:
+            payload = {
+                "status": "cycle_error",
+                "cohort_key": cohort_key,
+                "reason": str(exc),
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+                "cash_stakes_enabled": False,
+                "order_submission_enabled": False,
+            }
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        if once:
+            return
+        time.sleep(poll_seconds)
 
 
 @app.command("register-prospective-authorization")
@@ -3219,6 +3368,127 @@ def _run_polymarket_nfl_cycle(
         ),
         "paid_credits_used": 0,
         "authenticated_api_used": False,
+        "order_submission_enabled": False,
+    }
+
+
+def _stored_nfl_paper_card(
+    *,
+    store: PostgresStore,
+    run_key: str,
+    policy: object,
+    evaluated_at: datetime,
+    write: bool,
+) -> dict[str, object]:
+    runs = store.fetch_nfl_paper_runs(run_key=run_key, limit=2)
+    if len(runs) != 1:
+        raise NFLPaperCardContractError("run key must resolve to one paper run")
+    predictions = store.fetch_nfl_paper_predictions(run_key=run_key)
+    existing = store.fetch_nfl_paper_decisions(run_key=run_key)
+    existing_prediction_ids = {
+        str(decision["paper_prediction_id"]) for decision in existing
+    }
+    quotes = store.fetch_nfl_paper_polymarket_quote_candidates(run_key=run_key)
+    batch = build_nfl_paper_card(
+        run=runs[0],
+        predictions=predictions,
+        quote_candidates=quotes,
+        policy=policy,
+        evaluated_at=evaluated_at,
+        terminal_prediction_ids=existing_prediction_ids,
+    )
+    inserted = store.insert_nfl_paper_decisions(batch.decisions) if write else 0
+    return {
+        "summary": batch.summary,
+        "existing_decisions": existing,
+        "new_decisions": list(batch.decisions),
+        "pending_prediction_ids": list(batch.pending_prediction_ids),
+        "writes": {"decisions_inserted": inserted},
+    }
+
+
+def _nfl_paper_card_cycle_payload(
+    *,
+    cohort_key: str,
+    policy_file: Path,
+    as_of: datetime,
+    write: bool,
+) -> dict[str, object]:
+    settings = load_settings()
+    if not settings.database_url:
+        raise NFLPaperCardContractError("DATABASE_URL is required")
+    policy = load_nfl_paper_card_policy(policy_file)
+    store = PostgresStore(settings.database_url)
+    now = as_of.astimezone(timezone.utc)
+    runs = store.fetch_nfl_paper_runs(cohort_key=cohort_key, limit=500)
+    results: list[dict[str, object]] = []
+    for run in sorted(runs, key=lambda row: (row["scheduled_for"], row["run_key"])):
+        scheduled_for = run["scheduled_for"].astimezone(timezone.utc)
+        kickoff = scheduled_for + timedelta(minutes=90)
+        existing = store.fetch_nfl_paper_decisions(run_key=str(run["run_key"]))
+        if now < scheduled_for:
+            results.append(
+                {
+                    "run_key": run["run_key"],
+                    "status": "not_due",
+                    "scheduled_for": scheduled_for,
+                    "kickoff": kickoff,
+                    "terminal_decision_count": len(existing),
+                }
+            )
+            continue
+        if now >= kickoff:
+            results.append(
+                {
+                    "run_key": run["run_key"],
+                    "status": "complete" if len(existing) == 2 else "expired_incomplete",
+                    "scheduled_for": scheduled_for,
+                    "kickoff": kickoff,
+                    "terminal_decision_count": len(existing),
+                }
+            )
+            continue
+        try:
+            payload = _stored_nfl_paper_card(
+                store=store,
+                run_key=str(run["run_key"]),
+                policy=policy,
+                evaluated_at=now,
+                write=write,
+            )
+        except NFLPaperCardContractError as exc:
+            results.append(
+                {
+                    "run_key": run["run_key"],
+                    "status": "error",
+                    "reason": str(exc),
+                }
+            )
+            continue
+        summary = payload["summary"]
+        results.append(
+            {
+                "run_key": run["run_key"],
+                "status": "pending"
+                if summary["pending_count"]
+                else "complete",
+                **payload,
+            }
+        )
+    unhealthy = {"error", "expired_incomplete"}
+    return {
+        "status": "attention_required"
+        if any(str(row["status"]) in unhealthy for row in results)
+        else "ok",
+        "mode": "write" if write else "dry_run",
+        "cohort_key": cohort_key,
+        "as_of": now,
+        "runs_seen": len(runs),
+        "results": results,
+        "provider_requests_made": 0,
+        "paid_credits_used": 0,
+        "authenticated_api_used": False,
+        "cash_stakes_enabled": False,
         "order_submission_enabled": False,
     }
 

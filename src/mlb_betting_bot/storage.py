@@ -4027,6 +4027,87 @@ class PostgresStore:
                     raise ValueError("divergent immutable paper decision replay")
         return inserted
 
+    def fetch_nfl_paper_polymarket_quote_candidates(
+        self,
+        *,
+        run_key: str,
+    ) -> list[dict[str, Any]]:
+        """Read exact-cutoff public quotes that can price one immutable paper run."""
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT prediction.id AS paper_prediction_id,
+                       snapshot.id, snapshot.sport_key,
+                       snapshot.canonical_event_id, snapshot.market_id,
+                       snapshot.side_id, snapshot.market_slug,
+                       snapshot.snapshot_role, snapshot.observed_at,
+                       snapshot.requested_snapshot_at, snapshot.fetched_at,
+                       snapshot.best_bid, snapshot.best_ask,
+                       snapshot.best_bid_quantity, snapshot.best_ask_quantity,
+                       snapshot.american_odds, snapshot.snapshot_sha256,
+                       game_link.market_type,
+                       game_link.raw->>'selection_key' AS linked_selection_key,
+                       game_link.line, game_link.match_status,
+                       game_link.confidence, game_link.raw AS game_link_raw,
+                       market.active AS market_active,
+                       market.closed AS market_closed,
+                       market.archived AS market_archived,
+                       market.raw AS market_raw
+                FROM nfl_paper_predictions AS prediction
+                JOIN polymarket_game_links AS game_link
+                  ON game_link.sport_key = 'nfl'
+                 AND game_link.canonical_event_id = prediction.canonical_event_id
+                 AND game_link.market_type = prediction.market_key
+                 AND game_link.line IS NOT DISTINCT FROM prediction.line
+                 AND game_link.raw->>'selection_key' = prediction.selection_key
+                 AND game_link.match_status = 'matched'
+                JOIN polymarket_price_snapshots AS snapshot
+                  ON snapshot.market_id = game_link.market_id
+                 AND snapshot.side_id = game_link.side_id
+                 AND snapshot.sport_key = 'nfl'
+                 AND snapshot.canonical_event_id = prediction.canonical_event_id
+                 AND snapshot.snapshot_role = prediction.snapshot_role
+                 AND snapshot.requested_snapshot_at = prediction.as_of
+                JOIN polymarket_markets AS market
+                  ON market.market_id = snapshot.market_id
+                WHERE prediction.run_key = %s
+                ORDER BY prediction.id, snapshot.fetched_at, snapshot.observed_at,
+                         snapshot.id
+                """,
+                (run_key,),
+            ).fetchall()
+        fields = (
+            "paper_prediction_id",
+            "id",
+            "sport_key",
+            "canonical_event_id",
+            "market_id",
+            "side_id",
+            "market_slug",
+            "snapshot_role",
+            "observed_at",
+            "requested_snapshot_at",
+            "fetched_at",
+            "best_bid",
+            "best_ask",
+            "best_bid_quantity",
+            "best_ask_quantity",
+            "american_odds",
+            "snapshot_sha256",
+            "market_type",
+            "linked_selection_key",
+            "line",
+            "match_status",
+            "confidence",
+            "game_link_raw",
+            "market_active",
+            "market_closed",
+            "market_archived",
+            "market_raw",
+        )
+        return [_stringify_uuid_fields(fields, row) for row in rows]
+
     def fetch_nfl_paper_decisions(
         self,
         *,

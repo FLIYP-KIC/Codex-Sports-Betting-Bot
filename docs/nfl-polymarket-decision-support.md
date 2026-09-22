@@ -96,7 +96,7 @@ The `nfl-polymarket-bet-pass-v0.1.0` policy fails closed. `BET` requires all of:
   per-decision, bankroll-fraction, and visible-liquidity caps.
 
 The fee estimate uses `fee = 0.05 × contracts × price × (1 - price)` and banker's
-rounding to cents. The decision records the current executable price, the maximum
+rounding to five decimal places. The decision records the current executable price, the maximum
 price that still clears the edge gate, expiry, estimated fee, net edge, reasons,
 and policy-capped exposure. Any failed or missing condition returns `PASS` with
 zero contracts and zero dollars.

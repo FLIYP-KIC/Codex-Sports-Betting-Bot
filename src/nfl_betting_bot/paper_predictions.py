@@ -50,6 +50,35 @@ NFL_PAPER_SIMULATION_SAMPLES = 3000
 NFL_PAPER_RAW_PROBABILITY_WEIGHT = 0.90
 NFL_PAPER_HOME_WIN_BASE_RATE = 0.5330882352941176
 NFL_PAPER_EXECUTION_GRACE_SECONDS = 300
+NFL_PAPER_DECISION_POLICY = {
+    "venue_type": "prediction_market",
+    "venue_key": "polymarket",
+    "snapshot_role": "t90",
+    "maximum_quote_age_seconds": 180,
+    "maximum_market_spread": 0.08,
+    "minimum_best_ask_quantity": 5.0,
+    "slippage_buffer_per_contract": 0.01,
+    "minimum_net_edge_per_contract": 0.025,
+    "taker_fee_rate": 0.05,
+    "fee_rounding_decimals": 5,
+    "virtual_bankroll_units": 100.0,
+    "flat_stake_units": 1.0,
+    "fractional_kelly": 0.25,
+    "maximum_policy_stake_units": 1.0,
+    "rules": {
+        "version": "polymarket-us-nfl-moneyline-2026-09-22",
+        "provider_market_type": "football_team_full_game_winner",
+        "overtime_included": True,
+        "tie_payout_per_contract": 0.5,
+        "required_phrases": [
+            "settle to the winner",
+            "overtime is included",
+            "game ends in a tie",
+            "settle to $0.50",
+        ],
+        "verification_source": "immutable_market_payload",
+    },
+}
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _CUTOFF_OFFSETS = {
@@ -122,6 +151,7 @@ def load_nfl_paper_prediction_policy(path: Path) -> NFLPaperPredictionPolicy:
         "calibration",
         "snapshot_roles",
         "execution_grace_seconds",
+        "decision_policy",
         "market_scope",
         "model_eligible",
         "operating_mode",
@@ -181,6 +211,8 @@ def load_nfl_paper_prediction_policy(path: Path) -> NFLPaperPredictionPolicy:
         raise NFLPaperPredictionContractError("paper simulation sample count drifted")
     if grace_seconds != NFL_PAPER_EXECUTION_GRACE_SECONDS:
         raise NFLPaperPredictionContractError("paper execution grace drifted")
+    if payload["decision_policy"] != NFL_PAPER_DECISION_POLICY:
+        raise NFLPaperPredictionContractError("paper decision policy drifted")
     roles = tuple(payload["snapshot_roles"])
     if roles != ("t90",):
         raise NFLPaperPredictionContractError("paper snapshot roles drifted")
@@ -189,7 +221,7 @@ def load_nfl_paper_prediction_policy(path: Path) -> NFLPaperPredictionPolicy:
         "market_key": NFL_PAPER_MARKET_KEY,
         "period_key": NFL_PAPER_PERIOD_KEY,
         "selections": ["home_team", "away_team"],
-        "tie_treatment": "push",
+        "tie_treatment": "record_as_push_mass",
     }:
         raise NFLPaperPredictionContractError("paper moneyline market scope drifted")
     if (
@@ -344,7 +376,7 @@ def build_nfl_paper_prediction_batch(
             "market_key": NFL_PAPER_MARKET_KEY,
             "period_key": NFL_PAPER_PERIOD_KEY,
             "selection_keys": [home_key, away_key],
-            "tie_treatment": "push",
+            "tie_treatment": "record_as_push_mass",
         },
         "simulation_samples": policy.simulation_samples,
         "calibration": {

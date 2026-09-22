@@ -57,6 +57,35 @@
     "t90"
   ],
   "execution_grace_seconds": 300,
+  "decision_policy": {
+    "venue_type": "prediction_market",
+    "venue_key": "polymarket",
+    "snapshot_role": "t90",
+    "maximum_quote_age_seconds": 180,
+    "maximum_market_spread": 0.08,
+    "minimum_best_ask_quantity": 5.0,
+    "slippage_buffer_per_contract": 0.01,
+    "minimum_net_edge_per_contract": 0.025,
+    "taker_fee_rate": 0.05,
+    "fee_rounding_decimals": 5,
+    "virtual_bankroll_units": 100.0,
+    "flat_stake_units": 1.0,
+    "fractional_kelly": 0.25,
+    "maximum_policy_stake_units": 1.0,
+    "rules": {
+      "version": "polymarket-us-nfl-moneyline-2026-09-22",
+      "provider_market_type": "football_team_full_game_winner",
+      "overtime_included": true,
+      "tie_payout_per_contract": 0.5,
+      "required_phrases": [
+        "settle to the winner",
+        "overtime is included",
+        "game ends in a tie",
+        "settle to $0.50"
+      ],
+      "verification_source": "immutable_market_payload"
+    }
+  },
   "market_scope": {
     "market_family": "moneyline",
     "market_key": "moneyline",
@@ -65,7 +94,7 @@
       "home_team",
       "away_team"
     ],
-    "tie_treatment": "push"
+    "tie_treatment": "record_as_push_mass"
   },
   "provenance": {
     "base_artifact_manifest": "docs/model-artifacts/nfl-game-distribution-v0.1.0.json",

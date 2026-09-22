@@ -1,0 +1,226 @@
+# NFL paper-trading implementation plan
+
+Status: active implementation
+
+Owner: repository owner
+
+Initial implementation branch: `codex/nfl-paper-ledger`
+
+Plan version: `nfl-paper-plan-v0.1.0`
+
+Approved: 2026-09-21
+
+## Objective
+
+Build a prospective, zero-dollar NFL paper-trading workflow that can evaluate the
+current research models without weakening the promotion gates used by the production
+`BET`/`PASS` decision layer.
+
+The workflow must preserve every planned observation. Each declared event, cutoff,
+market, participant, and selection produces exactly one of:
+
+- `PAPER_BET`: point-in-time prediction and price evidence passed the paper policy;
+- `PASS`: the opportunity was modelled and priced, but failed an edge or risk gate;
+- `UNAVAILABLE`: a required model, feature, identity, price, rule, or context input
+  was absent or invalid.
+
+All three states remain in the prospective denominator. A missing observation is
+never dropped, backfilled with future information, or relabelled after kickoff.
+
+## Safety boundary
+
+Paper evaluation and production decision support are separate release states.
+
+- A research model may emit a zero-dollar `PAPER_BET` before model promotion.
+- A `PAPER_BET` is permanently `live_action_eligible = false`.
+- Cash stake and cash profit are always zero.
+- Order submission is always disabled.
+- No venue credentials, custody fields, funding path, or order transport belongs in
+  this workflow.
+- The existing production decision policy remains unchanged: an actionable `BET`
+  still requires all model, prospective-evidence, market, price, and risk gates.
+- Historical paper records never become production `BET` records retroactively.
+
+The existing `nfl_prospective_predictions` contract remains fail-closed. It will not
+be relaxed to admit unqualified available predictions. Research-only predictions
+will use a separate immutable paper namespace.
+
+## Initial policy
+
+The first cohort uses a 100-unit virtual bankroll and records two parallel views:
+
+1. a flat one-unit stake for comparable ROI across models and markets;
+2. a quarter-Kelly policy stake capped at one unit for risk analysis.
+
+Both are hypothetical units. `cash_stake_usd`, `cash_profit_usd`, and every real-order
+field remain zero or false.
+
+The first activated family is full-game moneyline. Public Polymarket snapshots are
+the preferred first price source because they consume no paid sportsbook credits.
+Sportsbook and prop cohorts remain subject to the exact-game manifest, expiring
+authorization, and hard provider-credit budget already defined by the prospective
+protocol.
+
+## Immutable evidence chain
+
+Every paper decision must be reproducible from this chain:
+
+```text
+frozen exact-game cohort
+  -> paper run manifest and policy hash
+  -> point-in-time feature snapshot
+  -> research-only model prediction
+  -> exact pregame quote or explicit missing reason
+  -> PAPER_BET / PASS / UNAVAILABLE
+  -> independent closing quote
+  -> versioned official-result settlement
+```
+
+Each layer stores its own deterministic key and SHA-256 digest. References use the
+canonical NFL event ID and immutable source rows. Database triggers reject
+post-kickoff creation, cross-event provenance, conflicting market identity, nonzero
+cash values, and updates or deletes.
+
+## Pull-request sequence
+
+### 1. Immutable ledger and storage
+
+Branch: `codex/nfl-paper-ledger`
+
+Deliverables:
+
+- paper run, prediction, decision, and settlement tables;
+- database validation and append-only triggers;
+- explicit `PAPER_BET`, `PASS`, and `UNAVAILABLE` constraints;
+- versioned corrections through appended settlement versions;
+- idempotent storage and read APIs;
+- migration replay and contract tests;
+- this official plan.
+
+No model scoring, provider call, scheduler, dashboard, or order path is in scope.
+
+### 2. Research-only prediction runner
+
+Branch: `codex/nfl-shadow-predictions`
+
+Deliverables:
+
+- materialize the frozen point-in-time feature contract;
+- load only a trusted artifact whose digest matches the run manifest;
+- produce an available or unavailable prediction before kickoff;
+- record model probability, push mass, eligibility flags, and missing reasons;
+- adversarial tests for future records, mismatched events, and artifact drift.
+
+The current challenger remains research-only even when it can generate a paper
+prediction.
+
+### 3. Automatic paper-card engine
+
+Branch: `codex/nfl-paper-cards`
+
+Deliverables:
+
+- deterministic prediction/quote matching;
+- paper edge, freshness, spread, liquidity, rule, and sizing policy;
+- one terminal decision for every manifest selection;
+- dry-run-first CLI and idempotent scheduled execution;
+- T-90 decision creation and close-only CLV collection;
+- provider-free fixture and failure tests.
+
+The engine cannot import or call an authenticated order client.
+
+### 4. Settlement and evaluation
+
+Branch: `codex/nfl-paper-settlement`
+
+Deliverables:
+
+- official NFL outcome and player-stat grading;
+- win, loss, push, void, and unavailable handling;
+- venue-rule versioning;
+- same-venue, same-market closing-line comparison;
+- flat and policy-sized hypothetical returns;
+- Brier score, log loss, calibration, CLV, availability, subgroup, and drawdown
+  reporting;
+- appended Thursday correction settlements without editing prior evidence.
+
+ROI is descriptive evidence and cannot promote a model by itself.
+
+### 5. Dashboard and operations
+
+Branch: `codex/nfl-paper-dashboard`
+
+Deliverables:
+
+- scheduled, open, and settled paper cohorts;
+- decision and missing-reason counts;
+- provenance and eligibility badges;
+- CLV, calibration, returns, subgroup, and capture-health views;
+- provider-credit usage with zero-credit public captures distinguished from paid
+  sportsbook requests.
+
+## Operating schedule
+
+| Window | Operation |
+| --- | --- |
+| Monday | Settle prior games; audit schedule, PBP, player-stat, and snap completeness |
+| Tuesday | Freeze exact games, market family, model, policy, rules, and artifact hashes |
+| Wednesday / T-24 | Build preliminary features and publish an availability report |
+| T-90 | Refresh inputs and create immutable paper decisions |
+| Pregame close | Capture a closing quote for CLV; never revise the T-90 decision |
+| Postgame / overnight | Refresh NFLVerse and append provisional settlements |
+| Thursday | Apply official stat corrections and append corrected settlement versions |
+| Weekly review | Publish calibration, CLV, availability, subgroup, and risk results |
+
+If an implementation or capture job misses its predeclared window, it records
+`UNAVAILABLE`. It does not create a late paper ticket.
+
+## Family rollout
+
+Families activate one at a time:
+
+1. moneyline;
+2. spread;
+3. total;
+4. passing props;
+5. rushing props;
+6. receiving props;
+7. kicking props;
+8. touchdown props;
+9. defensive props.
+
+Operational stability requires two consecutive prospective cohorts with:
+
+- zero leakage, timestamp, identity, or cross-event provenance violations;
+- 100% reproducible settlements for recorded decisions;
+- at least 90% of planned observations captured or explicitly unavailable;
+- no unexplained provider-credit or market-rule discrepancies.
+
+Operational stability permits the next family to start collecting. It does not
+promote the current family for production decision support. Promotion continues to
+use the predeclared Phase 6 sample, calibration, subgroup, artifact-provenance, and
+prospective-evidence gates.
+
+## Pilot timing
+
+Week 3 may be used as a public-moneyline pilot only if the ledger, prediction runner,
+and paper-card engine merge before the frozen cohort's first cutoff. Otherwise Week
+3 is an infrastructure and availability rehearsal and Week 4 is the first official
+cohort. No Week 3 decision will be backfilled.
+
+The first public pilot needs no provider credentials or paid credits. Any later
+Sportsbook or prop activation requires a separate owner approval naming the exact
+manifest hash, games, roles, markets, positive credit cap, and expiration.
+
+## Completion ledger
+
+| Deliverable | State |
+| --- | --- |
+| Official plan and safety boundary | Implemented in PR 1; pending merge |
+| Immutable paper ledger | Implemented and release-tested in PR 1; pending merge |
+| Research prediction runner | Planned |
+| Paper-card engine and scheduler | Planned |
+| Settlement and evaluation | Planned |
+| Dashboard and operations | Planned |
+| First official cohort | Not started |
+| Any model promotion | Blocked pending prospective evidence |

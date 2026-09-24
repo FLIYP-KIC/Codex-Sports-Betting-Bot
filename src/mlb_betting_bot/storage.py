@@ -4185,6 +4185,67 @@ class PostgresStore:
         )
         return [_stringify_uuid_fields(fields, row) for row in rows]
 
+    def fetch_nfl_paper_closing_quote_candidates(
+        self,
+        *,
+        run_key: str,
+    ) -> list[dict[str, Any]]:
+        """Read same-market/side public close snapshots for one paper run."""
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT decision.decision_key, decision.canonical_event_id,
+                       close.id, close.sport_key, close.market_id, close.side_id,
+                       close.market_slug, close.snapshot_role, close.observed_at,
+                       close.requested_snapshot_at, close.fetched_at,
+                       close.best_bid, close.best_ask, close.best_bid_quantity,
+                       close.best_ask_quantity, close.american_odds,
+                       close.snapshot_sha256, entry.market_id AS entry_market_id,
+                       entry.side_id AS entry_side_id,
+                       close_payload.fetched_at AS raw_payload_fetched_at
+                FROM nfl_paper_decisions AS decision
+                JOIN polymarket_price_snapshots AS entry
+                  ON entry.id = decision.polymarket_price_snapshot_id
+                JOIN polymarket_price_snapshots AS close
+                  ON close.sport_key = 'nfl'
+                 AND close.canonical_event_id = decision.canonical_event_id
+                 AND close.market_id = entry.market_id
+                 AND close.side_id = entry.side_id
+                 AND close.snapshot_role = 'close'
+                JOIN raw_provider_payloads AS close_payload
+                  ON close_payload.id = close.raw_provider_payload_id
+                WHERE decision.run_key = %s
+                  AND decision.decision IN ('PAPER_BET', 'PASS')
+                ORDER BY decision.decision_key, close.fetched_at,
+                         close.observed_at, close.id
+                """,
+                (run_key,),
+            ).fetchall()
+        fields = (
+            "decision_key",
+            "canonical_event_id",
+            "id",
+            "sport_key",
+            "market_id",
+            "side_id",
+            "market_slug",
+            "snapshot_role",
+            "observed_at",
+            "requested_snapshot_at",
+            "fetched_at",
+            "best_bid",
+            "best_ask",
+            "best_bid_quantity",
+            "best_ask_quantity",
+            "american_odds",
+            "snapshot_sha256",
+            "entry_market_id",
+            "entry_side_id",
+            "raw_payload_fetched_at",
+        )
+        return [_stringify_uuid_fields(fields, row) for row in rows]
+
     def insert_nfl_paper_settlements(self, records: Iterable[dict[str, Any]]) -> int:
         """Append idempotent, versioned NFL paper settlements."""
 
@@ -4201,7 +4262,8 @@ class PostgresStore:
                         closing_polymarket_price_snapshot_id, closing_probability,
                         closing_american_odds, clv_probability, flat_profit_units,
                         policy_profit_units, cash_profit_usd, settled_at,
-                        settlement_sha256, raw
+                        settlement_sha256, settlement_policy_sha256,
+                        outcome_observation_sha256, settlement_basis_sha256, raw
                     )
                     VALUES (
                         %(settlement_key)s, %(decision_key)s,
@@ -4213,7 +4275,10 @@ class PostgresStore:
                         %(closing_probability)s, %(closing_american_odds)s,
                         %(clv_probability)s, %(flat_profit_units)s,
                         %(policy_profit_units)s, %(cash_profit_usd)s,
-                        %(settled_at)s, %(settlement_sha256)s, %(raw)s::jsonb
+                        %(settled_at)s, %(settlement_sha256)s,
+                        %(settlement_policy_sha256)s,
+                        %(outcome_observation_sha256)s,
+                        %(settlement_basis_sha256)s, %(raw)s::jsonb
                     )
                     ON CONFLICT (settlement_key) DO NOTHING
                     RETURNING id
@@ -4259,6 +4324,7 @@ class PostgresStore:
         self,
         *,
         run_key: str | None = None,
+        decision_key: str | None = None,
         latest_only: bool = True,
         limit: int = 500,
     ) -> list[dict[str, Any]]:
@@ -4289,16 +4355,20 @@ class PostgresStore:
                        settlement.clv_probability, settlement.flat_profit_units,
                        settlement.policy_profit_units, settlement.cash_profit_usd,
                        settlement.settled_at, settlement.settlement_sha256,
+                       settlement.settlement_policy_sha256,
+                       settlement.outcome_observation_sha256,
+                       settlement.settlement_basis_sha256,
                        settlement.raw, settlement.created_at
                 FROM nfl_paper_settlements AS settlement
                 JOIN nfl_paper_decisions AS decision
                   ON decision.decision_key = settlement.decision_key
                 WHERE (%s::text IS NULL OR decision.run_key = %s)
+                  AND (%s::text IS NULL OR settlement.decision_key = %s)
                   {latest_clause}
                 ORDER BY settlement.settled_at DESC, settlement.decision_key
                 LIMIT %s
                 """,
-                (run_key, run_key, limit),
+                (run_key, run_key, decision_key, decision_key, limit),
             ).fetchall()
         fields = (
             "id",
@@ -4322,6 +4392,9 @@ class PostgresStore:
             "cash_profit_usd",
             "settled_at",
             "settlement_sha256",
+            "settlement_policy_sha256",
+            "outcome_observation_sha256",
+            "settlement_basis_sha256",
             "raw",
             "created_at",
         )

@@ -41,6 +41,13 @@ run key. Completed keys are saved in
 `data/nflverse/current_season/<season>/refresh-state.json`, and immutable reports
 are written under `data/nflverse/current_season/<season>/audits/`.
 
+Each refresh also copies the schedule and unified player-stat assets into
+content-addressed paths under
+`data/nflverse/current_season/<season>/grading_assets/`. The immutable report stores
+those paths and hashes. This prevents the next daily download from replacing the
+exact result bytes needed to reproduce moneyline and player-prop grading; identical
+assets are deduplicated by SHA-256.
+
 ## Per-game completeness gates
 
 Only games with final scores in the schedule are audited. Each game must pass all

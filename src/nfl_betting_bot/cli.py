@@ -122,6 +122,17 @@ from nfl_betting_bot.paper_cards import (
     build_nfl_paper_card,
     load_nfl_paper_card_policy,
 )
+from nfl_betting_bot.paper_settlement import (
+    NFLPaperOfficialOutcome,
+    NFLPaperSettlementContractError,
+    NFLPaperSettlementPolicy,
+    build_nfl_moneyline_paper_settlements,
+    evaluate_nfl_paper_settlements,
+    latest_nflverse_moneyline_outcomes,
+    load_nfl_paper_settlement_policy,
+    load_nflverse_moneyline_outcomes,
+    save_nfl_paper_evaluation_report,
+)
 from nfl_betting_bot.rushing_props import (
     NFL_RUSHING_PROP_EVIDENCE_KINDS,
     NFLRushingPropConfig,
@@ -1593,6 +1604,244 @@ def paper_card_scheduler(
         if once:
             return
         time.sleep(poll_seconds)
+
+
+@app.command("paper-settlement")
+def paper_settlement(
+    run_key: str = typer.Option(...),
+    refresh_report: list[Path] = typer.Option(
+        ...,
+        "--refresh-report",
+        exists=True,
+        dir_okay=False,
+        help="Immutable NFLVerse refresh report; repeat for correction versions.",
+    ),
+    policy_file: Path = typer.Option(
+        Path("docs/model-policies/nfl-paper-settlement-v0.1.0.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    settled_at: str | None = typer.Option(
+        None,
+        help="Dry-run clock; --write always uses the system clock.",
+    ),
+    write: bool = typer.Option(False, "--write"),
+) -> None:
+    """Grade one stored moneyline run from hash-bound public NFL evidence."""
+
+    if write and settled_at is not None:
+        raise typer.BadParameter("--settled-at is dry-run only; --write uses the system clock")
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    try:
+        policy = load_nfl_paper_settlement_policy(policy_file)
+        settlement_clock = (
+            _parse_aware_timestamp(settled_at, "--settled-at")
+            if settled_at
+            else _utc_now()
+        )
+        outcomes = latest_nflverse_moneyline_outcomes(
+            outcome
+            for outcome in load_nflverse_moneyline_outcomes(
+                refresh_report, policy=policy
+            )
+            if outcome.observed_at <= settlement_clock
+        )
+        store = PostgresStore(settings.database_url)
+        payload = _stored_nfl_paper_settlement(
+            store=store,
+            run_key=run_key,
+            outcomes=outcomes,
+            policy=policy,
+            settled_at=settlement_clock,
+            write=write,
+        )
+    except NFLPaperSettlementContractError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        json.dumps(
+            {
+                "mode": "write" if write else "dry_run",
+                **payload,
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+                "authenticated_api_used": False,
+                "cash_stakes_enabled": False,
+                "order_submission_enabled": False,
+            },
+            indent=2,
+            default=str,
+        )
+    )
+
+
+@app.command("paper-settlement-cycle")
+def paper_settlement_cycle(
+    cohort_key: str = typer.Option(...),
+    refresh_report: list[Path] = typer.Option(
+        ...,
+        "--refresh-report",
+        exists=True,
+        dir_okay=False,
+    ),
+    policy_file: Path = typer.Option(
+        Path("docs/model-policies/nfl-paper-settlement-v0.1.0.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    as_of: str | None = typer.Option(
+        None,
+        help="Dry-run clock; --execute always uses the system clock.",
+    ),
+    execute: bool = typer.Option(False, "--execute"),
+) -> None:
+    """Settle every completed stored run in a cohort without provider I/O."""
+
+    if execute and as_of is not None:
+        raise typer.BadParameter("--as-of is dry-run only; --execute uses the system clock")
+    try:
+        payload = _nfl_paper_settlement_cycle_payload(
+            cohort_key=cohort_key,
+            report_paths=refresh_report,
+            policy_file=policy_file,
+            as_of=_parse_aware_timestamp(as_of, "--as-of") if as_of else _utc_now(),
+            write=execute,
+        )
+    except NFLPaperSettlementContractError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(json.dumps(payload, indent=2, default=str))
+
+
+@app.command("paper-settlement-scheduler")
+def paper_settlement_scheduler(
+    cohort_key: str = typer.Option(..., envvar="NFL_PAPER_SETTLEMENT_COHORT_KEY"),
+    nflverse_output_dir: Path = typer.Option(
+        Path("data/nflverse"),
+        envvar="NFLVERSE_REFRESH_OUTPUT_DIR",
+        file_okay=False,
+    ),
+    policy_file: Path = typer.Option(
+        Path("docs/model-policies/nfl-paper-settlement-v0.1.0.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    enabled: bool = typer.Option(
+        False,
+        "--enabled",
+        envvar="NFL_PAPER_SETTLEMENT_ENABLED",
+    ),
+    poll_seconds: int = typer.Option(
+        300,
+        min=60,
+        envvar="NFL_PAPER_SETTLEMENT_POLL_SECONDS",
+    ),
+    once: bool = typer.Option(False, "--once"),
+) -> None:
+    """Poll immutable NFLVerse reports and append settlements or corrections."""
+
+    if not enabled:
+        typer.echo(
+            json.dumps(
+                {
+                    "status": "disabled",
+                    "provider_requests_made": 0,
+                    "paid_credits_used": 0,
+                    "cash_stakes_enabled": False,
+                    "order_submission_enabled": False,
+                },
+                indent=2,
+            )
+        )
+        return
+    while True:
+        reports = _nflverse_refresh_report_paths(nflverse_output_dir)
+        try:
+            payload = _nfl_paper_settlement_cycle_payload(
+                cohort_key=cohort_key,
+                report_paths=reports,
+                policy_file=policy_file,
+                as_of=_utc_now(),
+                write=True,
+            )
+        except NFLPaperSettlementContractError as exc:
+            payload = {
+                "status": "cycle_error",
+                "cohort_key": cohort_key,
+                "reason": str(exc),
+                "refresh_reports_seen": len(reports),
+                "provider_requests_made": 0,
+                "paid_credits_used": 0,
+                "cash_stakes_enabled": False,
+                "order_submission_enabled": False,
+            }
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        if once:
+            return
+        time.sleep(poll_seconds)
+
+
+@app.command("paper-evaluation")
+def paper_evaluation(
+    cohort_key: str = typer.Option(...),
+    policy_file: Path = typer.Option(
+        Path("docs/model-policies/nfl-paper-settlement-v0.1.0.json"),
+        exists=True,
+        dir_okay=False,
+    ),
+    output_file: Path | None = typer.Option(None, dir_okay=False),
+    evaluated_at: str | None = typer.Option(None),
+) -> None:
+    """Report prospective scoring, CLV, availability, returns, and drawdown."""
+
+    settings = load_settings()
+    if not settings.database_url:
+        raise typer.BadParameter("DATABASE_URL is required")
+    try:
+        policy = load_nfl_paper_settlement_policy(policy_file)
+        store = PostgresStore(settings.database_url)
+        runs = store.fetch_nfl_paper_runs(cohort_key=cohort_key, limit=500)
+        decisions: list[dict[str, object]] = []
+        settlements: list[dict[str, object]] = []
+        for run in runs:
+            run_key = str(run["run_key"])
+            decisions.extend(store.fetch_nfl_paper_decisions(run_key=run_key))
+            settlements.extend(
+                store.fetch_nfl_paper_settlements(
+                    run_key=run_key,
+                    latest_only=False,
+                    limit=500,
+                )
+            )
+        report = evaluate_nfl_paper_settlements(
+            decisions=decisions,
+            settlements=settlements,
+            policy=policy,
+            evaluated_at=(
+                _parse_aware_timestamp(evaluated_at, "--evaluated-at")
+                if evaluated_at
+                else _utc_now()
+            ),
+            cohort_key=cohort_key,
+        )
+        file_sha256 = (
+            save_nfl_paper_evaluation_report(report, output_file)
+            if output_file is not None
+            else None
+        )
+    except NFLPaperSettlementContractError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        json.dumps(
+            {
+                "report": report,
+                "output_file": str(output_file) if output_file else None,
+                "file_sha256": file_sha256,
+            },
+            indent=2,
+            default=str,
+        )
+    )
 
 
 @app.command("register-prospective-authorization")
@@ -3491,6 +3740,188 @@ def _nfl_paper_card_cycle_payload(
         "cash_stakes_enabled": False,
         "order_submission_enabled": False,
     }
+
+
+def _stored_nfl_paper_settlement(
+    *,
+    store: PostgresStore,
+    run_key: str,
+    outcomes: dict[str, NFLPaperOfficialOutcome],
+    policy: NFLPaperSettlementPolicy,
+    settled_at: datetime,
+    write: bool,
+) -> dict[str, object]:
+    runs = store.fetch_nfl_paper_runs(run_key=run_key, limit=2)
+    if len(runs) != 1:
+        raise NFLPaperSettlementContractError("run key must resolve to one paper run")
+    run = runs[0]
+    manifest = run.get("run_manifest")
+    if not isinstance(manifest, dict):
+        raise NFLPaperSettlementContractError("paper run manifest is invalid")
+    game_id = str(manifest.get("nflverse_game_id") or "")
+    outcome = outcomes.get(game_id)
+    if outcome is None:
+        raise NFLPaperSettlementContractError(
+            "no complete official NFLVerse outcome is available for the paper run"
+        )
+    scheduled_for = run["scheduled_for"].astimezone(timezone.utc)
+    kickoff = scheduled_for + timedelta(minutes=90)
+    events = store.fetch_canonical_sports_events(
+        sport_key="nfl",
+        start_at=kickoff - timedelta(seconds=1),
+        end_at=kickoff + timedelta(seconds=1),
+    )
+    event_id = str(manifest.get("canonical_event_id") or "")
+    matches = [
+        event
+        for event in events
+        if str(event.get("id")) == event_id
+        and event.get("provider") == "nflverse"
+        and event.get("provider_event_id") == game_id
+    ]
+    if len(matches) != 1:
+        raise NFLPaperSettlementContractError(
+            "paper run must resolve to one canonical NFL event"
+        )
+    predictions = store.fetch_nfl_paper_predictions(run_key=run_key)
+    decisions = store.fetch_nfl_paper_decisions(run_key=run_key)
+    existing = store.fetch_nfl_paper_settlements(
+        run_key=run_key,
+        latest_only=False,
+        limit=500,
+    )
+    closes = store.fetch_nfl_paper_closing_quote_candidates(run_key=run_key)
+    batch = build_nfl_moneyline_paper_settlements(
+        run=run,
+        event=matches[0],
+        predictions=predictions,
+        decisions=decisions,
+        existing_settlements=existing,
+        closing_quote_candidates=closes,
+        outcome=outcome,
+        policy=policy,
+        settled_at=settled_at,
+    )
+    inserted = store.insert_nfl_paper_settlements(batch.settlements) if write else 0
+    return {
+        "summary": batch.summary,
+        "new_settlements": list(batch.settlements),
+        "unchanged_decision_keys": list(batch.unchanged_decision_keys),
+        "writes": {"settlements_inserted": inserted},
+    }
+
+
+def _nfl_paper_settlement_cycle_payload(
+    *,
+    cohort_key: str,
+    report_paths: list[Path],
+    policy_file: Path,
+    as_of: datetime,
+    write: bool,
+) -> dict[str, object]:
+    settings = load_settings()
+    if not settings.database_url:
+        raise NFLPaperSettlementContractError("DATABASE_URL is required")
+    policy = load_nfl_paper_settlement_policy(policy_file)
+    now = as_of.astimezone(timezone.utc)
+    eligible_outcomes = [
+        outcome
+        for outcome in load_nflverse_moneyline_outcomes(report_paths, policy=policy)
+        if outcome.observed_at <= now
+    ]
+    outcomes = latest_nflverse_moneyline_outcomes(eligible_outcomes)
+    store = PostgresStore(settings.database_url)
+    runs = store.fetch_nfl_paper_runs(cohort_key=cohort_key, limit=500)
+    results: list[dict[str, object]] = []
+    for run in sorted(runs, key=lambda row: (row["scheduled_for"], row["run_key"])):
+        manifest = run.get("run_manifest")
+        game_id = (
+            str(manifest.get("nflverse_game_id") or "")
+            if isinstance(manifest, dict)
+            else ""
+        )
+        kickoff = run["scheduled_for"].astimezone(timezone.utc) + timedelta(minutes=90)
+        if now < kickoff:
+            results.append(
+                {
+                    "run_key": run["run_key"],
+                    "nflverse_game_id": game_id,
+                    "status": "not_final",
+                    "kickoff": kickoff,
+                }
+            )
+            continue
+        if game_id not in outcomes:
+            results.append(
+                {
+                    "run_key": run["run_key"],
+                    "nflverse_game_id": game_id,
+                    "status": "pending_official_outcome",
+                }
+            )
+            continue
+        try:
+            payload = _stored_nfl_paper_settlement(
+                store=store,
+                run_key=str(run["run_key"]),
+                outcomes=outcomes,
+                policy=policy,
+                settled_at=now,
+                write=write,
+            )
+        except NFLPaperSettlementContractError as exc:
+            results.append(
+                {
+                    "run_key": run["run_key"],
+                    "nflverse_game_id": game_id,
+                    "status": "error",
+                    "reason": str(exc),
+                }
+            )
+            continue
+        results.append(
+            {
+                "run_key": run["run_key"],
+                "nflverse_game_id": game_id,
+                "status": (
+                    "settled"
+                    if payload["summary"]["new_settlement_count"]
+                    else "unchanged"
+                ),
+                **payload,
+            }
+        )
+    unhealthy = {"error"}
+    return {
+        "status": (
+            "attention_required"
+            if any(str(row["status"]) in unhealthy for row in results)
+            else "ok"
+        ),
+        "mode": "write" if write else "dry_run",
+        "cohort_key": cohort_key,
+        "as_of": now,
+        "refresh_reports_seen": len(report_paths),
+        "official_games_available": len(outcomes),
+        "runs_seen": len(runs),
+        "results": results,
+        "provider_requests_made": 0,
+        "paid_credits_used": 0,
+        "authenticated_api_used": False,
+        "cash_stakes_enabled": False,
+        "order_submission_enabled": False,
+    }
+
+
+def _nflverse_refresh_report_paths(output_dir: Path) -> list[Path]:
+    root = output_dir / "current_season"
+    if not root.is_dir():
+        return []
+    return sorted(
+        path
+        for path in root.glob("*/audits/*/*.json")
+        if path.name != "latest.json" and path.is_file()
+    )
 
 
 def _nflverse_context_build_summary(build: NFLverseContextBuild) -> dict[str, object]:

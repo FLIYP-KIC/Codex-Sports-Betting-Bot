@@ -18,6 +18,7 @@ def validate(config: dict[str, Any]) -> None:
         "nfl-scheduler",
         "nfl-polymarket-scheduler",
         "nfl-paper-card-scheduler",
+        "nfl-paper-settlement-scheduler",
         "nflverse-scheduler",
         "crawl4ai",
     }
@@ -36,6 +37,7 @@ def validate(config: dict[str, Any]) -> None:
         "nfl-scheduler",
         "nfl-polymarket-scheduler",
         "nfl-paper-card-scheduler",
+        "nfl-paper-settlement-scheduler",
         "nflverse-scheduler",
         "crawl4ai",
     ):
@@ -56,6 +58,7 @@ def validate(config: dict[str, Any]) -> None:
         "nfl-scheduler",
         "nfl-polymarket-scheduler",
         "nfl-paper-card-scheduler",
+        "nfl-paper-settlement-scheduler",
         "nflverse-scheduler",
         "crawl4ai",
     ):
@@ -74,6 +77,10 @@ def validate(config: dict[str, Any]) -> None:
         "NFL paper-card scheduler must remain behind its explicit profile",
     )
     _require(
+        services["nfl-paper-settlement-scheduler"].get("profiles") == ["nfl-paper"],
+        "NFL paper-settlement scheduler must remain behind its explicit profile",
+    )
+    _require(
         set(services["worker"].get("networks") or {}) == {"default", "crawler"},
         "worker must bridge only the application and crawler networks",
     )
@@ -88,6 +95,7 @@ def validate(config: dict[str, Any]) -> None:
         "nfl-scheduler",
         "nfl-polymarket-scheduler",
         "nfl-paper-card-scheduler",
+        "nfl-paper-settlement-scheduler",
         "nflverse-scheduler",
     ):
         _require(

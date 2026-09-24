@@ -4,7 +4,7 @@ Status: active implementation
 
 Owner: repository owner
 
-Current implementation branch: `codex/nfl-paper-cards`
+Current implementation branch: `codex/nfl-paper-settlement`
 
 Plan version: `nfl-paper-plan-v0.1.0`
 
@@ -216,6 +216,62 @@ Deliverables:
 
 ROI is descriptive evidence and cannot promote a model by itself.
 
+The initial moneyline implementation consumes the immutable reports already emitted
+by the current-season NFLVerse postgame, overnight, and Thursday correction jobs.
+Final schedule scores are accepted only when play-by-play independently reaches a
+final clock and matches the schedule score. The report, schedule asset, official
+observation, settlement policy, complete settlement basis, and resulting row are all
+SHA-256 bound.
+
+Polymarket ties are recorded as `tie` with a $0.50 contract payout. They are not
+mislabelled as zero-profit sportsbook pushes. Hypothetical return uses the exact
+T-90 decision's slippage-adjusted contract cost and rounded fee. Closing-line value
+uses the earliest structurally valid T-1 `best_ask` for the same Polymarket market
+and side; a missing close remains explicit and never blocks outcome grading.
+
+The NFLVerse refresh now preserves content-addressed schedule and player-stat assets
+for reproducible grading. The player-stat grader covers the passing, rushing,
+receiving, kicking, touchdown, and defensive market keys already declared by the
+repository. Prop settlement remains dormant until each corresponding family reaches
+the paper-card rollout; the grader does not manufacture prop decisions.
+
+Dry-run one stored run, then append its settlements:
+
+```bash
+uv run nfl-bot paper-settlement \
+  --run-key <immutable-run-key> \
+  --refresh-report data/nflverse/current_season/2026/audits/overnight/<report>.json
+
+uv run nfl-bot paper-settlement \
+  --run-key <immutable-run-key> \
+  --refresh-report data/nflverse/current_season/2026/audits/overnight/<report>.json \
+  --write
+```
+
+The cohort cycle is also dry-run first. The disabled-by-default scheduler scans only
+stored NFLVerse reports and makes no provider request:
+
+```bash
+uv run nfl-bot paper-settlement-cycle \
+  --cohort-key <frozen-cohort-key> \
+  --refresh-report <report.json>
+
+NFL_PAPER_SETTLEMENT_ENABLED=true \
+NFL_PAPER_SETTLEMENT_COHORT_KEY=<frozen-cohort-key> \
+uv run nfl-bot paper-settlement-scheduler \
+  --cohort-key <frozen-cohort-key> \
+  --nflverse-output-dir data/nflverse
+```
+
+Weekly evaluation is derived from the latest appended settlement version while
+retaining every `PAPER_BET`, `PASS`, and `UNAVAILABLE` in the denominator:
+
+```bash
+uv run nfl-bot paper-evaluation \
+  --cohort-key <frozen-cohort-key> \
+  --output-file data/nfl/paper/evaluations/<immutable-report>.json
+```
+
 ### 5. Dashboard and operations
 
 Branch: `codex/nfl-paper-dashboard`
@@ -289,8 +345,8 @@ manifest hash, games, roles, markets, positive credit cap, and expiration.
 | Official plan and safety boundary | Merged in PR 74 |
 | Immutable paper ledger | Merged and release-tested in PR 74 |
 | Research prediction runner | Merged in PR 75 |
-| Paper-card engine and scheduler | Implemented on `codex/nfl-paper-cards`; PR pending |
-| Settlement and evaluation | Planned |
+| Paper-card engine and scheduler | Merged in PR 76 |
+| Settlement and evaluation | Implemented on `codex/nfl-paper-settlement`; PR pending |
 | Dashboard and operations | Planned |
 | First official cohort | Not started |
 | Any model promotion | Blocked pending prospective evidence |

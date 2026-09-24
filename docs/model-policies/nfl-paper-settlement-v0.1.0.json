@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "policy_version": "nfl-paper-settlement-v0.1.0",
+  "decision_policy_version": "nfl-paper-moneyline-v0.1.0",
+  "market_scope": {
+    "market_family": "moneyline",
+    "market_key": "moneyline",
+    "period_key": "full_game",
+    "venue_type": "prediction_market",
+    "venue_key": "polymarket"
+  },
+  "outcome_source": {
+    "provider": "nflverse",
+    "refresh_version": "nflverse-current-season-refresh-v0.1.0",
+    "accepted_roles": [
+      "postgame",
+      "overnight",
+      "thursday_correction"
+    ],
+    "require_pbp_complete": true,
+    "require_schedule_pbp_score_match": true,
+    "require_final_clock": true
+  },
+  "closing_quote_policy": {
+    "snapshot_role": "close",
+    "requested_seconds_before_kickoff": 60,
+    "selection": "earliest_structurally_valid_exact_close_quote",
+    "probability_field": "best_ask",
+    "require_same_market_and_side_as_entry": true
+  },
+  "rules": {
+    "version": "polymarket-us-nfl-moneyline-2026-09-22",
+    "win_payout_per_contract": 1.0,
+    "loss_payout_per_contract": 0.0,
+    "tie_payout_per_contract": 0.5,
+    "push_profit_units": 0.0,
+    "void_profit_units": 0.0,
+    "cash_profit_usd": 0.0
+  },
+  "evaluation": {
+    "calibration_bin_edges": [
+      0.0,
+      0.2,
+      0.4,
+      0.6,
+      0.8,
+      1.0
+    ],
+    "log_loss_epsilon": 1e-12,
+    "roi_is_descriptive_only": true,
+    "promotion_from_roi_alone": false
+  },
+  "corrections": {
+    "append_only": true,
+    "thursday_role": "thursday_correction",
+    "append_when_outcome_or_close_basis_changes": true
+  },
+  "operating_mode": "zero_stake_paper",
+  "cash_stakes_enabled": false,
+  "order_submission_enabled": false
+}

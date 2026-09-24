@@ -234,6 +234,50 @@ After that grace period it appends `UNAVAILABLE`; after kickoff it reports
 `expired_incomplete` and cannot backfill. Existing decisions are never re-derived,
 so later quote rows cannot alter an immutable card.
 
+## NFL paper settlement scheduler
+
+The optional `nfl-paper-settlement-scheduler` reads only immutable NFLVerse refresh
+reports, stored paper decisions, and stored public closing quotes. It makes no
+provider request. Postgame or overnight results append version 1; a changed
+Thursday official outcome or settlement basis appends version 2 while version 1
+remains immutable. Repeated reports with the same score and close are idempotent.
+
+```dotenv
+NFL_PAPER_SETTLEMENT_ENABLED=true
+NFL_PAPER_SETTLEMENT_POLL_SECONDS=300
+NFL_PAPER_SETTLEMENT_COHORT_KEY=nfl-2026-week3-moneyline-paper
+NFLVERSE_REFRESH_OUTPUT_DIR=/app/data/nflverse
+```
+
+```bash
+# Provider-free dry run against one or more immutable refresh reports.
+uv run nfl-bot paper-settlement-cycle \
+  --cohort-key nfl-2026-week3-moneyline-paper \
+  --refresh-report data/nflverse/current_season/2026/audits/overnight/<report>.json
+
+docker compose --env-file .env -f infra/docker-compose.yml \
+  --profile nfl-paper up -d \
+  nfl-paper-card-scheduler nfl-paper-settlement-scheduler
+```
+
+The grading gate requires a completed NFLVerse schedule row plus a play-by-play
+final clock whose score matches that row. The NFLVerse refresh keeps
+content-addressed schedule and player-stat grading assets so a later daily download
+cannot rewrite the evidence used for player-prop results. A missing or hash-drifted
+asset fails closed.
+
+Publish the weekly provider-free evaluation with:
+
+```bash
+uv run nfl-bot paper-evaluation \
+  --cohort-key nfl-2026-week3-moneyline-paper \
+  --output-file data/nfl/paper/evaluations/week3.json
+```
+
+The report includes the full availability denominator, contract Brier and log loss,
+calibration bins, same-market/side CLV, flat and policy returns, subgroup slices,
+and maximum drawdown. ROI remains descriptive and cannot promote a model alone.
+
 Back up both the `postgres-data` volume and the host `data/` directory. Postgres
 contains the audit trail; `data/` contains DuckDB and trained model artifacts.
 

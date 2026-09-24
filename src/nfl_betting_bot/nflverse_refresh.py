@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -31,6 +32,7 @@ NFLVERSE_REFRESH_DATASETS = {
     ),
     "thursday_correction": ("schedules", "pbp", "player_stats", "snap_counts"),
 }
+_IMMUTABLE_GRADING_DATASETS = frozenset({"schedules", "player_stats"})
 _SCHEDULE_REQUIRED = {
     "game_id",
     "season",
@@ -383,6 +385,10 @@ def execute_nflverse_refresh_job(
     for dataset in NFLVERSE_REFRESH_DATASETS[job.role]:
         season = None if dataset == "schedules" else config.season
         downloads.append(downloader(dataset, output_dir, season=season))
+    download_records = [
+        _download_report_record(download, output_dir=output_dir, season=config.season)
+        for download in downloads
+    ]
     by_dataset = {download.dataset: Path(download.local_path) for download in downloads}
     completeness = audit_nflverse_game_completeness(
         pd.read_parquet(by_dataset["schedules"]),
@@ -401,7 +407,7 @@ def execute_nflverse_refresh_job(
             "expires_at": job.expires_at.isoformat(),
             "game_ids": list(job.game_ids),
         },
-        "downloads": [asdict(download) for download in downloads],
+        "downloads": download_records,
         "public_nflverse_requests_made": len(downloads),
     }
     _create_json(report_path, report)
@@ -697,4 +703,65 @@ def _load_json_object(path: Path, label: str) -> dict[str, Any]:
 
 
 def _file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _download_report_record(
+    download: NFLverseDownload,
+    *,
+    output_dir: Path,
+    season: int,
+) -> dict[str, Any]:
+    record = {
+        **asdict(download),
+        "local_relative_path": str(Path(download.local_path).relative_to(output_dir)),
+    }
+    source = Path(download.local_path)
+    if not source.is_file() or _file_sha256(source) != download.sha256:
+        raise NFLverseRefreshContractError(
+            f"downloaded {download.dataset} asset does not match its manifest hash"
+        )
+    if download.dataset not in _IMMUTABLE_GRADING_DATASETS:
+        return record
+    suffix = source.suffix.lower() or ".bin"
+    immutable = (
+        output_dir
+        / "current_season"
+        / str(season)
+        / "grading_assets"
+        / download.dataset
+        / f"{download.sha256}{suffix}"
+    )
+    immutable.parent.mkdir(parents=True, exist_ok=True)
+    if immutable.exists():
+        if _file_sha256(immutable) != download.sha256:
+            raise NFLverseRefreshContractError(
+                f"immutable {download.dataset} grading asset hash drifted"
+            )
+    else:
+        with tempfile.NamedTemporaryFile(
+            dir=immutable.parent,
+            prefix=f".{immutable.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+        try:
+            shutil.copyfile(source, temporary)
+            if _file_sha256(temporary) != download.sha256:
+                raise NFLverseRefreshContractError(
+                    f"immutable {download.dataset} grading copy hash drifted"
+                )
+            temporary.replace(immutable)
+        finally:
+            if temporary.exists():
+                temporary.unlink()
+    return {
+        **record,
+        "immutable_path": str(immutable),
+        "immutable_relative_path": str(immutable.relative_to(output_dir)),
+    }

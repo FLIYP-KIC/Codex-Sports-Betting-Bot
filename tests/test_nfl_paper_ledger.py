@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -69,7 +70,12 @@ def test_nfl_paper_storage_inserts_are_idempotent_and_serialize_evidence() -> No
         '["missing_price"]'
     )
     assert _insert_params(store, "nfl_paper_settlements")["raw"] == (
-        '{"source": "nflverse"}'
+        '{"source": "nflverse", "settlement_policy_sha256": '
+        '"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", '
+        '"outcome_observation_sha256": '
+        '"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", '
+        '"settlement_basis_sha256": '
+        '"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}'
     )
 
     with pytest.raises(ValueError, match="divergent immutable paper run replay"):
@@ -99,7 +105,7 @@ def test_nfl_paper_lifecycle_is_enforced_by_postgres() -> None:
     store = PostgresStore(database_url)
     suffix = uuid4().hex
     now = datetime.now(timezone.utc)
-    kickoff = now + timedelta(days=2)
+    kickoff = now + timedelta(seconds=8)
     provider_event_id = f"{kickoff.year}_97_SEA_LA"
 
     store.upsert_canonical_sports_participants(
@@ -223,15 +229,14 @@ def test_nfl_paper_lifecycle_is_enforced_by_postgres() -> None:
     assert store.insert_nfl_paper_decisions([decision]) == 0
 
     settlement = {
-        **_settlement_record(kickoff + timedelta(hours=4)),
+        **_settlement_record(kickoff + timedelta(seconds=1)),
         "settlement_key": _digest(f"settlement:{suffix}"),
         "settlement_sha256": _digest(f"settlement-sha:{suffix}"),
         "decision_key": decision_key,
-        "official_result_observed_at": kickoff + timedelta(hours=3),
+        "official_result_observed_at": kickoff + timedelta(seconds=1),
     }
-    assert store.insert_nfl_paper_settlements([settlement]) == 1
-    assert store.insert_nfl_paper_settlements([settlement]) == 0
-    assert store.fetch_nfl_paper_settlements(run_key=run_key)[0]["result"] == "unavailable"
+    with pytest.raises(RaiseException, match="cannot be created before kickoff"):
+        store.insert_nfl_paper_settlements([settlement])
 
     feature_sha256 = _digest(f"feature:{suffix}")
     feature_manifest_sha256 = _digest(f"feature-manifest:{suffix}")
@@ -421,14 +426,27 @@ def test_nfl_paper_lifecycle_is_enforced_by_postgres() -> None:
     assert paper_bet["prospective_evidence_eligible"] is False
     assert store.insert_nfl_paper_decisions([paper_bet]) == 1
 
+    seconds_until_kickoff = (kickoff - datetime.now(timezone.utc)).total_seconds()
+    if seconds_until_kickoff > 0:
+        time.sleep(seconds_until_kickoff + 0.1)
+    settlement_clock = datetime.now(timezone.utc)
+    settlement = {
+        **settlement,
+        "official_result_observed_at": settlement_clock,
+        "settled_at": settlement_clock,
+    }
+    assert store.insert_nfl_paper_settlements([settlement]) == 1
+    assert store.insert_nfl_paper_settlements([settlement]) == 0
+    assert store.fetch_nfl_paper_settlements(run_key=run_key)[0]["result"] == "unavailable"
+
     paper_bet_settlement = {
-        **_settlement_record(kickoff + timedelta(hours=4)),
+        **_settlement_record(settlement_clock),
         "settlement_key": _digest(f"paper-bet-settlement:{suffix}"),
         "settlement_sha256": _digest(f"paper-bet-settlement-sha:{suffix}"),
         "decision_key": paper_bet_key,
         "result": "win",
         "outcome_value": 1,
-        "official_result_observed_at": kickoff + timedelta(hours=3),
+        "official_result_observed_at": settlement_clock,
         "flat_profit_units": 1.083333,
         "policy_profit_units": 0.541667,
     }
@@ -679,7 +697,15 @@ def _settlement_record(settled_at: datetime) -> dict:
         "cash_profit_usd": 0,
         "settled_at": settled_at,
         "settlement_sha256": "c" * 64,
-        "raw": {"source": "nflverse"},
+        "settlement_policy_sha256": "d" * 64,
+        "outcome_observation_sha256": "e" * 64,
+        "settlement_basis_sha256": "f" * 64,
+        "raw": {
+            "source": "nflverse",
+            "settlement_policy_sha256": "d" * 64,
+            "outcome_observation_sha256": "e" * 64,
+            "settlement_basis_sha256": "f" * 64,
+        },
     }
 
 

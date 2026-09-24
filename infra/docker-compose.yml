@@ -228,6 +228,45 @@ services:
       start_period: 20s
     logging: *bot-logging
 
+  nfl-paper-settlement-scheduler:
+    <<: *bot-security
+    profiles: ["nfl-paper"]
+    image: mlb-betting-bot:${MLB_BOT_IMAGE_TAG:-local}
+    restart: "on-failure:5"
+    user: "${LOCAL_UID:?Set LOCAL_UID to id -u}:${LOCAL_GID:?Set LOCAL_GID to id -g}"
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      <<: *bot-environment
+      NFL_PAPER_SETTLEMENT_ENABLED: ${NFL_PAPER_SETTLEMENT_ENABLED:-false}
+      NFL_PAPER_SETTLEMENT_POLL_SECONDS: ${NFL_PAPER_SETTLEMENT_POLL_SECONDS:-300}
+      NFL_PAPER_SETTLEMENT_COHORT_KEY: ${NFL_PAPER_SETTLEMENT_COHORT_KEY:-inactive}
+      NFLVERSE_REFRESH_OUTPUT_DIR: ${NFLVERSE_REFRESH_OUTPUT_DIR:-/app/data/nflverse}
+    command:
+      - nfl-bot
+      - paper-settlement-scheduler
+      - --cohort-key
+      - ${NFL_PAPER_SETTLEMENT_COHORT_KEY:-inactive}
+      - --nflverse-output-dir
+      - ${NFLVERSE_REFRESH_OUTPUT_DIR:-/app/data/nflverse}
+    volumes:
+      - ${MLB_BOT_DATA_HOST_PATH:-../data}:/app/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, pathlib, psycopg; assert os.environ.get('NFL_PAPER_SETTLEMENT_ENABLED', '').lower() == 'true'; assert os.environ.get('NFL_PAPER_SETTLEMENT_COHORT_KEY', '') not in ('', 'inactive'); assert pathlib.Path('/app/docs/model-policies/nfl-paper-settlement-v0.1.0.json').is_file(); assert pathlib.Path(os.environ['NFLVERSE_REFRESH_OUTPUT_DIR']).is_dir(); connection = psycopg.connect(os.environ['DATABASE_URL']); connection.execute('SELECT 1').fetchone(); connection.close()"
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging: *bot-logging
+
   nflverse-scheduler:
     <<: *bot-security
     image: mlb-betting-bot:${MLB_BOT_IMAGE_TAG:-local}

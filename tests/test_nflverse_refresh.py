@@ -215,6 +215,18 @@ def test_refresh_execution_is_manifested_and_idempotent(tmp_path: Path) -> None:
     assert second.public_nflverse_requests_made == 0
     assert second.report_sha256 == first.report_sha256
     assert Path(first.report_path).is_file()
+    grading_downloads = {
+        row["dataset"]: row
+        for row in first.report["downloads"]
+        if row["dataset"] in {"schedules", "player_stats"}
+    }
+    assert set(grading_downloads) == {"schedules", "player_stats"}
+    for row in grading_downloads.values():
+        immutable = Path(row["immutable_path"])
+        assert immutable.is_file()
+        assert hashlib.sha256(immutable.read_bytes()).hexdigest() == row["sha256"]
+        assert not Path(row["immutable_relative_path"]).is_absolute()
+        assert not Path(row["local_relative_path"]).is_absolute()
     assert (
         tmp_path / "current_season" / "2026" / "audits" / "latest.json"
     ).is_file()

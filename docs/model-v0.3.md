@@ -29,6 +29,9 @@ learning, and the prediction layer must be separated from the decision layer.
 - Selection: 3% EV creates a watchlist candidate. Promotion gates are 5% for
   moneylines and 7.5% for totals. Stale odds and context/CLV guardrails can
   downgrade a promoted candidate.
+- Tracked price band: only prices from -200 through +125 inclusive can enter the
+  tracked paper ledger, regardless of modeled EV. Prices outside the band remain
+  diagnostic-only while prospective calibration and CLV evidence mature.
 - Sizing: quarter Kelly, capped by the existing per-ticket, per-game, and daily
   bankroll limits.
 - Deployment: evaluation remains fixed at train through 2023, validation 2024,

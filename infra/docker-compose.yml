@@ -14,7 +14,7 @@ x-bot-security: &bot-security
 
 services:
   postgres:
-    image: postgres:16-alpine@sha256:16bc17c64a573ef34162af9298258d1aec548232985b33ed7b1eac33ba35c229
+    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     container_name: mlb-betting-postgres
     restart: unless-stopped
     mem_limit: 2g
